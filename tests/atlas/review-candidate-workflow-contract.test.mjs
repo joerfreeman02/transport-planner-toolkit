@@ -16,10 +16,10 @@ const step = (name) => {
 };
 const position = (name) => candidate.indexOf(`      - name: ${name}\n`);
 
-const apiSteps = steps.filter((block) => /\bgh\s+api\b/.test(block));
-assert.equal(apiSteps.length, 4, 'all raw and candidate artifact API metadata calls are covered');
+const apiSteps = steps.filter((block) => /\bgh\s+api\b[\s\S]*\/actions\/artifacts\//.test(block));
+assert.equal(apiSteps.length, 4, 'all primary, TNDS, B0 and candidate artifact metadata calls are covered');
 for (const apiStep of apiSteps) {
-  assert.match(apiStep.split('\n')[0], /^      - name: (Verify exact primary restore artifact metadata|Verify exact TNDS restore artifact metadata|Verify exact candidate restore artifact metadata|Preserve and verify independently recoverable national preparation checkpoint)$/);
+  assert.match(apiStep.split('\n')[0], /^      - name: (Verify exact primary restore artifact metadata|Verify exact TNDS restore artifact metadata|Verify exact candidate restore artifact metadata|Verify B0 artifact identity in GitHub before downstream processing)$/);
   assert.match(apiStep, /^          GH_TOKEN: \$\{\{ github\.token \}\}$/m, `${apiStep.split('\n')[0]} has its own GitHub CLI token binding`);
 }
 assert.match(step('Preserve and verify independently recoverable national preparation checkpoint'), /PRIMARY_ARTIFACT|PRIMARY_ID|PRIMARY_DIGEST/);

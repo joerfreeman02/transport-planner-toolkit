@@ -23,6 +23,10 @@ for (const apiStep of apiSteps) {
   assert.match(apiStep, /^          GH_TOKEN: \$\{\{ github\.token \}\}$/m, `${apiStep.split('\n')[0]} has its own GitHub CLI token binding`);
 }
 assert.match(step('Preserve and verify independently recoverable national preparation checkpoint'), /PRIMARY_ARTIFACT|PRIMARY_ID|PRIMARY_DIGEST/);
+assert.match(step('Preserve and verify independently recoverable national preparation checkpoint'), /cp -a candidate-site\/atlas\/data\/status candidate-site\/atlas\/data\/bus candidate-site\/atlas\/data\/bus-tnds candidate-site\/atlas\/data\/nptg national-prepared-checkpoint\/atlas\/data\//);
+assert.match(step('Materialize an isolated NPTG review dataset from prepared locality shards'), /materialize_nptg_review_candidate\.mjs candidate-site/);
+assert.ok(position('Structurally validate prepared Bus and TNDS manifests and shards') < position('Materialize an isolated NPTG review dataset from prepared locality shards'));
+assert.ok(position('Materialize an isolated NPTG review dataset from prepared locality shards') < position('Preserve and verify independently recoverable national preparation checkpoint'));
 assert.match(step('Verify exact primary restore artifact metadata'), /ARTIFACT_DIGEST: \$\{\{ inputs\.primary_artifact_digest \}\}/);
 assert.match(step('Verify exact TNDS restore artifact metadata'), /ARTIFACT_DIGEST: \$\{\{ inputs\.tnds_artifact_digest \}\}/);
 assert.match(step('Verify exact candidate restore artifact metadata'), /ARTIFACT_DIGEST: \$\{\{ inputs\.candidate_artifact_digest \}\}/);

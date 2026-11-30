@@ -286,6 +286,31 @@ export async function buildNptgPublicationManifest({ busManifest, candidateRoot,
   };
 }
 
+export async function materializeNptgReviewSnapshot({ candidateSite, publicationVersion, generatedAt }) {
+  const busRoot = path.join(candidateSite, 'atlas', 'data', 'bus');
+  const outputRoot = path.join(candidateSite, 'atlas', 'data', 'nptg');
+  const busManifest = await readManifest(busRoot);
+  const manifest = await buildNptgPublicationManifest({ busManifest, candidateRoot: busRoot, publicationVersion, generatedAt });
+  const paths = Object.values(manifest.localityShards);
+  if (await exists(outputRoot)) throw new Error('Review NPTG output already exists; refusing to mix candidate and baseline locality files.');
+  await fs.mkdir(outputRoot, { recursive: false });
+  try {
+    await copySelectedFiles(busRoot, outputRoot, paths);
+    await fs.writeFile(path.join(outputRoot, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    for (const [key, descriptor] of Object.entries(manifest.shards)) {
+      const shardPath = path.join(outputRoot, descriptor.path);
+      const stat = await fs.stat(shardPath);
+      if (stat.size !== descriptor.bytes || await digestFile(shardPath) !== descriptor.sha256) {
+        throw new Error(`Review NPTG locality shard failed identity verification: ${key}`);
+      }
+    }
+    return { manifest, measurement: await measurePublicationTree(outputRoot) };
+  } catch (error) {
+    await fs.rm(outputRoot, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 async function stageNptgPublication({ candidateSite, repository, busSiteUrl, activeSlot, publicationVersion, generatedAt }) {
   const candidateRoot = path.join(candidateSite, 'atlas', 'data', 'bus');
   const busManifest = await readManifest(candidateRoot);

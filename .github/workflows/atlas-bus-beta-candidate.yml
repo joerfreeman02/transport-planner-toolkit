@@ -354,6 +354,10 @@ jobs:
         if: inputs.mode == 'compose'
         run: python tools/atlas-bus-data/validate_candidate.py --site-root candidate-site
 
+      - name: Materialize an isolated NPTG review dataset from prepared locality shards
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        run: node tools/atlas-bus-data/materialize_nptg_review_candidate.mjs candidate-site
+
       - name: Preserve and verify independently recoverable national preparation checkpoint
         if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
         env:

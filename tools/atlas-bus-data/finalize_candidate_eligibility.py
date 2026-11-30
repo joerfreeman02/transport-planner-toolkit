@@ -122,9 +122,28 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             or len(checked_tnds_regions) != 8 or set(map(str, checked_tnds_regions)) != TNDS_REGIONS):
         raise ValueError("Candidate does not prove complete eight-region TNDS source coverage.")
     nptg = read_json(nptg_path)
-    if nptg.get("schema") != "atlas-nptg-locality-manifest-v1" or int(nptg.get("localityCount", 0) or 0) < 1:
+    nptg_localities = int((nptg.get("counts") or {}).get("localities", 0) or 0)
+    nptg_source_hash = (nptg.get("source") or {}).get("sha256")
+    locality_shards = nptg.get("localityShards") or {}
+    shard_descriptors = nptg.get("shards") or {}
+    if (nptg.get("schema") != "atlas-prepared-nptg-v1" or nptg_localities < 1
+            or not SHA256.fullmatch(str(nptg_source_hash or ""))
+            or not locality_shards or not isinstance(shard_descriptors, dict)):
         raise ValueError("Candidate has no validated, populated NPTG locality dataset.")
-    source_record({"nptg": {**sources["nptg"], "sourceHash": nptg.get("sourceHash")}}, "nptg")
+    if nptg_source_hash != sources["nptg"].get("sourceHash"):
+        raise ValueError("NPTG dataset source hash does not match prepared source provenance.")
+    for key, relative in locality_shards.items():
+        parts = Path(str(relative)).parts
+        descriptor = shard_descriptors.get(key)
+        if (not isinstance(relative, str) or Path(relative).is_absolute() or ".." in parts
+                or not relative.startswith("localities/") or not isinstance(descriptor, dict)
+                or descriptor.get("path") != relative or not SHA256.fullmatch(str(descriptor.get("sha256", "")))):
+            raise ValueError(f"NPTG locality shard descriptor is missing or unsafe: {key}.")
+        shard_path = data / "nptg" / relative
+        if (not shard_path.is_file() or shard_path.stat().st_size != descriptor.get("bytes")
+                or digest(shard_path) != descriptor["sha256"]):
+            raise ValueError(f"NPTG locality shard failed its size or hash check: {key}.")
+    source_record(sources, "nptg")
 
     ibus = read_json(ibus_path)
     index_path = data / "tfl-ibus" / str(ibus.get("indexPath", ""))

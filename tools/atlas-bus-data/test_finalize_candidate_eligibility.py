@@ -48,7 +48,19 @@ class CandidateEligibilityTests(unittest.TestCase):
         write_json(status_path, status)
         write_json(bus_path, {"generatedAt": GENERATED, "sources": {"bods": {"regions": [{"region": x} for x in BODS]}}})
         write_json(tnds_path, {"generatedAt": GENERATED, "regions": TNDS})
-        write_json(nptg_path, {"schema": "atlas-nptg-locality-manifest-v1", "localityCount": 4, "sourceHash": "c" * 64})
+        nptg_source_hash = "c" * 64
+        locality_path = site / "atlas/data/nptg/localities/E00.json"
+        locality_payload = {"schema": "atlas-prepared-nptg-localities-v1", "localities": [{"id": f"nptg:E{i:03d}"} for i in range(4)]}
+        write_json(locality_path, locality_payload)
+        write_json(nptg_path, {
+            "schema": "atlas-prepared-nptg-v1", "baseVersion": "fixture-v1", "publicationVersion": "fixture-v1",
+            "generatedAt": GENERATED, "source": {"sha256": nptg_source_hash}, "localityShardKeyLength": 3,
+            "localityShards": {"E00": "localities/E00.json"},
+            "shards": {"E00": {"path": "localities/E00.json", "bytes": locality_path.stat().st_size, "sha256": sha(locality_path)}},
+            "counts": {"localities": 4, "districts": 1},
+        })
+        status["sources"]["nptg"]["sourceHash"] = nptg_source_hash
+        write_json(status_path, status)
         index_rel = "2026-11-27/operator-index.json"
         write_json(site / "atlas/data/tfl-ibus" / index_rel, {
             "schema": "tfl-ibus-operator-index-v1", "baseVersion": "20261127", "validFrom": "2026-11-26T00:00:00", "validTo": "2026-12-22T00:00:00",
@@ -113,6 +125,23 @@ class CandidateEligibilityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "capacity evidence"):
                     finalize(site, validation, run_evidence, measurement)
                 self.assertIsNone(json.loads((site / "atlas/data/status/manifest.json").read_text())["plannerEligible"])
+
+    def test_nptg_source_and_locality_shard_identity_must_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            nptg_path = site / "atlas/data/nptg/manifest.json"
+            manifest = json.loads(nptg_path.read_text())
+            manifest["source"]["sha256"] = "e" * 64
+            write_json(nptg_path, manifest)
+            with self.assertRaisesRegex(ValueError, "source hash does not match"):
+                finalize(site, validation, run_evidence, measurement)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            shard = site / "atlas/data/nptg/localities/E00.json"
+            shard.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "failed its size or hash check"):
+                finalize(site, validation, run_evidence, measurement)
 
     def test_incomplete_ibus_mapping_cannot_be_promoted(self):
         with tempfile.TemporaryDirectory() as temporary:

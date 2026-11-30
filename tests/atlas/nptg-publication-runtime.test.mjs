@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createPreparedBusDataAdapter } from '../../src/atlas/adapters/prepared-bus-data-adapter.mjs';
 import { createAtlasDataSourceResolver } from '../../src/atlas/infrastructure/atlas-data-sources.mjs';
-import { preparePublications, rollbackToOppositeBank, TNDS_REGIONS } from '../../tools/atlas-data-publication/publication.mjs';
+import { materializeNptgReviewSnapshot, preparePublications, rollbackToOppositeBank, TNDS_REGIONS } from '../../tools/atlas-data-publication/publication.mjs';
 
 const root = await fs.mkdtemp(path.join(process.cwd(), `.tmp-au2-nptg-${process.pid}-`));
 try {
@@ -29,6 +29,18 @@ try {
     for (const region of TNDS_REGIONS) await fs.writeFile(path.join(tnds, 'services', `${region}_route.json`), `tnds-${region}`);
   };
   await writeCandidate('v1', localityShard);
+  const reviewNptg = await materializeNptgReviewSnapshot({
+    candidateSite: candidate, publicationVersion: 'review-run-42', generatedAt: '2026-11-27T00:00:00Z'
+  });
+  assert.equal(reviewNptg.manifest.schema, 'atlas-prepared-nptg-v1');
+  assert.equal(reviewNptg.manifest.source.sha256, nptgHash);
+  assert.equal(reviewNptg.measurement.fileCount, 2);
+  assert.equal(reviewNptg.measurement.bytes, reviewNptg.manifest.shards.E00.bytes
+    + Buffer.byteLength(JSON.stringify(reviewNptg.manifest, null, 2) + '\n'));
+  await assert.rejects(
+    materializeNptgReviewSnapshot({ candidateSite: candidate, publicationVersion: 'review-run-43', generatedAt: '2026-11-28T00:00:00Z' }),
+    /already exists/
+  );
   const repository = path.join(root, 'repository');
   const bankRoots = ['A1', 'A2', 'A3', 'B1', 'B2', 'B3'].map(id => ({ id, repository: path.join(root, 'repos', id), siteUrl: `https://${id.toLowerCase()}.example.test/` }));
   const banks = [{ id: 'A', roots: bankRoots.slice(0, 3) }, { id: 'B', roots: bankRoots.slice(3) }];

@@ -147,14 +147,15 @@ def run_comparison(bundle: Path, assessment_date: dt.date) -> dict:
             raise ValueError(f"Retained source bytes do not match the Friday AU-3 evidence identity for {key}.")
 
     def target_evidence(line: str, pattern: str, sequence: str, stop_idx: str) -> dict:
-        reference = next((item for item in productive_references if item["contractLineNo"] == line and item["patternIdx"] == pattern
+        reference = next((item for item in productive_references if (item["contractLineNo"] == line or line in item.get("serviceLineNos", [])) and item["patternIdx"] == pattern
                           and item["sequenceNo"] == sequence and item["stopPointIdx"] == stop_idx), None)
         if reference is None:
-            raise ValueError(f"Expected historical/current reference not present in retained source: {line}/{pattern}/{sequence}/{stop_idx}")
+            raise ValueError(f"Expected service/contract line reference not present in retained source: {line}/{pattern}/{sequence}/{stop_idx}")
         def same_identity(item: dict) -> bool:
-            return (str(item.get("contractLineNo")) == line and str(item.get("patternIdx")) == pattern
+            return (str(item.get("contractLineNo")) == str(reference.get("contractLineNo")) and str(item.get("patternIdx")) == pattern
                     and str(item.get("sequenceNo")) == sequence and str(item.get("stopPointIdx")) == stop_idx)
-        return {"reference": reference, "matchingStopPointRows": stop_records.get(stop_idx, []),
+        return {"requestedLineIdentity":line,"matchedLineIdentity":{"contractLineNo":reference.get("contractLineNo"),"serviceLineNos":reference.get("serviceLineNos")},
+                "reference": reference, "matchingStopPointRows": stop_records.get(stop_idx, []),
                 "legacyClassifiedUnresolved": any(same_identity(item) for item in old_gaps),
                 "revisedClassifiedUnresolved": any(same_identity(item) for item in productive_gaps)}
 

@@ -430,6 +430,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--site-root", required=True)
     parser.add_argument("--bus-only", action="store_true")
+    parser.add_argument("--report", help="Write the exact validation JSON to this path as well as stdout.")
     args = parser.parse_args()
     try:
         site = Path(args.site_root).resolve()
@@ -451,7 +452,12 @@ def main() -> None:
             "tndsManifestSha256": sha256(tnds_path),
             "statusManifestSha256": sha256(status_path),
         }
-        print(json.dumps(result, indent=2))
+        report = json.dumps(result, indent=2) + "\n"
+        if args.report:
+            report_path = Path(args.report).resolve()
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(report, encoding="utf-8")
+        print(report, end="")
     except RefreshError as error:
         raise SystemExit(f"Candidate validation failed: {error}")
 

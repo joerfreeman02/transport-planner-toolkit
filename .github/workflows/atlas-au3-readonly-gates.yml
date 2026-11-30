@@ -203,7 +203,7 @@ jobs:
               root=fixture.root; generated='2026-11-30T00:00:00Z'
               bus_path=root/'atlas/data/bus/manifest.json'; bus=json.loads(bus_path.read_text())
               expected=['east_anglia','east_midlands','london','north_east','north_west','south_east','south_west','west_midlands','yorkshire']
-              bus['sources']['bods']['regions']=[{'region':name,'serviceCount':1,'sourceHash':'1'*64} for name in expected]
+              bus['sources']['bods']['regions']=[{'region':name,'serviceCount':1000,'sourceHash':'1'*64} for name in expected]
               bus['sources']['nptg'].update({'sourceHash':'2'*64,'url':'https://example.invalid/synthetic-nptg-fixture'}); bus['generatedAt']=generated
               bus_path.write_text(json.dumps(bus,sort_keys=True)+'\n')
               tnds_path=root/'atlas/data/bus-tnds/manifest.json'; tnds=json.loads(tnds_path.read_text()); tnds['generatedAt']=generated; tnds['source']='synthetic-rehearsal-fixture'; tnds_path.write_text(json.dumps(tnds,sort_keys=True)+'\n')

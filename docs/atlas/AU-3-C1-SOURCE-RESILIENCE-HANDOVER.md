@@ -102,4 +102,38 @@ This section records engineering work and learning opportunities. It does not cl
 
 ## Status and closeout
 
-Complete this record after exact-head hosted evidence is available. Main, the original Beta.2 checkpoint, PR #56, Bank B, production and rollback data must remain unchanged. No production publication or automatic updater activation is part of AU-3-C1.
+### Exact-head source and replay evidence
+
+The authorized exact-head gates and one controlled candidate preparation ran on 30 November 2026.
+
+- The read-only preflight passed with active Bank B and proposed inactive Bank A. Its five configured roots were A1–A5, and all eight TNDS regions were assigned across them. No Bank A activation or data routing change occurred.
+- Exact-head offline verification passed on 999fbece0753d1134330cfb99e9fcd6fc2abae2c: immutable Run #75 verification; the 328-test deterministic ATLAS suite; 14 Bus preparation/publication Python tests; and 9 TfL iBus source/fault-isolation tests.
+- The one controlled candidate job used pinned primary and TNDS raw artifacts from producer run 45980750752: primary artifact 15189771956 (sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c) and TNDS artifact 15191935225 (sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d). No national source refresh occurred.
+- Production builders completed in the isolated review workspace and structural validation passed. The prepared metrics included 325,434 TNDS logical records (431 fragment records), 375,755 active stop points, 97,375 logical groups and 43,900 localities.
+- The run then failed while saving the independently recoverable B checkpoint: the workflow tried to copy candidate-site/atlas/data/nptg, which the preparation builder does not create. NPTG source provenance and locality shards are embedded in the prepared Bus manifest and its bus/localities files. The B artifact was therefore not uploaded. Official iBus index construction, candidate capacity measurement, final candidate save, deterministic post-save acceptance, and D restore/recovery were skipped. This is a checkpoint-workflow defect; it is not evidence that the already validated prepared data was malformed.
+
+The source-review job captured current TfL Base_Version_20261127, valid 26 November–22 December 2026. It classified 2,729 productive patterns and 110,754 productive stop references; 2,728 patterns were unaffected and one productive pattern had an unresolved stop identity. The affected evidence is line 110, pattern 1056, sequence 1, Stop_Point_Idx=20019, Stop_Code_LBSL=AV, “Hounslow”: the official Stop_Point record has no NaPTAN_Code. This remains source-incomplete, review-only evidence. No identifier was inferred from the name or SMS code. The source result was INCOMPLETE_UNRESOLVED_PATTERN_EVIDENCE; planner, production and publication eligibility were all false.
+
+This current line 110 evidence is distinct from the earlier historical line 166 investigation; this run does not establish that the historical Route 166 evidence has been corrected.
+
+The immutable C checkpoint from exact-head read-only run 46403098542 is artifact 15371592120 (18,713,550 bytes; ZIP SHA-256 b7a8c31edf90733c26f77913b65423faf23dfa7e55ba84df652bb45f9f85c8c7). It contains 770 files / 199,348,828 content bytes and has fingerprint c7b694a782239155b7a974a72fa6326380f6acd34998a2f8334eed704b775437. It is explicitly INCOMPLETE_REVIEW_ONLY, bound to that run and commit, and cannot enter planner or publication flows.
+
+### Checkpoint correction and verification
+
+The checkpoint failure was corrected on the same branch by materializing a separate review-only NPTG dataset from the prepared Bus locality shards, using the existing atlas-prepared-nptg-v1 manifest contract. The finalizer now verifies the NPTG source hash against prepared provenance and checks each locality shard’s path, byte count and SHA-256 before eligibility can pass. The recovery workflow contract and NPTG runtime tests passed locally.
+
+Correction commit: af56aa4d88e14b6c284197d1946e0bcd38b1980b.
+
+The exact-head GitHub read-only workflow for that correction, run 46403098542, passed. It reports 329 deterministic ATLAS tests, 14 Bus preparation/publication Python tests and 9 TfL iBus tests. Preflight, source inventory and source-quality jobs passed. Both candidate construction and combined checkpoint recovery were skipped because this commit intentionally had no controlled-replay marker. No second national preparation was attempted.
+
+### Closeout state
+
+- iBus source finding: generic fault isolation works; current official source still has one unresolved productive pattern. Production inclusion of such incomplete operator evidence remains subject to the proposed ADR-018 and Technical Director approval.
+- National preparation: production build and structural validation passed in the one replay; its independent B checkpoint was not saved because of the workflow defect. The post-run workflow correction passed exact-head regression, but has not been exercised against another national build.
+- Recovery and combined candidate: not verified. No recoverable B artifact, accepted combined candidate, or D result exists for run 46388429470.
+- Capacity: five-root inactive-bank preflight passed; full candidate capacity was not measured because the workflow stopped before that gate.
+- Eligibility: production/planner/publication eligibility remains false; no serving or publication path was enabled.
+- Approval needed: a new explicit authorization is required before another national preparation can exercise the corrected checkpoint path and complete B/C restore and D verification. AU-4 review is not ready.
+- Scope preserved: branch codex/atlas-auto-updater-au3-c1-20261130 contains the correction; frozen main 8f1d8ae50405ec4acf38dd66d6c8f60896a5649e, the original Beta.2 checkpoint, PR #56, active Bank B, production and rollback data were not changed. No tag, release, publication, deployment or updater activation occurred.
+
+The source investigation provides UK-SPEC learning evidence in areas A–E as mapped above; it is not a personal competence claim. No additional replay or AU-4 work is authorized by this closeout.

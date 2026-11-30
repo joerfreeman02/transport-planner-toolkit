@@ -224,6 +224,7 @@ jobs:
         run: node tools/atlas-bus-data/materialize_nptg_review_candidate.mjs candidate-site
       - name: Create and locally verify a B checkpoint with the production checkpoint code
         env:
+          GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_SHA: ${{ github.sha }}
           GH_RUN_ID: ${{ github.run_id }}
@@ -334,6 +335,17 @@ jobs:
           python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$RUNNER_TEMP/retained-c/evidence" --manifest "$RUNNER_TEMP/retained-c/checkpoint-manifest.json" --stage C_IBUS_SOURCE_REVIEW --expected-run-id 46403098542 --expected-commit-sha af56aa4d88e14b6c284197d1946e0bcd38b1980b
           ASSESSMENT_DATE=$(python -c "import json,os; from pathlib import Path; print(json.loads((Path(os.environ['RUNNER_TEMP'])/'retained-c/evidence/source-quality-review.json').read_text())['assessmentDate'])")
           python tools/atlas-review/reconcile_tfl_ibus_diagnostic_runs.py --evidence-bundle "$RUNNER_TEMP/retained-c/evidence" --assessment-date "$ASSESSMENT_DATE" --output "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          report=json.loads(Path(os.environ['RUNNER_TEMP'],'atlas-au3-c2-source-reconciliation.json').read_text())
+          for name, target in report['targets'].items():
+              print(json.dumps({'target':name,'status':target.get('status'),'matchedLineIdentity':target.get('matchedLineIdentity'),
+                'rawPatternCandidates':[{'contractLineNo':x.get('contractLineNo'),'serviceLineNos':x.get('serviceLineNos'),'direction':x.get('direction'),'patternType':x.get('patternType')} for x in target.get('retainedRawProductivePatternCandidates',[])],
+                'reportPatternCandidates':[{'patternIdx':x.get('patternIdx'),'contractLineNo':x.get('contractLineNo'),'serviceLineNos':x.get('serviceLineNos')} for x in target.get('retainedReportPatternCandidates',[])],
+                'reportMatchingReferences':target.get('retainedReportMatchingSequenceOrStop',target.get('retainedReportMatchingReferences')),
+                'legacyUnresolved':target.get('legacyClassifiedUnresolved'),'currentUnresolved':target.get('revisedClassifiedUnresolved')},sort_keys=True))
+          PY
           mkdir -p "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation-artifact"
           cp "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation.json" "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation-artifact/"
       - uses: actions/upload-artifact@v4

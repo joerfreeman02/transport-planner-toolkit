@@ -147,17 +147,28 @@ def run_comparison(bundle: Path, assessment_date: dt.date) -> dict:
             raise ValueError(f"Retained source bytes do not match the Friday AU-3 evidence identity for {key}.")
 
     def target_evidence(line: str, pattern: str, sequence: str, stop_idx: str) -> dict:
-        reference = next((item for item in productive_references if (item["contractLineNo"] == line or line in item.get("serviceLineNos", [])) and item["patternIdx"] == pattern
-                          and item["sequenceNo"] == sequence and item["stopPointIdx"] == stop_idx), None)
+        pattern_candidates = [item for item in productive_references if item["patternIdx"] == pattern]
+        exact_candidates = [item for item in pattern_candidates if item["sequenceNo"] == sequence and item["stopPointIdx"] == stop_idx]
+        reference = next((item for item in exact_candidates if item["contractLineNo"] == line or line in item.get("serviceLineNos", [])),
+                         exact_candidates[0] if exact_candidates else None)
+        retained_patterns = [item for item in retained_report.get("patterns", []) if str(item.get("patternIdx")) == pattern]
+        retained_refs = [ref for item in retained_patterns for ref in item.get("orderedStopReferences", [])]
         if reference is None:
-            raise ValueError(f"Expected service/contract line reference not present in retained source: {line}/{pattern}/{sequence}/{stop_idx}")
+            return {"requestedLineIdentity": line, "status": "NO_MATCHING_PATTERN_SEQUENCE_STOP_IN_RETAINED_RAW",
+                    "retainedRawProductivePatternCandidates": pattern_candidates,
+                    "retainedReportPatternCandidates": retained_patterns,
+                    "retainedReportMatchingSequenceOrStop": [item for item in retained_refs if str(item.get("sequenceNo")) == sequence or str(item.get("stopPointIdx")) == stop_idx],
+                    "matchingStopPointRows": stop_records.get(stop_idx, [])}
         def same_identity(item: dict) -> bool:
             return (str(item.get("contractLineNo")) == str(reference.get("contractLineNo")) and str(item.get("patternIdx")) == pattern
                     and str(item.get("sequenceNo")) == sequence and str(item.get("stopPointIdx")) == stop_idx)
-        return {"requestedLineIdentity":line,"matchedLineIdentity":{"contractLineNo":reference.get("contractLineNo"),"serviceLineNos":reference.get("serviceLineNos")},
+        matched_line = reference["contractLineNo"] == line or line in reference.get("serviceLineNos", [])
+        return {"requestedLineIdentity":line,"status":"MATCHED_EXPECTED_LINE_AND_SEQUENCE" if matched_line else "MATCHED_PATTERN_SEQUENCE_STOP_BUT_LINE_IDENTITY_DIFFERS",
+                "matchedLineIdentity":{"contractLineNo":reference.get("contractLineNo"),"serviceLineNos":reference.get("serviceLineNos")},
                 "reference": reference, "matchingStopPointRows": stop_records.get(stop_idx, []),
                 "legacyClassifiedUnresolved": any(same_identity(item) for item in old_gaps),
-                "revisedClassifiedUnresolved": any(same_identity(item) for item in productive_gaps)}
+                "revisedClassifiedUnresolved": any(same_identity(item) for item in productive_gaps),
+                "retainedReportMatchingReferences": [item for item in retained_refs if str(item.get("sequenceNo")) == sequence and str(item.get("stopPointIdx")) == stop_idx]}
 
     return {
         "schema": "atlas-tfl-ibus-same-source-diagnostic-reconciliation-v1",

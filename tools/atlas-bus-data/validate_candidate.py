@@ -432,7 +432,26 @@ def main() -> None:
     parser.add_argument("--bus-only", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(validate(Path(args.site_root).resolve(), bus_only=args.bus_only), indent=2))
+        site = Path(args.site_root).resolve()
+        result = validate(site, bus_only=args.bus_only)
+        status_path = site / "atlas/data/status/manifest.json"
+        bus_path = site / "atlas/data/bus/manifest.json"
+        tnds_path = site / "atlas/data/bus-tnds/manifest.json"
+        release_path = site / "atlas/config/atlas-release.json"
+        status = read_json(status_path)
+        release = read_json(release_path)
+        def sha256(path: Path) -> str:
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        result["candidateIdentity"] = {
+            "repositoryCommit": status.get("repositoryCommit"),
+            "workflowRun": str(status.get("workflowRun")) if status.get("workflowRun") is not None else None,
+            "candidateGeneratedAt": status.get("candidateGeneratedAt"),
+            "release": release,
+            "busManifestSha256": sha256(bus_path),
+            "tndsManifestSha256": sha256(tnds_path),
+            "statusManifestSha256": sha256(status_path),
+        }
+        print(json.dumps(result, indent=2))
     except RefreshError as error:
         raise SystemExit(f"Candidate validation failed: {error}")
 

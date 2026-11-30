@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/atlas-auto-updater-au3-20261127
+      - codex/atlas-auto-updater-au3-c1-20261130
     paths:
       - .github/workflows/atlas-au3-readonly-gates.yml
       - .github/workflows/atlas-bus-beta-candidate.yml
@@ -16,6 +17,13 @@ on:
       - tools/atlas-bus-data/refresh_bus_data.py
       - tools/atlas-bus-data/test_refresh.py
       - tools/atlas-bus-data/test_review_candidate_workflow_contract.py
+      - tools/atlas-bus-data/au3_c1_checkpoints.py
+      - tools/atlas-bus-data/test_au3_c1_checkpoints.py
+      - tools/atlas-bus-data/verify_github_candidate_evidence.py
+      - tools/atlas-bus-data/test_verify_github_candidate_evidence.py
+      - tools/atlas-bus-data/validate_candidate.py
+      - tools/atlas-review/diagnose_tfl_ibus_stop_mappings.py
+      - tools/atlas-review/test_tfl_ibus_stop_mapping_diagnostic.py
       - tools/atlas-review/build-tfl-ibus-operator-index.py
       - tools/atlas-review/test_tfl_ibus_source.py
       - tests/atlas/run-all.mjs
@@ -86,6 +94,75 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  ibus-source-quality-review:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test review-only unresolved mapping classification
+        env:
+          PYTHONPATH: tools/atlas-review
+        run: python -m unittest discover -s tools/atlas-review -p 'test_tfl_ibus_stop_mapping_diagnostic.py' -v
+      - name: Preserve the complete current official iBus source evidence
+        run: |
+          python tools/atlas-review/diagnose_tfl_ibus_stop_mappings.py \
+            --assessment-date "$(date -u +%F)" \
+            --cache-dir "$RUNNER_TEMP/atlas-c1-ibus-cache" \
+            --output "$RUNNER_TEMP/atlas-c1-ibus-source-quality-review.json" \
+            --evidence-bundle "$RUNNER_TEMP/atlas-c1-ibus-evidence"
+      - name: Create and verify immutable iBus source-review checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_BUNDLE: ${{ runner.temp }}/atlas-c1-ibus-evidence
+          REVIEW_MANIFEST: ${{ runner.temp }}/atlas-c1-ibus-checkpoint.json
+          REVIEW_REPORT: ${{ runner.temp }}/atlas-c1-ibus-source-quality-review.json
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-run.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          report=json.loads(Path(os.environ['REVIEW_REPORT']).read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'current-run.json').read_text())
+          if run.get('head_sha') != os.environ['GITHUB_SHA'] or run.get('head_branch') != os.environ['GITHUB_REF_NAME']:
+              raise SystemExit('Source-review producer identity does not match the exact GitHub run.')
+          metadata={
+            'stage':'C_IBUS_SOURCE_REVIEW',
+            'state':'COMPLETE_REVIEW_ONLY' if report['sourceContractResult']=='COMPLETE' else 'INCOMPLETE_REVIEW_ONLY',
+            'producer':{'repository':os.environ['GITHUB_REPOSITORY'],'workflow':run.get('name'),'workflowId':str(run.get('workflow_id')),
+                        'runId':str(run.get('id')),'runAttempt':str(run.get('run_attempt')),'commitSha':run.get('head_sha'),
+                        'ref':'refs/heads/'+run.get('head_branch'),'event':run.get('event')},
+            'sourceObjects':report['sourceObjects'],
+            'sourceValidity':[{'name':'TfL iBus','validFrom':report['validFrom'],'validTo':report['validTo'],'baseVersion':report['baseVersion']}],
+            'assessmentDate':report['assessmentDate'],'preparationSchema':'atlas-tfl-ibus-source-quality-review-v2',
+            'compatibility':{'applicationCommit':os.environ['GITHUB_SHA'],'release':'review-only source evidence'},
+            'completeness':{'state':report['sourceContractResult'],'unresolvedReferences':report['unresolvedStopReferenceCount'],
+                            'affectedPatterns':report['unresolvedPatternCount'],'allPatternsPreserved':True},
+            'eligibility':{'plannerEligible':False,'publicationEligible':False,'productionEligible':False}}
+          Path(os.environ['RUNNER_TEMP'],'atlas-c1-ibus-checkpoint-metadata.json').write_text(json.dumps(metadata,sort_keys=True,indent=2)+'\n')
+          PY
+          python tools/atlas-bus-data/au3_c1_checkpoints.py create --content-root "$REVIEW_BUNDLE" --metadata "$RUNNER_TEMP/atlas-c1-ibus-checkpoint-metadata.json" --manifest "$REVIEW_MANIFEST"
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$REVIEW_BUNDLE" --manifest "$REVIEW_MANIFEST" --stage C_IBUS_SOURCE_REVIEW --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/atlas-c1-ibus-checkpoint-artifact/evidence"
+          cp -a "$REVIEW_BUNDLE/." "$RUNNER_TEMP/atlas-c1-ibus-checkpoint-artifact/evidence/"
+          cp "$REVIEW_MANIFEST" "$RUNNER_TEMP/atlas-c1-ibus-checkpoint-artifact/checkpoint-manifest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-au3-c1-ibus-source-review-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-c1-ibus-checkpoint-artifact
+          if-no-files-found: ignore
+          overwrite: false
+          retention-days: 90
+
   exact-sha-validation:
     if: github.repository == 'joerfreeman02/transport-planner-toolkit'
     runs-on: ubuntu-24.04
@@ -131,14 +208,18 @@ jobs:
         env:
           PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
         run: python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py'
+      - name: Run all TfL iBus source and review-only fault-isolation tests
+        env:
+          PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
+        run: python -m unittest discover -s tools/atlas-review -p 'test_*.py'
       - name: Run TfL iBus source acquisition and validity tests
         env:
           PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
         run: python -m unittest discover -s tools/atlas-review -p 'test_tfl_ibus_source.py'
 
   fresh-source-candidate:
-    needs: [provisioned-storage-preflight, ibus-source-inventory, exact-sha-validation]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-20261127'
+    needs: [provisioned-storage-preflight, ibus-source-inventory, ibus-source-quality-review, exact-sha-validation]
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c1-20261130' && contains(github.event.head_commit.message, '[AU-3-C1-CONTROLLED-REPLAY]')
     uses: ./.github/workflows/atlas-bus-beta-candidate.yml
     with:
       mode: compose
@@ -150,3 +231,101 @@ jobs:
       tnds_artifact_id: '15191935225'
       tnds_artifact_digest: 'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'
     secrets: inherit
+
+  checkpoint-recovery-and-combined-review-gate:
+    needs: [provisioned-storage-preflight, ibus-source-quality-review, exact-sha-validation, fresh-source-candidate]
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c1-20261130' && contains(github.event.head_commit.message, '[AU-3-C1-CONTROLLED-REPLAY]') && needs.provisioned-storage-preflight.result == 'success' && needs.ibus-source-quality-review.result == 'success' && needs.exact-sha-validation.result == 'success' && (needs.fresh-source-candidate.result == 'success' || needs.fresh-source-candidate.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download exact B and C checkpoint artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c1-ibus-source-review-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/restored-C
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c1-national-prepared-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/restored-B
+      - name: Verify restored checkpoints and emit D gate result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF: ${{ github.ref }}
+          C_ROOT: ${{ runner.temp }}/restored-C/evidence
+          C_MANIFEST: ${{ runner.temp }}/restored-C/checkpoint-manifest.json
+          B_ROOT: ${{ runner.temp }}/restored-B/content
+          B_MANIFEST: ${{ runner.temp }}/restored-B/checkpoint-manifest.json
+          D_OUT: ${{ runner.temp }}/atlas-au3-c1-combined-review-gate.json
+          CANDIDATE_RESULT: ${{ needs.fresh-source-candidate.result }}
+        run: |
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$C_ROOT" --manifest "$C_MANIFEST" --stage C_IBUS_SOURCE_REVIEW --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B_ROOT" --manifest "$B_MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          gh api "repos/$GH_REPOSITORY/actions/runs/$GH_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/current-artifacts.json"
+          python - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+          api=os.environ['GH_API_URL'].rstrip('/')+'/repos/'+os.environ['GH_REPOSITORY']+'/actions/artifacts/'
+          token=os.environ['GH_TOKEN']
+          artifacts=json.loads(Path(os.environ['RUNNER_TEMP'],'current-artifacts.json').read_text()).get('artifacts',[])
+          def identity(name):
+              matches=[a for a in artifacts if a.get('name')==name and a.get('expired') is False]
+              if len(matches)!=1: raise SystemExit(f'Expected exactly one unexpired artifact named {name}.')
+              digest=matches[0].get('digest')
+              if not isinstance(digest,str) or not digest.startswith('sha256:'): raise SystemExit(f'Artifact {name} has no GitHub SHA-256 digest.')
+              return {'name':name,'artifactId':str(matches[0]['id']),'digest':digest,'sizeInBytes':matches[0].get('size_in_bytes')}
+          def get(aid):
+              req=urllib.request.Request(api+aid,headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(req,timeout=30) as response: return json.loads(response.read())
+          c_name='atlas-au3-c1-ibus-source-review-'+os.environ['GH_RUN_ID']
+          b_name='atlas-au3-c1-national-prepared-'+os.environ['GH_RUN_ID']
+          c=identity(c_name); b=identity(b_name)
+          if get(c['artifactId']).get('digest') != c['digest'] or get(b['artifactId']).get('digest') != b['digest']:
+              raise SystemExit('GitHub artifact metadata digest differs from the run artifact listing.')
+          c_report=json.loads((Path(os.environ['C_ROOT'])/'source-quality-review.json').read_text())
+          candidate_result=os.environ['CANDIDATE_RESULT']
+          if candidate_result=='success':
+              d_state='VALIDATED_COMBINED_REVIEW_CANDIDATE'
+              d_artifacts=[identity('atlas-bus-beta-review-candidate-'+os.environ['GH_RUN_ID'])]
+              if get(d_artifacts[0]['artifactId']).get('digest') != d_artifacts[0]['digest']:
+                  raise SystemExit('Combined candidate artifact digest differs from the GitHub artifact metadata.')
+          elif c_report.get('sourceContractResult') != 'COMPLETE':
+              d_state='BLOCKED_SOURCE_INCOMPLETE'
+              d_artifacts=[]
+          else:
+              d_state='BLOCKED_CANDIDATE_FAILED'
+              d_artifacts=[]
+          report={'schema':'atlas-au3-c1-combined-review-gate-v1','state':d_state,
+                  'producer':{'repository':os.environ['GH_REPOSITORY'],'runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'ref':os.environ['GH_REF']},
+                  'checkpoints':{'B':b,'C':c},'sourceContractResult':c_report.get('sourceContractResult'),
+                  'candidateWorkflowResult':candidate_result,'combinedCandidateArtifacts':d_artifacts,
+                  'plannerEligible':False,'publicationEligible':False,'productionEligible':False}
+          Path(os.environ['D_OUT']).write_text(json.dumps(report,sort_keys=True,indent=2)+'\n')
+          print(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-au3-c1-combined-review-gate-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-au3-c1-combined-review-gate.json
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90

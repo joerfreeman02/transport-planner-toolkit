@@ -805,6 +805,7 @@ jobs:
       publication_version: ${{ steps.release-identity.outputs.publication_version }}
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     env:
@@ -925,6 +926,22 @@ jobs:
       - name: Run deterministic ATLAS checks
         if: always()
         run: node tests/atlas/run-all.mjs > "$RUNNER_TEMP/deterministic-atlas-suite.log" 2>&1
+      - name: Verify deterministic test result from exact GitHub run
+        if: github.ref == 'refs/heads/main' && inputs.measure_only != true && inputs.prepared_schema != 'v2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF: ${{ github.ref }}
+        run: >-
+          python tools/atlas-bus-data/verify_github_candidate_evidence.py
+          --api-url "$GH_API_URL" --repository "$GH_REPOSITORY" --token "$GH_TOKEN"
+          --run-id "$GH_RUN_ID" --run-attempt "$GH_RUN_ATTEMPT" --commit-sha "$GH_SHA"
+          --ref "$GH_REF" --test-log "$RUNNER_TEMP/deterministic-atlas-suite.log"
+          --output "$RUNNER_TEMP/github-deterministic-evidence.json"
       - name: Measure complete candidate against the configured inactive TNDS bank
         if: inputs.prepared_schema != 'v2'
         run: node tools/atlas-data-publication/measure-candidate.mjs --candidate-site pages-site --output pages-site/atlas/config/atlas-candidate-measurement.json --config last-known-good/atlas/config/atlas-data-sources.json --banks-json "$ATLAS_TNDS_BANKS_JSON"
@@ -980,7 +997,7 @@ jobs:
           exit 1
       - name: Finalize planner eligibility from completed production gates
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true && inputs.prepared_schema != 'v2'
-        run: python tools/atlas-bus-data/finalize_candidate_eligibility.py --site-root pages-site --validation-report "$RUNNER_TEMP/candidate-validation.json" --deterministic-log "$RUNNER_TEMP/deterministic-atlas-suite.log" --measurement pages-site/atlas/config/atlas-candidate-measurement.json
+        run: python tools/atlas-bus-data/finalize_candidate_eligibility.py --site-root pages-site --validation-report "$RUNNER_TEMP/candidate-validation.json" --run-evidence "$RUNNER_TEMP/github-deterministic-evidence.json" --measurement pages-site/atlas/config/atlas-candidate-measurement.json
       - name: Enforce candidate publication capacity gates
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true
         run: node tools/atlas-data-publication/candidate-checkpoint.mjs --capacity-only --candidate-site pages-site

@@ -1,0 +1,73 @@
+"""GitHub run/step evidence must match the exact candidate producer."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from verify_github_candidate_evidence import verify_run_evidence
+
+
+SHA = "a" * 40
+
+
+class Response:
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return json.dumps(self.value).encode()
+
+
+class GithubEvidenceTests(unittest.TestCase):
+    def fixture(self, *, conclusion="success", commit=SHA, attempt=1, branch="main"):
+        run = {"id": 99, "run_attempt": attempt, "head_sha": commit, "head_branch": branch,
+               "path": ".github/workflows/atlas-bus-data-refresh.yml", "status": "in_progress",
+               "event": "workflow_dispatch", "workflow_id": 123}
+        jobs = {"jobs": [{"id": 456, "name": "Build and validate Bus/TNDS candidate", "steps": [
+            {"name": "Run deterministic ATLAS checks", "number": 8, "status": "completed", "conclusion": conclusion}
+        ]}]}
+
+        def opener(request, timeout=30):
+            return Response(run if request.full_url.endswith("/runs/99") else jobs)
+        return opener
+
+    def test_requires_exact_hosted_run_attempt_sha_and_successful_step(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "suite.log"
+            log.write_text("ATLAS deterministic suite passed\n", encoding="utf-8")
+            evidence = verify_run_evidence(api_url="https://api.github.com", repository="joerfreeman02/transport-planner-toolkit",
+                                           token="read-only", run_id="99", attempt="1", expected_sha=SHA,
+                                           expected_ref="refs/heads/main", test_log=log, opener=self.fixture())
+            self.assertEqual(evidence["stepConclusion"], "success")
+            self.assertEqual(evidence["commitSha"], SHA)
+            self.assertEqual(evidence["jobId"], "456")
+
+    def test_fails_if_github_step_failed_or_sha_does_not_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "suite.log"
+            log.write_text("non-empty is not proof\n", encoding="utf-8")
+            common = {"api_url": "https://api.github.com", "repository": "joerfreeman02/transport-planner-toolkit",
+                      "token": "read-only", "run_id": "99", "attempt": "1", "expected_sha": SHA,
+                      "expected_ref": "refs/heads/main", "test_log": log}
+            with self.assertRaisesRegex(ValueError, "does not independently prove"):
+                verify_run_evidence(**common, opener=self.fixture(conclusion="failure"))
+            with self.assertRaisesRegex(ValueError, "exact active candidate run"):
+                verify_run_evidence(**common, opener=self.fixture(commit="c" * 40))
+
+    def test_requires_log_digest_after_github_step_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "missing.log"
+            with self.assertRaisesRegex(ValueError, "log is missing"):
+                verify_run_evidence(api_url="https://api.github.com", repository="joerfreeman02/transport-planner-toolkit",
+                                    token="read-only", run_id="99", attempt="1", expected_sha=SHA,
+                                    expected_ref="refs/heads/main", test_log=log, opener=self.fixture())
+
+
+if __name__ == "__main__":
+    unittest.main()

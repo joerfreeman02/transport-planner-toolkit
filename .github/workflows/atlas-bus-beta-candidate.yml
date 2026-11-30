@@ -354,6 +354,70 @@ jobs:
         if: inputs.mode == 'compose'
         run: python tools/atlas-bus-data/validate_candidate.py --site-root candidate-site
 
+      - name: Preserve and verify independently recoverable national preparation checkpoint
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIMARY_RUN: ${{ inputs.primary_source_run_id || github.run_id }}
+          PRIMARY_ID: ${{ inputs.primary_artifact_id || steps.primary-artifact.outputs.artifact-id }}
+          PRIMARY_DIGEST: ${{ inputs.primary_artifact_digest || steps.primary-artifact.outputs.artifact-digest }}
+          TNDS_RUN: ${{ inputs.tnds_source_run_id || github.run_id }}
+          TNDS_ID: ${{ inputs.tnds_artifact_id || steps.tnds-artifact.outputs.artifact-id }}
+          TNDS_DIGEST: ${{ inputs.tnds_artifact_digest || steps.tnds-artifact.outputs.artifact-digest }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/au3-c1-preparation-run.json"
+          mkdir -p national-prepared-checkpoint/atlas/config national-prepared-checkpoint/atlas/data
+          cp candidate-site/atlas/config/atlas-release.json national-prepared-checkpoint/atlas/config/
+          cp -a candidate-site/atlas/data/status candidate-site/atlas/data/bus candidate-site/atlas/data/bus-tnds candidate-site/atlas/data/nptg national-prepared-checkpoint/atlas/data/
+          cp "$RUNNER_TEMP/candidate-validation.json" national-prepared-checkpoint/structural-validation.json
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root=Path('national-prepared-checkpoint')
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c1-preparation-run.json').read_text())
+          status=json.loads((root/'atlas/data/status/manifest.json').read_text())
+          app=json.loads((root/'atlas/config/atlas-release.json').read_text())
+          sources=status.get('sources') or {}
+          validity=[]
+          for name in ('naptan','bods','tnds','nptg'):
+              item=sources.get(name)
+              if not isinstance(item,dict): raise SystemExit(f'Mandatory {name} source provenance is absent from the prepared candidate.')
+              validity.append({'name':name,'identity':item.get('identity') or item.get('source'),'outcome':item.get('outcome'),
+                               'retrievedAt':item.get('retrievedAt') or item.get('checkedAt'),'checkedAt':item.get('checkedAt'),
+                               'validFrom':item.get('validFrom'),'validTo':item.get('validTo'),'sourceHash':item.get('sourceHash')})
+          def artifact(name, aid, digest, producer_run):
+              return {'name':name,'artifactId':aid,'artifactDigest':digest,'producerRunId':producer_run}
+          metadata={
+            'stage':'B_NATIONAL_PREPARED','state':'COMPLETE_NATIONAL_PREPARED_REVIEW_ONLY',
+            'producer':{'repository':os.environ['GITHUB_REPOSITORY'],'workflow':run.get('name'),'workflowId':str(run.get('workflow_id')),
+                        'runId':str(run.get('id')),'runAttempt':str(run.get('run_attempt')),'commitSha':run.get('head_sha'),
+                        'ref':'refs/heads/'+run.get('head_branch'),'event':run.get('event')},
+            'inputArtifacts':[artifact('primary-source',os.environ['PRIMARY_ID'],os.environ['PRIMARY_DIGEST'],os.environ['PRIMARY_RUN']),
+                              artifact('tnds-source',os.environ['TNDS_ID'],os.environ['TNDS_DIGEST'],os.environ['TNDS_RUN'])],
+            'sourceValidity':validity,'assessmentDate':status.get('candidateGeneratedAt','')[:10],
+            'preparationSchema':'v2','structuralValidationSha256':hashlib.sha256((root/'structural-validation.json').read_bytes()).hexdigest(),
+            'compatibility':{'applicationCommit':os.environ['GITHUB_SHA'],'release':app,'preparationSchema':'v2'},
+            'completeness':{'state':'COMPLETE','bodsRegions':9,'tndsRegions':8},'application':app,
+            'eligibility':{'plannerEligible':False,'publicationEligible':False,'productionEligible':False}}
+          if status.get('repositoryCommit') != os.environ['GITHUB_SHA'] or str(status.get('workflowRun')) != os.environ['GITHUB_RUN_ID']:
+              raise SystemExit('Prepared checkpoint candidate does not match this exact producer commit and run.')
+          Path(os.environ['RUNNER_TEMP'],'au3-c1-national-checkpoint-metadata.json').write_text(json.dumps(metadata,sort_keys=True,indent=2)+'\n')
+          PY
+          python tools/atlas-bus-data/au3_c1_checkpoints.py create --content-root national-prepared-checkpoint --metadata "$RUNNER_TEMP/au3-c1-national-checkpoint-metadata.json" --manifest "$RUNNER_TEMP/au3-c1-national-checkpoint.json"
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root national-prepared-checkpoint --manifest "$RUNNER_TEMP/au3-c1-national-checkpoint.json" --stage B_NATIONAL_PREPARED --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          mkdir -p au3-c1-national-checkpoint-artifact/content
+          cp -a national-prepared-checkpoint/. au3-c1-national-checkpoint-artifact/content/
+          cp "$RUNNER_TEMP/au3-c1-national-checkpoint.json" au3-c1-national-checkpoint-artifact/checkpoint-manifest.json
+      - name: Upload immutable national preparation checkpoint
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-c1-national-prepared-${{ github.run_id }}
+          path: au3-c1-national-checkpoint-artifact
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
       - name: Build the complete date-valid official TfL iBus operator index
         if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
         run: |

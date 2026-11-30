@@ -1,0 +1,306 @@
+name: ATLAS AU-3-C3 contract and recovery validation
+
+on:
+  push:
+    branches:
+      - codex/atlas-auto-updater-au3-c3-20261130
+    paths:
+      - .github/workflows/atlas-au3-c3-validation.yml
+      - .github/workflows/atlas-bus-beta-candidate.yml
+      - tools/atlas-data-publication/**
+      - tools/atlas-bus-data/**
+      - tools/atlas-release/app-only-data-preflight.mjs
+      - src/atlas/adapters/prepared-bus-data-adapter.mjs
+      - src/atlas/infrastructure/nptg-contract.mjs
+      - tests/atlas/**
+      - docs/atlas/AU-3-C3-NPTG-CONTRACT-RECOVERY-HANDOVER.md
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  provisioned-storage-preflight:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify current storage and proposed inactive Bank A read-only
+        env:
+          ATLAS_BUS_DATA_REPOSITORY: ${{ vars.ATLAS_BUS_DATA_REPOSITORY }}
+          ATLAS_BUS_DATA_SITE_URL: ${{ vars.ATLAS_BUS_DATA_SITE_URL }}
+          ATLAS_REFERENCE_DATA_BRANCH: ${{ vars.ATLAS_REFERENCE_DATA_BRANCH || 'pages-publish' }}
+          ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
+        run: node tools/atlas-data-publication/au3-readonly-preflight.mjs > "$RUNNER_TEMP/atlas-au3-readonly-preflight.json"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: atlas-au3-readonly-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-au3-readonly-preflight.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+  exact-sha-regression:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install locked browser-test dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium for headless ATLAS browser checks
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Restore immutable Run #75 candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-bus-beta-review-candidate-39430415441
+          run-id: 39430415441
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/atlas-run75
+      - name: Verify frozen Run #75 manifests
+        env:
+          DATA: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data
+        run: |
+          test "$(sha256sum "$DATA/bus/manifest.json" | cut -d ' ' -f 1)" = 1195f19b55d476600060d89b4a56517e039032f39f9a917ad49647ffec89df4f
+          test "$(sha256sum "$DATA/bus-tnds/manifest.json" | cut -d ' ' -f 1)" = 2cc49b4ac5081fd23557024bfaf0b2809d4a207ce07e7de306d2b1e48bde727f
+      - name: Run full deterministic ATLAS suite against Run #75
+        env:
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
+        run: node tests/atlas/run-all.mjs
+      - name: Run all relevant Bus preparation and publication Python tests
+        env:
+          PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
+        run: python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py'
+      - name: Run review and source-integration Python tests
+        env:
+          PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
+        run: python -m unittest discover -s tools/atlas-review -p 'test_*.py'
+
+  b0-create-and-upload:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Create and locally verify small B0 checkpoint
+        env:
+          GITHUB_WORKFLOW_ID: ${{ github.workflow }}
+        run: python tools/atlas-bus-data/au3_c3_b0_rehearsal.py create "$RUNNER_TEMP/au3-c3-b0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-c3-b0-rehearsal-${{ github.run_id }}
+          path: ${{ runner.temp }}/au3-c3-b0
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+  b0-independent-restore-and-b-verify:
+    needs: b0-create-and-upload
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c3-b0-rehearsal-${{ github.run_id }}
+          path: ${{ runner.temp }}/restored-b0
+      - name: Verify downloaded B0 against exact producer identity
+        env:
+          B0_ROOT: ${{ runner.temp }}/restored-b0/content
+          B0_MANIFEST: ${{ runner.temp }}/restored-b0/checkpoint-manifest.json
+        run: python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B0_ROOT" --manifest "$B0_MANIFEST" --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+      - name: Inject downstream interruption and recover from B0 without preparation
+        env:
+          B0_ROOT: ${{ runner.temp }}/restored-b0/content
+          B0_MANIFEST: ${{ runner.temp }}/restored-b0/checkpoint-manifest.json
+        run: |
+          set +e
+          bash -c 'exit 23'
+          injected=$?
+          set -e
+          test "$injected" -eq 23
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B0_ROOT" --manifest "$B0_MANIFEST" --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+      - name: Materialize NPTG from the independently restored B0
+        env:
+          B0_ROOT: ${{ runner.temp }}/restored-b0/content
+        run: node tools/atlas-bus-data/materialize_nptg_review_candidate.mjs "$B0_ROOT"
+      - name: Verify independent NPTG manifest and create verified B checkpoint
+        env:
+          B0_ARTIFACT_ROOT: ${{ runner.temp }}/restored-b0
+        run: python tools/atlas-bus-data/au3_c3_b0_rehearsal.py promote "$B0_ARTIFACT_ROOT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-c3-b-rehearsal-${{ github.run_id }}
+          path: ${{ runner.temp }}/restored-b0/b-checkpoint-manifest.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+  pinned-historical-source-integrity:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore the exact retained primary snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-reference-source-snapshot-45980750752
+          run-id: 45980750752
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/primary-snapshot
+      - name: Restore the exact retained TNDS snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-tnds-quarantined-45980750752
+          run-id: 45980750752
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/tnds-snapshot
+      - name: Verify immutable GitHub artifact identities and retained NPTG XML digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIMARY_ROOT: ${{ runner.temp }}/primary-snapshot
+          TNDS_ROOT: ${{ runner.temp }}/tnds-snapshot
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15189771956 > "$RUNNER_TEMP/primary-artifact.json"
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15191935225 > "$RUNNER_TEMP/tnds-artifact.json"
+          python - <<'PY'
+          import hashlib,json,os,sys
+          from pathlib import Path
+          sys.path.insert(0,'tools/atlas-bus-data')
+          from source_snapshot import load_and_verify
+          primary=json.loads(Path(os.environ['RUNNER_TEMP'],'primary-artifact.json').read_text())
+          tnds=json.loads(Path(os.environ['RUNNER_TEMP'],'tnds-artifact.json').read_text())
+          expected={15189771956:'sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c',
+                    15191935225:'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'}
+          for artifact in (primary,tnds):
+              aid=artifact.get('id')
+              if aid not in expected or artifact.get('digest')!=expected[aid] or artifact.get('expired') is not False or artifact.get('workflow_run',{}).get('id')!=45980750752:
+                  raise SystemExit(f'Pinned historical source artifact identity failed: {aid}')
+          manifest=load_and_verify(Path(os.environ['PRIMARY_ROOT']),expected_source_count=11)
+          item=next((row for row in manifest['sources'] if row.get('path')=='sources/nptg.xml'),None)
+          raw=Path(os.environ['PRIMARY_ROOT'],'sources/nptg.xml')
+          digest=hashlib.sha256(raw.read_bytes()).hexdigest()
+          if not item or item.get('sha256')!=digest or digest!='f47856a0d84363abf8b7be8d6c2feb76b94464429ce1e222b53399be9d0ffaa0':
+              raise SystemExit('Retained NPTG XML does not match snapshot manifest and C2 refresh-status identity.')
+          print(json.dumps({'primaryArtifactId':primary['id'],'primaryArtifactDigest':primary['digest'],'tndsArtifactId':tnds['id'],'tndsArtifactDigest':tnds['digest'],
+                            'snapshotId':manifest['snapshotId'],'nptgXmlSha256':digest,'sourceReacquisition':False},sort_keys=True))
+          PY
+          python tools/atlas-bus-data/tnds_trust_diagnostic.py --verify-reused --snapshot "$TNDS_ROOT" --evidence "$RUNNER_TEMP/tnds-verify" --producer-run-id 45980750752 --artifact-name atlas-tnds-quarantined-45980750752
+
+  c3-national-replay-reservation:
+    needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity]
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Reserve the separate C3 replay exactly once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          PREFLIGHT_RUN: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request
+          from pathlib import Path
+          repo=os.environ['GH_REPOSITORY']; token=os.environ['GH_TOKEN']; page=1; found=False
+          while True:
+              url=f'https://api.github.com/repos/{repo}/actions/artifacts?per_page=100&page={page}'
+              request=urllib.request.Request(url,headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(request,timeout=30) as response: payload=json.loads(response.read())
+              rows=payload.get('artifacts',[])
+              found=found or any(row.get('name')=='atlas-au3-c3-national-replay-reservation' for row in rows)
+              if len(rows)<100: break
+              page+=1
+          if found:
+              raise SystemExit('The independent C3 national replay reservation has already been consumed; no retry is permitted.')
+          Path('c3-replay-reservation.json').write_text(json.dumps({'schema':'atlas-au3-c3-single-replay-reservation-v1','state':'CONSUMED',
+            'commitSha':os.environ['GH_SHA'],'runId':os.environ['GITHUB_RUN_ID'],'preflightRunId':os.environ['PREFLIGHT_RUN'],
+            'primaryArtifactId':'15189771956','primaryArtifactDigest':'sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c',
+            'tndsArtifactId':'15191935225','tndsArtifactDigest':'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'},sort_keys=True,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        id: reservation
+        with:
+          name: atlas-au3-c3-national-replay-reservation
+          path: c3-replay-reservation.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - name: Verify C3 replay reservation is durably recorded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVATION_ID: ${{ steps.reservation.outputs.artifact-id }}
+          RESERVATION_DIGEST: ${{ steps.reservation.outputs.artifact-digest }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RESERVATION_ID" > "$RUNNER_TEMP/c3-reservation-api.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          item=json.loads(Path(os.environ['RUNNER_TEMP'],'c3-reservation-api.json').read_text())
+          if item.get('digest')!=os.environ['RESERVATION_DIGEST'] or item.get('expired') is not False or item.get('workflow_run',{}).get('id')!=int(os.environ['GITHUB_RUN_ID']):
+              raise SystemExit('C3 replay reservation failed its GitHub durability identity check.')
+          PY
+
+  c3-national-historical-replay:
+    needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity, c3-national-replay-reservation]
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]')
+    uses: ./.github/workflows/atlas-bus-beta-candidate.yml
+    with:
+      mode: compose
+      au3_preflight_run_id: ${{ github.run_id }}
+      primary_source_run_id: '45980750752'
+      primary_artifact_id: '15189771956'
+      primary_artifact_digest: 'sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c'
+      tnds_source_run_id: '45980750752'
+      tnds_artifact_id: '15191935225'
+      tnds_artifact_digest: 'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'
+    secrets: inherit

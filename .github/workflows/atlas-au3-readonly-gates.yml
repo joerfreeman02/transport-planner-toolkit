@@ -205,14 +205,15 @@ jobs:
               bus_path=root/'atlas/data/bus/manifest.json'; bus=json.loads(bus_path.read_text())
               expected=['east_anglia','east_midlands','london','north_east','north_west','south_east','south_west','west_midlands','yorkshire']
               bus['sources']['bods']['regions']=[{'region':name,'serviceCount':1000,'sourceHash':'1'*64} for name in expected]
-              bus['sources']['nptg'].update({'sourceHash':'2'*64,'url':'https://example.invalid/synthetic-nptg-fixture'}); bus['generatedAt']=generated
+              nptg_hash=bus['sources']['nptg']['sha256']
+              bus['sources']['nptg'].update({'sourceHash':nptg_hash,'url':'https://example.invalid/synthetic-nptg-fixture'}); bus['generatedAt']=generated
               bus_path.write_text(json.dumps(bus,sort_keys=True)+'\n')
               tnds_path=root/'atlas/data/bus-tnds/manifest.json'; tnds=json.loads(tnds_path.read_text()); tnds['generatedAt']=generated; tnds['source']='synthetic-rehearsal-fixture'; tnds_path.write_text(json.dumps(tnds,sort_keys=True)+'\n')
               release=json.loads(Path('atlas/config/atlas-release.json').read_text()); release_path=root/'atlas/config/atlas-release.json'; release_path.parent.mkdir(parents=True,exist_ok=True); release_path.write_text(json.dumps(release,sort_keys=True)+'\n')
               status={'schema':'atlas-bus-refresh-status-v1','status':'validated','validation':'passed','reviewOnly':True,'diagnosticOnly':True,
                 'repositoryCommit':os.environ['FIXTURE_COMMIT'],'workflowRun':os.environ['FIXTURE_RUN'],'candidateGeneratedAt':generated,
                 'version':release['version'],'build':release['build'],'preparedCounts':{'bodsRegionCount':9,'bodsServiceCount':9},
-                'sources':{name:{'identity':'synthetic rehearsal fixture','outcome':'complete','retrievedAt':generated,'validFrom':'2026-01-01','validTo':'2027-01-01','sourceHash':'3'*64} for name in ('naptan','bods','tnds','nptg')},
+                'sources':{name:{'identity':'synthetic rehearsal fixture','outcome':'complete','retrievedAt':generated,'validFrom':'2026-01-01','validTo':'2027-01-01','sourceHash':nptg_hash if name=='nptg' else '3'*64} for name in ('naptan','bods','tnds','nptg')},
                 'plannerEligible':False,'publicationEligible':False,'productionEligible':False}
               status_path=root/'atlas/data/status/manifest.json'; status_path.parent.mkdir(parents=True,exist_ok=True); status_path.write_text(json.dumps(status,sort_keys=True)+'\n')
               shutil.copytree(root,'candidate-site')
@@ -241,7 +242,7 @@ jobs:
           from pathlib import Path
           root=Path(os.environ['RUNNER_TEMP'],'au3-c2-rehearsal','content'); run=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c2-rehearsal','run.json').read_text())
           app=json.loads((root/'atlas/config/atlas-release.json').read_text()); status=json.loads((root/'atlas/data/status/manifest.json').read_text())
-          source_validity=[{'name':name,'identity':'synthetic rehearsal fixture','outcome':'complete','retrievedAt':status['candidateGeneratedAt'],'validFrom':'2026-01-01','validTo':'2027-01-01','sourceHash':str(i)*64} for i,name in enumerate(('naptan','bods','tnds','nptg'),1)]
+          source_validity=[{'name':name,'identity':'synthetic rehearsal fixture','outcome':'complete','retrievedAt':status['candidateGeneratedAt'],'validFrom':'2026-01-01','validTo':'2027-01-01','sourceHash':status['sources'][name]['sourceHash']} for name in ('naptan','bods','tnds','nptg')]
           metadata={'stage':'B_NATIONAL_PREPARED','state':'COMPLETE_NATIONAL_PREPARED_REVIEW_ONLY','producer':{'repository':os.environ['GH_REPOSITORY'],'workflow':run['name'],'workflowId':str(run['workflow_id']),'runId':str(run['id']),'runAttempt':str(run['run_attempt']),'commitSha':run['head_sha'],'ref':os.environ['GH_REF'],'event':run['event']},
             'inputArtifacts':[{'name':'synthetic-primary-fixture','artifactId':'1','artifactDigest':'sha256:'+'a'*64,'producerRunId':str(run['id'])},{'name':'synthetic-tnds-fixture','artifactId':'2','artifactDigest':'sha256:'+'b'*64,'producerRunId':str(run['id'])}],
             'sourceValidity':source_validity,'assessmentDate':'2026-11-30','preparationSchema':'v2','structuralValidationSha256':hashlib.sha256((root/'structural-validation.json').read_bytes()).hexdigest(),

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createAtlasDataSourceResolver } from '../../src/atlas/infrastructure/atlas-data-sources.mjs';
+import { normalizeNptgSourceHash, validateNptgShardMap } from '../../src/atlas/infrastructure/nptg-contract.mjs';
 import { assertApprovedLiveDataIdentity, dataPublicationIdentity, verifyIbusFixture } from './release-boundary.mjs';
 
 const EXPECTED_REGIONS = new Set(['EA', 'EM', 'NE', 'NW', 'SE', 'SW', 'WM', 'Y']);
@@ -143,10 +144,16 @@ export async function validateAppOnlyDataSnapshot({ snapshotRoot, approvedDataId
   const nptgConfig = sources.datasets?.nptg;
   if (!nptgConfig?.baseUrl) throw new Error('Production eligibility requires the intended NPTG dataset to be integrated and configured.');
   const nptg = await readJson(root, 'atlas/data/nptg/manifest.json');
-  if (nptg.schema !== 'atlas-prepared-nptg-v1' || !nptg.baseVersion || !nptg.source?.sha256 || !/^[0-9a-f]{64}$/i.test(nptg.source.sha256)
-      || !Number.isInteger(nptg.localityShardKeyLength) || !nptg.localityShards || !nptg.shards || !Object.keys(nptg.localityShards).length) {
+  let nptgSourceHash;
+  try { nptgSourceHash = normalizeNptgSourceHash(nptg.source, 'Published NPTG source'); validateNptgShardMap(nptg); }
+  catch (error) { throw new Error(`Production NPTG manifest is missing valid source or shard identity: ${error.message}`); }
+  if (nptg.schema !== 'atlas-prepared-nptg-v1' || !nptg.baseVersion || !nptgSourceHash
+      || !Number.isInteger(nptg.localityShardKeyLength)) {
     throw new Error('Production NPTG manifest is missing its independent source version or locality-shard identity.');
   }
+  const statusNptgHash = normalizeNptgSourceHash(status.sources?.nptg, 'Refresh-status NPTG source');
+  const busNptgHash = normalizeNptgSourceHash(bus.sources?.nptg, 'Prepared Bus NPTG source');
+  if (nptgSourceHash !== statusNptgHash || nptgSourceHash !== busNptgHash) throw new Error('Production NPTG source hash conflicts with prepared Bus or refresh-status provenance.');
   for (const [key, relative] of Object.entries(nptg.localityShards)) {
     if (!safeRelativePath(relative) || !relative.startsWith('localities/')) throw new Error(`Production NPTG locality shard path is invalid: ${relative}`);
     const expected = nptg.shards[key];

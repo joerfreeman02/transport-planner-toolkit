@@ -55,7 +55,7 @@ def validate_metadata(metadata: dict) -> None:
         raise ValueError("Checkpoint producer commit SHA is invalid.")
     if not producer.get("ref") or not producer.get("event"):
         raise ValueError("Checkpoint producer ref/event identity is missing.")
-    if metadata.get("stage") not in {"B_NATIONAL_PREPARED", "C_IBUS_SOURCE_REVIEW"}:
+    if metadata.get("stage") not in {"B0_PRE_NPTG", "B_NATIONAL_PREPARED", "C_IBUS_SOURCE_REVIEW"}:
         raise ValueError("Unsupported AU-3-C1 checkpoint stage.")
     if metadata.get("assessmentDate"):
         assessment_date = dt.date.fromisoformat(metadata["assessmentDate"])
@@ -77,7 +77,7 @@ def validate_metadata(metadata: dict) -> None:
 
 
 def validate_stage_content(stage: str, content_root: Path, metadata: dict) -> None:
-    if stage == "B_NATIONAL_PREPARED":
+    if stage in {"B0_PRE_NPTG", "B_NATIONAL_PREPARED"}:
         release = read_json(content_root / "atlas/config/atlas-release.json")
         status = read_json(content_root / "atlas/data/status/manifest.json")
         bus = read_json(content_root / "atlas/data/bus/manifest.json")
@@ -120,6 +120,59 @@ def validate_stage_content(stage: str, content_root: Path, metadata: dict) -> No
             raise ValueError("Prepared checkpoint application compatibility identity differs from its exact producer and release.")
         if not metadata.get("sourceValidity") or not metadata.get("inputArtifacts"):
             raise ValueError("Prepared checkpoint source retrieval/validity or raw input artifact lineage is missing.")
+        if stage == "B0_PRE_NPTG":
+            if metadata.get("state") != "INCOMPLETE_FOR_PUBLICATION_REVIEW_ONLY" or (metadata.get("completeness") or {}).get("state") != "PRE_NPTG_MATERIALISATION":
+                raise ValueError("B0 must be explicitly identified as incomplete before NPTG materialisation.")
+            if (content_root / "atlas/data/nptg/manifest.json").exists():
+                raise ValueError("B0 must be captured before independent NPTG materialisation.")
+            source = bus.get("sources", {}).get("nptg", {})
+            aliases = [source.get(key) for key in ("sha256", "sourceHash") if source.get(key) is not None]
+            status_hash = status.get("sources", {}).get("nptg", {}).get("sourceHash")
+            if (not aliases or not SHA256.fullmatch(str(status_hash or ""))
+                    or any(not SHA256.fullmatch(str(value)) or str(value).lower() != status_hash.lower() for value in aliases)):
+                raise ValueError("B0 embedded NPTG source identity disagrees with refresh status.")
+            locality_shards = bus.get("localityShards")
+            shard_hashes = bus.get("localityShardHashes")
+            if not isinstance(locality_shards, dict) or not locality_shards or not isinstance(shard_hashes, dict) or set(locality_shards) != set(shard_hashes):
+                raise ValueError("B0 prepared Bus manifest is missing locality shard paths or builder hashes.")
+            for key, relative in locality_shards.items():
+                parts = relative.split("/") if isinstance(relative, str) else []
+                if (not key or not isinstance(relative, str) or not relative.startswith("localities/")
+                        or any(not part or part in {".", ".."} or part.startswith(".") for part in parts) or "\\" in relative):
+                    raise ValueError(f"B0 locality sidecar path is unsafe: {relative!r}")
+                shard_path = content_root / "atlas/data/bus" / Path(*parts)
+                if (not shard_path.is_file() or not SHA256.fullmatch(str(shard_hashes[key]))
+                        or hashlib.sha256(shard_path.read_bytes()).hexdigest() != shard_hashes[key]):
+                    raise ValueError(f"B0 embedded NPTG locality sidecar failed its builder hash: {key}")
+            return
+        nptg_path = content_root / "atlas/data/nptg/manifest.json"
+        nptg = read_json(nptg_path)
+        bus_sources = bus.get("sources", {}).get("nptg", {})
+        bus_hashes = [bus_sources.get(key) for key in ("sha256", "sourceHash") if bus_sources.get(key) is not None]
+        nptg_source = nptg.get("source", {})
+        independent_hash = nptg_source.get("sourceHash", nptg_source.get("sha256"))
+        independent_aliases = [nptg_source.get(key) for key in ("sha256", "sourceHash") if nptg_source.get(key) is not None]
+        status_hash = status.get("sources", {}).get("nptg", {}).get("sourceHash")
+        if (nptg.get("schema") != "atlas-prepared-nptg-v1" or not SHA256.fullmatch(str(independent_hash or ""))
+                or any(not SHA256.fullmatch(str(value)) or str(value).lower() != independent_hash.lower() for value in independent_aliases)
+                or not bus_hashes or any(not SHA256.fullmatch(str(value)) or str(value).lower() != independent_hash.lower() for value in bus_hashes)
+                or not SHA256.fullmatch(str(status_hash or "")) or status_hash.lower() != independent_hash.lower()):
+            raise ValueError("B checkpoint independent NPTG source identity disagrees with Bus or refresh-status provenance.")
+        locality_shards = nptg.get("localityShards")
+        descriptors = nptg.get("shards")
+        if not isinstance(locality_shards, dict) or not locality_shards or not isinstance(descriptors, dict) or set(locality_shards) != set(descriptors):
+            raise ValueError("B checkpoint independent NPTG manifest has missing or extra locality shard descriptors.")
+        for key, relative in locality_shards.items():
+            parts = relative.split("/") if isinstance(relative, str) else []
+            if (not key or not isinstance(relative, str) or not relative.startswith("localities/")
+                    or any(not part or part in {".", ".."} or part.startswith(".") for part in parts) or "\\" in relative):
+                raise ValueError(f"B checkpoint NPTG shard path is unsafe: {relative!r}")
+            descriptor = descriptors[key]
+            shard_path = content_root / "atlas/data/nptg" / Path(*parts)
+            if (descriptor.get("path") != relative or not shard_path.is_file()
+                    or shard_path.stat().st_size != int(descriptor.get("bytes", -1))
+                    or hashlib.sha256(shard_path.read_bytes()).hexdigest() != descriptor.get("sha256")):
+                raise ValueError(f"B checkpoint NPTG shard fails independent manifest verification: {key}")
     elif stage == "C_IBUS_SOURCE_REVIEW":
         report = read_json(content_root / "source-quality-review.json")
         if report.get("runtimeUse") != "NONE_REVIEW_ONLY" or any(report.get(key) is not False for key in ("plannerEligible", "publicationEligible", "productionEligible")):
@@ -213,7 +266,7 @@ def main() -> None:
     verify = sub.add_parser("verify")
     verify.add_argument("--content-root", type=Path, required=True)
     verify.add_argument("--manifest", type=Path, required=True)
-    verify.add_argument("--stage", required=True)
+    verify.add_argument("--stage", required=True, choices=("B0_PRE_NPTG", "B_NATIONAL_PREPARED", "C_IBUS_SOURCE_REVIEW"))
     verify.add_argument("--expected-run-id", required=True)
     verify.add_argument("--expected-commit-sha", required=True)
     args = parser.parse_args()

@@ -817,6 +817,7 @@ def build_v2(args: argparse.Namespace) -> dict:
         relative = f"localities/{key}.json.gz"
         compact_json(output / relative, {"schema": LOCALITY_SCHEMA, "shardKey": key, "localities": sorted(records, key=lambda item: item["id"])})
         locality_shards[key] = relative
+    locality_shard_hashes = {key: sha256(output / relative) for key, relative in sorted(locality_shards.items())}
 
     reference_groups: dict[str, list[dict]] = defaultdict(list)
     for stop_id, source in sorted(naptan.stops.items()):
@@ -846,11 +847,12 @@ def build_v2(args: argparse.Namespace) -> dict:
         "referenceStopFields": ["id", "name", "naptanCode", "indicator", "stopType", "busStopType", "transportMode", "knownTransportMode", "busPreparedEligible", "busDomainEligible", "timetableCallEligible", "timetableCallExpectation", "sourceValidity", "coordinateValid", "latitude", "longitude", "coordinateMethod", "status", "logicalGroupRefs", "nptgLocalityCode", "administrativeAreaCode", "modifiedAt", "provenance"],
         "sources": {
             "naptan": {"url": "https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=xml", **naptan.metadata, "stopCount": len(stops), "excludedRecordCount": excluded},
-            "nptg": {"url": "https://naptan.api.dft.gov.uk/v1/nptg", **nptg.metadata, "localityCount": len(nptg.localities), "districtCount": len(nptg.districts)},
+            "nptg": {"url": "https://naptan.api.dft.gov.uk/v1/nptg", **nptg.metadata,
+                     "sourceHash": nptg.metadata["sha256"], "localityCount": len(nptg.localities), "districtCount": len(nptg.districts)},
             "bods": {"url": BODS_URL, "sha256": combined_bods_hash, "regions": region_metadata},
         },
         "qa": {"naptan": naptan.qa, "nptg": nptg.qa},
-        "stopShards": stop_shards, "serviceShards": dict(sorted(service_shards.items())), "groupShards": group_shards, "localityShards": locality_shards, "referenceStopPointShards": reference_shards,
+        "stopShards": stop_shards, "serviceShards": dict(sorted(service_shards.items())), "groupShards": group_shards, "localityShards": locality_shards, "localityShardHashes": locality_shard_hashes, "referenceStopPointShards": reference_shards,
         "counts": {"activeStopPointCount": len(stops), "logicalGroupCount": len(naptan.groups), "localityCount": len(nptg.localities), "districtCount": len(nptg.districts), "referenceStopPointCount": len(naptan.stops), "stopShardCount": len(stop_shards), "serviceShardCount": sum(len(paths) for paths in service_shards.values()), "logicalGroupShardCount": len(group_shards), "localityShardCount": len(locality_shards), "referenceStopPointShardCount": len(reference_shards)},
     }
     compact_json(output / "manifest.json", manifest)

@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import importlib.util
 import gzip
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -490,6 +492,46 @@ class PreparedDataV2ParserTests(unittest.TestCase):
             self.assertFalse(list(output.rglob("*.xml")))
             self.assertNotIn("downloadedAt", manifest["sources"]["naptan"])
             self.assertNotIn("downloadedAt", manifest["sources"]["nptg"])
+            raw_nptg_hash = hashlib.sha256((FIXTURES / "nptg-2.1.xml").read_bytes()).hexdigest()
+            self.assertEqual(manifest["sources"]["nptg"]["sha256"], raw_nptg_hash)
+            self.assertEqual(manifest["sources"]["nptg"]["sourceHash"], raw_nptg_hash)
+            self.assertEqual(set(manifest["localityShardHashes"]), set(manifest["localityShards"]))
+            for key, relative in manifest["localityShards"].items():
+                self.assertEqual(manifest["localityShardHashes"][key], hashlib.sha256((output / relative).read_bytes()).hexdigest())
+
+            # Exercise the real producer-consumer seam: the unmodified output
+            # from build_v2 is passed to the production JavaScript materializer.
+            candidate_site = root / "candidate-site"
+            candidate_bus = candidate_site / "atlas" / "data" / "bus"
+            candidate_bus.parent.mkdir(parents=True)
+            shutil.copytree(output, candidate_bus)
+            status_root = candidate_site / "atlas" / "data" / "status"
+            status_root.mkdir(parents=True)
+            (status_root / "manifest.json").write_text(json.dumps({
+                "schema": "atlas-bus-refresh-status-v1", "reviewOnly": True,
+                "productionEligible": False, "publicationEligible": False, "plannerEligible": False,
+                "candidateGeneratedAt": "2026-09-01T00:00:00Z", "workflowRun": "fixture-builder-run",
+                "sources": {"nptg": {"sourceHash": raw_nptg_hash}},
+            }), encoding="utf-8")
+            node = shutil.which("node")
+            self.assertIsNotNone(node, "Node.js is required for the production materializer contract test.")
+            materializer = Path(__file__).with_name("materialize_nptg_review_candidate.mjs")
+            passed = subprocess.run([node, str(materializer), str(candidate_site)], capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            independent = json.loads((candidate_site / "atlas/data/nptg/manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(independent["source"]["sha256"], raw_nptg_hash)
+            self.assertEqual(independent["source"]["sourceHash"], raw_nptg_hash)
+            self.assertEqual(set(independent["shards"]), set(manifest["localityShards"]))
+
+            conflict_site = root / "conflict-site"
+            shutil.copytree(candidate_site, conflict_site)
+            shutil.rmtree(conflict_site / "atlas/data/nptg")
+            conflict_status = json.loads((conflict_site / "atlas/data/status/manifest.json").read_text(encoding="utf-8"))
+            conflict_status["sources"]["nptg"]["sourceHash"] = "0" * 64
+            (conflict_site / "atlas/data/status/manifest.json").write_text(json.dumps(conflict_status), encoding="utf-8")
+            rejected = subprocess.run([node, str(materializer), str(conflict_site)], capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("source hashes conflict", rejected.stderr)
             self.assertNotIn("downloadedAt", manifest["sources"]["bods"])
             self.assertEqual(manifest["sources"]["naptan"]["sourceCreationDateTime"], "2026-09-15T16:46:50+01:00")
             v1_output = root / "prepared-v1"

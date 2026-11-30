@@ -120,7 +120,7 @@ test('prepared v2 decodes physical stops and exposes sidecars without changing v
         : pathname.endsWith('/services/2100A-south-east.json.gz') ? { schema: 'atlas-prepared-bus-data-v2', services: [service] }
             : pathname.endsWith('/groups/210.json.gz') ? { schema: 'atlas-prepared-logical-groups-v1', groups: [group] }
             : pathname.endsWith('/references/210.json.gz') ? { schema: 'atlas-national-reference-stop-points-v1', stopPoints: [referenceStop, referenceMember] }
-            : pathname.endsWith('/localities/E00.json.gz') ? { schema: 'atlas-prepared-nptg-localities-v1', localities: [locality] }
+            : pathname.endsWith('/localities/E00.json.gz') ? { schema: 'atlas-prepared-nptg-localities-v1', shardKey: 'E00', localities: [locality] }
               : null;
     return Promise.resolve(value ? new Response(JSON.stringify(value), { status: 200 }) : new Response('', { status: 404 }));
   };

@@ -46,9 +46,11 @@ class CandidateEligibilityTests(unittest.TestCase):
         }
         write_json(release_path, RELEASE)
         write_json(status_path, status)
-        write_json(bus_path, {"generatedAt": GENERATED, "sources": {"bods": {"regions": [{"region": x} for x in BODS]}}})
-        write_json(tnds_path, {"generatedAt": GENERATED, "regions": TNDS})
         nptg_source_hash = "c" * 64
+        write_json(bus_path, {"schema": "atlas-prepared-bus-data-v2", "generatedAt": GENERATED,
+                              "sources": {"bods": {"regions": [{"region": x} for x in BODS]},
+                                          "nptg": {"sha256": nptg_source_hash, "sourceHash": nptg_source_hash}}})
+        write_json(tnds_path, {"generatedAt": GENERATED, "regions": TNDS})
         locality_path = site / "atlas/data/nptg/localities/E00.json"
         locality_payload = {"schema": "atlas-prepared-nptg-localities-v1", "localities": [{"id": f"nptg:E{i:03d}"} for i in range(4)]}
         write_json(locality_path, locality_payload)

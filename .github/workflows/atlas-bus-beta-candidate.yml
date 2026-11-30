@@ -111,7 +111,7 @@ jobs:
                   raise SystemExit('AU-3 preflight must belong to this exact candidate workflow run.')
               run=get(f'/repos/{repo}/actions/runs/{au3}')
               if (run.get('head_sha') != os.environ['GH_SHA'] or run.get('head_branch') != os.environ['GH_REF_NAME']
-                  or run.get('event') != 'push' or run.get('path','').split('/')[-1] != 'atlas-au3-readonly-gates.yml'
+                  or run.get('event') != 'push' or run.get('path','').split('/')[-1] not in ('atlas-au3-readonly-gates.yml','atlas-au3-c3-validation.yml')
                   or run.get('status') not in ('in_progress','completed') or run.get('conclusion') not in (None,'success')):
                   raise SystemExit('AU-3 preflight run is not the active successful exact-SHA/ref gate run.')
               artifacts=get(f'/repos/{repo}/actions/runs/{au3}/artifacts?per_page=100').get('artifacts',[])
@@ -353,6 +353,51 @@ jobs:
       - name: Structurally validate prepared Bus and TNDS manifests and shards
         if: inputs.mode == 'compose'
         run: python tools/atlas-bus-data/validate_candidate.py --site-root candidate-site --report "$RUNNER_TEMP/candidate-validation.json"
+
+      - name: Create and verify the durable pre-materialization B0 checkpoint
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        id: create-b0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIMARY_RUN: ${{ inputs.primary_source_run_id || github.run_id }}
+          PRIMARY_ID: ${{ inputs.primary_artifact_id || steps.primary-artifact.outputs.artifact-id }}
+          PRIMARY_DIGEST: ${{ inputs.primary_artifact_digest || steps.primary-artifact.outputs.artifact-digest }}
+          TNDS_RUN: ${{ inputs.tnds_source_run_id || github.run_id }}
+          TNDS_ID: ${{ inputs.tnds_artifact_id || steps.tnds-artifact.outputs.artifact-id }}
+          TNDS_DIGEST: ${{ inputs.tnds_artifact_digest || steps.tnds-artifact.outputs.artifact-digest }}
+          CANDIDATE_SITE: candidate-site
+          B0_OUTPUT_ROOT: au3-c3-b0-artifact
+          STRUCTURAL_VALIDATION_REPORT: ${{ runner.temp }}/candidate-validation.json
+          RUN_METADATA_PATH: ${{ runner.temp }}/au3-c3-b0-run.json
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUN_METADATA_PATH"
+          python tools/atlas-bus-data/create_au3_c3_b0_checkpoint.py
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        id: upload-b0
+        with:
+          name: atlas-au3-c3-b0-national-${{ github.run_id }}
+          path: au3-c3-b0-artifact
+          if-no-files-found: ignore
+          overwrite: false
+          retention-days: 90
+      - name: Verify B0 artifact identity in GitHub before downstream processing
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          B0_ARTIFACT_ID: ${{ steps.upload-b0.outputs.artifact-id }}
+          B0_ARTIFACT_DIGEST: ${{ steps.upload-b0.outputs.artifact-digest }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$B0_ARTIFACT_ID" > "$RUNNER_TEMP/au3-c3-b0-artifact.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c3-b0-artifact.json').read_text())
+          if (str(artifact.get('id'))!=os.environ['B0_ARTIFACT_ID'] or artifact.get('digest')!=os.environ['B0_ARTIFACT_DIGEST']
+                  or artifact.get('expired') is not False or artifact.get('workflow_run',{}).get('id')!=int(os.environ['GITHUB_RUN_ID'])):
+              raise SystemExit('Uploaded B0 artifact identity or producer run failed GitHub verification.')
+          print(json.dumps({'artifactId':artifact['id'],'digest':artifact['digest'],'sizeInBytes':artifact.get('size_in_bytes'),'expired':artifact['expired']},sort_keys=True))
+          PY
 
       - name: Materialize an isolated NPTG review dataset from prepared locality shards
         if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''

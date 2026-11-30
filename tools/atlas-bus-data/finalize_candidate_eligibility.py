@@ -123,19 +123,32 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
         raise ValueError("Candidate does not prove complete eight-region TNDS source coverage.")
     nptg = read_json(nptg_path)
     nptg_localities = int((nptg.get("counts") or {}).get("localities", 0) or 0)
-    nptg_source_hash = (nptg.get("source") or {}).get("sha256")
+    nptg_source = nptg.get("source") or {}
+    nptg_sha256 = nptg_source.get("sha256")
+    nptg_source_alias = nptg_source.get("sourceHash")
+    if (nptg_sha256 is not None and not SHA256.fullmatch(str(nptg_sha256))) or (nptg_source_alias is not None and not SHA256.fullmatch(str(nptg_source_alias))):
+        raise ValueError("NPTG source hash is malformed.")
+    if nptg_sha256 is not None and nptg_source_alias is not None and str(nptg_sha256).lower() != str(nptg_source_alias).lower():
+        raise ValueError("NPTG source sha256 and sourceHash conflict.")
+    nptg_source_hash = nptg_source_alias or nptg_sha256
     locality_shards = nptg.get("localityShards") or {}
     shard_descriptors = nptg.get("shards") or {}
     if (nptg.get("schema") != "atlas-prepared-nptg-v1" or nptg_localities < 1
             or not SHA256.fullmatch(str(nptg_source_hash or ""))
             or not locality_shards or not isinstance(shard_descriptors, dict)):
         raise ValueError("Candidate has no validated, populated NPTG locality dataset.")
-    if nptg_source_hash != sources["nptg"].get("sourceHash"):
+    if str(nptg_source_hash).lower() != str(sources["nptg"].get("sourceHash", "")).lower():
         raise ValueError("NPTG dataset source hash does not match prepared source provenance.")
+    if bus.get("schema") == "atlas-prepared-bus-data-v2":
+        bus_source = bus.get("sources", {}).get("nptg", {})
+        aliases = [bus_source.get(key) for key in ("sha256", "sourceHash") if bus_source.get(key) is not None]
+        if (not aliases or any(not SHA256.fullmatch(str(value)) or str(value).lower() != str(nptg_source_hash).lower() for value in aliases)):
+            raise ValueError("Prepared Bus and independent NPTG source hashes are missing, invalid, or inconsistent.")
     for key, relative in locality_shards.items():
         parts = Path(str(relative)).parts
         descriptor = shard_descriptors.get(key)
         if (not isinstance(relative, str) or Path(relative).is_absolute() or ".." in parts
+                or "\\" in relative or any(not part or part.startswith(".") for part in parts)
                 or not relative.startswith("localities/") or not isinstance(descriptor, dict)
                 or descriptor.get("path") != relative or not SHA256.fullmatch(str(descriptor.get("sha256", "")))):
             raise ValueError(f"NPTG locality shard descriptor is missing or unsafe: {key}.")
@@ -143,6 +156,8 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
         if (not shard_path.is_file() or shard_path.stat().st_size != descriptor.get("bytes")
                 or digest(shard_path) != descriptor["sha256"]):
             raise ValueError(f"NPTG locality shard failed its size or hash check: {key}.")
+    if set(shard_descriptors) != set(locality_shards):
+        raise ValueError("NPTG independent manifest has missing or extra locality shard descriptors.")
     source_record(sources, "nptg")
 
     ibus = read_json(ibus_path)

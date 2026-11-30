@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { normalizeNptgSourceHash, validateNptgLocalityShardPaths } from '../../src/atlas/infrastructure/nptg-contract.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -261,24 +262,32 @@ async function stageBusPublication({ candidateSite, repository, activeSlot, publ
 }
 
 export async function buildNptgPublicationManifest({ busManifest, candidateRoot, publicationVersion, generatedAt }) {
-  if (busManifest?.schema !== 'atlas-prepared-bus-data-v2' || !busManifest.sources?.nptg?.sourceHash
-      || !busManifest.localityShards || !Object.keys(busManifest.localityShards).length) {
-    throw new Error('NPTG publication requires a V2 candidate with an authoritative NPTG source hash and locality shards.');
+  if (busManifest?.schema !== 'atlas-prepared-bus-data-v2') throw new Error('NPTG publication requires an atlas-prepared-bus-data-v2 candidate.');
+  const sourceHash = normalizeNptgSourceHash(busManifest.sources?.nptg, 'Prepared Bus NPTG source');
+  const keys = validateNptgLocalityShardPaths(busManifest.localityShards);
+  if (busManifest.localityShardHashes !== undefined) {
+    const hashes = busManifest.localityShardHashes;
+    if (!hashes || typeof hashes !== 'object' || Array.isArray(hashes)
+        || JSON.stringify(keys) !== JSON.stringify(Object.keys(hashes).sort())) throw new Error('Prepared NPTG locality shard hashes do not match the shard map.');
   }
   const shards = {};
-  for (const [key, relative] of Object.entries(busManifest.localityShards).sort(([left], [right]) => left.localeCompare(right))) {
-    const parts = typeof relative === 'string' ? relative.split('/') : [];
-    if (!key || typeof relative !== 'string' || !relative.startsWith('localities/') || parts.some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) throw new Error(`NPTG candidate contains an unsafe locality-shard path: ${relative}`);
+  for (const key of keys) {
+    const relative = busManifest.localityShards[key];
     const absolute = path.join(candidateRoot, relative);
     const stat = await fs.stat(absolute);
-    shards[key] = { path: relative, bytes: stat.size, sha256: await digestFile(absolute) };
+    const sha256 = await digestFile(absolute);
+    const locality = JSON.parse(await fs.readFile(absolute, 'utf8'));
+    if (locality?.schema !== 'atlas-prepared-nptg-localities-v1' || locality?.shardKey !== key || !Array.isArray(locality.localities)) throw new Error(`Prepared NPTG locality shard structure is invalid: ${key}`);
+    const builderHash = busManifest.localityShardHashes?.[key];
+    if (builderHash !== undefined && (!/^[a-f0-9]{64}$/i.test(String(builderHash)) || builderHash.toLowerCase() !== sha256)) throw new Error(`Prepared NPTG locality shard differs from its builder identity: ${key}`);
+    shards[key] = { path: relative, bytes: stat.size, sha256 };
   }
   return {
     schema: 'atlas-prepared-nptg-v1',
     baseVersion: String(busManifest.sources.nptg.schemaVersion ?? busManifest.version ?? publicationVersion),
     publicationVersion,
     generatedAt,
-    source: { url: busManifest.sources.nptg.url ?? 'https://naptan.api.dft.gov.uk/v1/nptg', sha256: busManifest.sources.nptg.sourceHash, sourceHash: busManifest.sources.nptg.sourceHash },
+    source: { url: busManifest.sources.nptg.url ?? 'https://naptan.api.dft.gov.uk/v1/nptg', sha256: sourceHash, sourceHash },
     localityShardKeyLength: busManifest.localityShardKeyLength,
     localityShards: Object.fromEntries(Object.entries(busManifest.localityShards).sort(([left], [right]) => left.localeCompare(right))),
     shards,
@@ -290,6 +299,10 @@ export async function materializeNptgReviewSnapshot({ candidateSite, publication
   const busRoot = path.join(candidateSite, 'atlas', 'data', 'bus');
   const outputRoot = path.join(candidateSite, 'atlas', 'data', 'nptg');
   const busManifest = await readManifest(busRoot);
+  const status = await readManifest(path.join(candidateSite, 'atlas', 'data', 'status'));
+  const preparedHash = normalizeNptgSourceHash(busManifest.sources?.nptg, 'Prepared Bus NPTG source');
+  const statusHash = normalizeNptgSourceHash(status.sources?.nptg, 'Refresh-status NPTG source');
+  if (preparedHash !== statusHash) throw new Error('Prepared Bus and refresh-status NPTG source hashes conflict.');
   const manifest = await buildNptgPublicationManifest({ busManifest, candidateRoot: busRoot, publicationVersion, generatedAt });
   const paths = Object.values(manifest.localityShards);
   if (await exists(outputRoot)) throw new Error('Review NPTG output already exists; refusing to mix candidate and baseline locality files.');
@@ -314,7 +327,9 @@ export async function materializeNptgReviewSnapshot({ candidateSite, publication
 async function stageNptgPublication({ candidateSite, repository, busSiteUrl, activeSlot, publicationVersion, generatedAt }) {
   const candidateRoot = path.join(candidateSite, 'atlas', 'data', 'bus');
   const busManifest = await readManifest(candidateRoot);
-  if (busManifest?.schema !== 'atlas-prepared-bus-data-v2' || !busManifest.sources?.nptg?.sourceHash || !Object.keys(busManifest.localityShards ?? {}).length) return null;
+  if (busManifest?.schema !== 'atlas-prepared-bus-data-v2') return null;
+  const status = await readManifest(path.join(candidateSite, 'atlas', 'data', 'status'));
+  if (normalizeNptgSourceHash(status.sources?.nptg, 'Refresh-status NPTG source') !== normalizeNptgSourceHash(busManifest.sources?.nptg, 'Prepared Bus NPTG source')) throw new Error('Prepared Bus and refresh-status NPTG source hashes conflict.');
   const manifest = await buildNptgPublicationManifest({ busManifest, candidateRoot, publicationVersion, generatedAt });
   const candidateSlot = otherSlot(activeSlot);
   const staging = path.join(path.dirname(repository), `.atlas-nptg-${candidateSlot}-staging-${process.pid}`);

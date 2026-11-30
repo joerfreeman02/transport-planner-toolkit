@@ -1,6 +1,7 @@
 import { createEvidence } from '../domain/evidence.mjs';
 import { isConfirmedSite } from '../domain/site.mjs';
 import { requestJson } from '../infrastructure/http-client.mjs';
+import { normalizeNptgSourceHash, validateNptgShardMap } from '../infrastructure/nptg-contract.mjs';
 import { distanceMetres } from './tfl-bus-stop-adapter.mjs';
 import { sourceFailure, sourceSuccess } from './source-adapter.mjs';
 import { mergeBusTimetableSources } from '../domain/bus-timetable-merge.mjs';
@@ -371,22 +372,27 @@ export function createPreparedBusDataAdapter({
     if (!nptgManifestPromise) nptgManifestPromise = loadNptgJson('manifest.json', forceRefresh);
     const response = await nptgManifestPromise;
     const index = response.data;
-    if (!response.ok || index?.schema !== 'atlas-prepared-nptg-v1' || !index.baseVersion || !/^[0-9a-f]{64}$/i.test(String(index.source?.sha256 ?? ''))
-        || !Number.isInteger(index.localityShardKeyLength) || !index.localityShards || typeof index.localityShards !== 'object'
-        || Array.isArray(index.localityShards) || !Object.keys(index.localityShards).length) {
+    const busResult = await manifest(forceRefresh);
+    let sourceHash = null;
+    try { sourceHash = normalizeNptgSourceHash(index?.source, 'Published NPTG source'); } catch { /* Fail closed below. */ }
+    let busSourceHash = null;
+    try { busSourceHash = normalizeNptgSourceHash(busResult.data?.sources?.nptg, 'Prepared Bus NPTG source'); } catch { /* Fail closed below. */ }
+    let shardsValid = false;
+    try { validateNptgShardMap(index ?? {}); shardsValid = true; } catch { /* Fail closed below. */ }
+    if (!response.ok || !busResult.ok || index?.schema !== 'atlas-prepared-nptg-v1' || !index.baseVersion || !sourceHash || !busSourceHash || sourceHash !== busSourceHash
+        || !Number.isInteger(index.localityShardKeyLength) || !shardsValid) {
       nptgManifestPromise = null;
       return sourceFailure({ code: response.code || 'invalid_response', message: 'National locality information could not be checked. Please try again.', provenance: { source: 'National Public Transport Gazetteer', endpoint: resolveNptgUrl('manifest.json') } });
     }
-    for (const [key, relative] of Object.entries(index.localityShards)) {
-      const parts = typeof relative === 'string' ? relative.split('/') : [];
-      if (!key || typeof relative !== 'string' || !relative.startsWith('localities/') || parts.some(part => !part || part === '.' || part === '..' || part.startsWith('.'))
-          || index.shards?.[key]?.path !== relative || !Number.isSafeInteger(index.shards[key].bytes) || index.shards[key].bytes < 1
-          || !/^[0-9a-f]{64}$/i.test(String(index.shards[key].sha256 ?? ''))) {
-        nptgManifestPromise = null;
-        return sourceFailure({ code: 'invalid_response', message: 'National locality information could not be checked. Please try again.', provenance: { source: 'National Public Transport Gazetteer', endpoint: resolveNptgUrl('manifest.json') } });
-      }
-    }
     return sourceSuccess({ data: index, provenance: { source: 'National Public Transport Gazetteer', endpoint: resolveNptgUrl('manifest.json') } });
+  }
+
+  async function nptgShardMatches(response, key, index) {
+    const descriptor = index?.shards?.[key];
+    if (!descriptor || !(response?.rawBytes instanceof ArrayBuffer) || !globalThis.crypto?.subtle) return false;
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', response.rawBytes);
+    const actual = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+    return response.rawBytes.byteLength === descriptor.bytes && actual === String(descriptor.sha256).toLowerCase();
   }
 
   function snapshotWarnings(data) {
@@ -733,7 +739,8 @@ export function createPreparedBusDataAdapter({
     const paths = keys.map(key => index.localityShards?.[key]).filter(Boolean);
     const loadLocalityJson = nptgBaseUrl ? loadNptgJson : loadJson;
     const responses = await Promise.all(paths.map(path => loadLocalityJson(path, forceRefresh)));
-    if (responses.some(response => !response.ok) || responses.some(response => response.data?.schema !== 'atlas-prepared-nptg-localities-v1' || !Array.isArray(response.data?.localities))) return sourceFailure({ code: 'invalid_response', message: 'NPTG locality data could not be safely interpreted.', provenance: { source: STOP_SOURCE, localityAvailable: true } });
+    if (responses.some(response => !response.ok) || responses.some((response, indexAt) => response.data?.schema !== 'atlas-prepared-nptg-localities-v1' || response.data?.shardKey !== keys[indexAt] || !Array.isArray(response.data?.localities))) return sourceFailure({ code: 'invalid_response', message: 'NPTG locality data could not be safely interpreted.', provenance: { source: STOP_SOURCE, localityAvailable: true } });
+    if (nptgBaseUrl && !(await Promise.all(responses.map((response, indexAt) => nptgShardMatches(response, keys[indexAt], index))).then(results => results.every(Boolean)))) return sourceFailure({ code: 'invalid_response', message: 'National locality data failed its published integrity check.', provenance: { source: STOP_SOURCE, localityAvailable: true } });
     const wanted = new Set((stops ?? []).map(stop => `nptg:${stop.nptgLocalityCode}`).filter(id => id !== 'nptg:'));
     const direct = responses.flatMap(response => response.data.localities).filter(locality => wanted.has(locality.id));
     const parentIds = new Set(direct.map(locality => String(locality.parentLocalityId ?? '')).filter(Boolean));
@@ -742,7 +749,8 @@ export function createPreparedBusDataAdapter({
     const parentPaths = parentKeys.map(key => index.localityShards?.[key]).filter(Boolean);
     if (parentPaths.length) {
     const parentResponses = await Promise.all(parentPaths.map(path => loadLocalityJson(path, forceRefresh)));
-      if (parentResponses.some(response => !response.ok) || parentResponses.some(response => response.data?.schema !== 'atlas-prepared-nptg-localities-v1' || !Array.isArray(response.data?.localities))) return sourceFailure({ code: 'invalid_response', message: 'NPTG parent-locality data could not be safely interpreted.', provenance: { source: STOP_SOURCE, localityAvailable: true } });
+      if (parentResponses.some(response => !response.ok) || parentResponses.some((response, indexAt) => response.data?.schema !== 'atlas-prepared-nptg-localities-v1' || response.data?.shardKey !== parentKeys[indexAt] || !Array.isArray(response.data?.localities))) return sourceFailure({ code: 'invalid_response', message: 'NPTG parent-locality data could not be safely interpreted.', provenance: { source: STOP_SOURCE, localityAvailable: true } });
+      if (nptgBaseUrl && !(await Promise.all(parentResponses.map((response, indexAt) => nptgShardMatches(response, parentKeys[indexAt], index))).then(results => results.every(Boolean)))) return sourceFailure({ code: 'invalid_response', message: 'NPTG parent-locality data failed its published integrity check.', provenance: { source: STOP_SOURCE, localityAvailable: true } });
       for (const locality of parentResponses.flatMap(response => response.data.localities)) loaded.set(String(locality.id), locality);
     }
     const localities = direct.map(locality => {

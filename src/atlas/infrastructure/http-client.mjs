@@ -22,13 +22,18 @@ export async function requestJson({ url, fetchImpl = globalThis.fetch, timeoutMs
       try { responseData = await response.json(); } catch { /* Error payloads are optional diagnostics. */ }
       return { ok: false, code: HTTP_FAILURE.HTTP, message: `Source returned HTTP ${response.status}.`, status: response.status, url, headers: headerObject(response.headers), responseData };
     }
+    let rawBytes = null;
+    try {
+      const bytesResponse = typeof response.clone === 'function' ? response.clone() : response;
+      if (typeof bytesResponse.arrayBuffer === 'function') rawBytes = await bytesResponse.arrayBuffer();
+    } catch { /* Callers that need byte identity fail closed when bytes are unavailable. */ }
     let data;
     try {
       data = await response.json();
     } catch (error) {
       return { ok: false, code: HTTP_FAILURE.INVALID_RESPONSE, message: `Source returned invalid JSON: ${error.message}`, status: response.status, url, headers: headerObject(response.headers) };
     }
-    return { ok: true, data, status: response.status, url, headers: headerObject(response.headers) };
+    return { ok: true, data, rawBytes, status: response.status, url, headers: headerObject(response.headers) };
   } catch (error) {
     if (error?.name === 'AbortError') return { ok: false, code: HTTP_FAILURE.TIMEOUT, message: `Source request timed out after ${timeoutMs} ms.`, url };
     return { ok: false, code: HTTP_FAILURE.UNAVAILABLE, message: `Source request failed: ${error?.message || 'unknown network error'}`, url };

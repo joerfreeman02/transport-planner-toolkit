@@ -45,11 +45,27 @@ class AU3C1CheckpointTests(unittest.TestCase):
             "reviewOnly": True, "diagnosticOnly": True, "repositoryCommit": COMMIT, "workflowRun": "888",
             "plannerEligible": False, "publicationEligible": False, "productionEligible": False,
             "preparedCounts": {"bodsRegionCount": 9, "bodsServiceCount": 10}, "candidateGeneratedAt": generated,
+            "sources": {"nptg": {"sourceHash": hashlib.sha256(b"nptg-source").hexdigest()}},
         })
+        locality_bytes = b'{"schema":"atlas-prepared-nptg-localities-v1","shardKey":"E00","localities":[{"id":"nptg:E001","name":"Fixture"}]}\n'
+        locality_path = candidate / "atlas/data/bus/localities/E00.json"
+        locality_path.parent.mkdir(parents=True, exist_ok=True)
+        locality_path.write_bytes(locality_bytes)
+        locality_hash = hashlib.sha256(locality_bytes).hexdigest()
+        source_hash = hashlib.sha256(b"nptg-source").hexdigest()
         write_json(candidate, "atlas/data/bus/manifest.json", {
             "schema": "atlas-prepared-bus-data-v2", "generatedAt": generated,
-            "sources": {"bods": {"regions": [{"region": region} for region in sorted(BODS_REGIONS)]}}
+            "sources": {"bods": {"regions": [{"region": region} for region in sorted(BODS_REGIONS)]},
+                        "nptg": {"sha256": source_hash, "sourceHash": source_hash}},
+            "localityShards": {"E00": "localities/E00.json"}, "localityShardHashes": {"E00": locality_hash}
         })
+        independent = {"schema": "atlas-prepared-nptg-v1", "baseVersion": "fixture-v1",
+                       "source": {"sha256": source_hash, "sourceHash": source_hash},
+                       "localityShards": {"E00": "localities/E00.json"},
+                       "shards": {"E00": {"path": "localities/E00.json", "bytes": len(locality_bytes), "sha256": locality_hash}}}
+        write_json(candidate, "atlas/data/nptg/manifest.json", independent)
+        (candidate / "atlas/data/nptg/localities").mkdir(parents=True)
+        (candidate / "atlas/data/nptg/localities/E00.json").write_bytes(locality_bytes)
         write_json(candidate, "atlas/data/bus-tnds/manifest.json", {"generatedAt": generated, "regions": REGIONS})
         bus_path = candidate / "atlas/data/bus/manifest.json"
         tnds_path = candidate / "atlas/data/bus-tnds/manifest.json"
@@ -87,6 +103,36 @@ class AU3C1CheckpointTests(unittest.TestCase):
             self.assertEqual(restored["fingerprintSha256"], created["fingerprintSha256"])
             self.assertEqual(restored["contentBytes"], created["contentBytes"])
             self.assertFalse(restored["eligibility"]["productionEligible"])
+
+    def test_b0_checkpoint_is_incomplete_and_restorable_before_nptg_materialization(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            candidate = self.make_national_candidate(root)
+            import shutil
+            shutil.rmtree(candidate / "atlas/data/nptg")
+            metadata = self.national_metadata(candidate)
+            metadata.update({"stage": "B0_PRE_NPTG", "state": "INCOMPLETE_FOR_PUBLICATION_REVIEW_ONLY",
+                             "completeness": {"state": "PRE_NPTG_MATERIALISATION"}})
+            manifest_path = root / "b0.json"
+            created = create_checkpoint(candidate, manifest_path, metadata)
+            restored = verify_checkpoint(candidate, manifest_path, expected_stage="B0_PRE_NPTG", expected_run_id="888", expected_commit_sha=COMMIT)
+            self.assertEqual(created["state"], "INCOMPLETE_FOR_PUBLICATION_REVIEW_ONLY")
+            self.assertEqual(restored["producer"]["commitSha"], COMMIT)
+            self.assertFalse(restored["eligibility"]["publicationEligible"])
+            metadata["state"] = "COMPLETE_NATIONAL_PREPARED_REVIEW_ONLY"
+            with self.assertRaisesRegex(ValueError, "explicitly identified as incomplete"):
+                create_checkpoint(candidate, root / "bad-b0.json", metadata)
+
+    def test_b_checkpoint_requires_independent_nptg_manifest_and_all_shards_to_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            candidate = self.make_national_candidate(root)
+            nptg_path = candidate / "atlas/data/nptg/manifest.json"
+            manifest = json.loads(nptg_path.read_text(encoding="utf-8"))
+            manifest["source"]["sourceHash"] = "0" * 64
+            write_json(candidate, "atlas/data/nptg/manifest.json", manifest)
+            with self.assertRaisesRegex(ValueError, "source identity disagrees"):
+                create_checkpoint(candidate, root / "bad-b.json", self.national_metadata(candidate))
 
     def test_corrupted_or_missing_checkpoint_content_fails_restore(self):
         with tempfile.TemporaryDirectory() as temp:

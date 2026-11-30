@@ -29,6 +29,7 @@ on:
       - tools/atlas-review/test_tfl_ibus_source.py
       - tools/atlas-review/reconcile_tfl_ibus_diagnostic_runs.py
       - tools/atlas-bus-data/test_candidate_validator.py
+      - docs/atlas/AU-3-C2-CHECKPOINT-ASSURANCE-HANDOVER.md
       - tests/atlas/run-all.mjs
       - tests/atlas/**/*.test.mjs
 

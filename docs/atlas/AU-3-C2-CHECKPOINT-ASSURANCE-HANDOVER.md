@@ -1,6 +1,6 @@
 # ATLAS AU-3-C2 — Checkpoint Assurance and Source Reconciliation
 
-**Status:** pre-replay engineering gates passed on `fe6266cf2f49bb9d4d543fae00ae672f714d1b07` (GitHub Actions run `46420963835`). The one authorized national replay has not yet run; a replay-marker commit is the next controlled action.
+**Status:** pre-replay engineering gates passed on `fe6266cf2f49bb9d4d543fae00ae672f714d1b07` (GitHub Actions run `46420963835`). The first replay-marker commit changed only this handover file and did not dispatch Actions because the workflow path filter omitted it. No replay or reservation was created. The workflow trigger now includes this handover; the single authorized replay remains unstarted.
 
 ## Scope and safety
 

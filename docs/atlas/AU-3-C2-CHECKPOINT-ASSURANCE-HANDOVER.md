@@ -1,6 +1,6 @@
 # ATLAS AU-3-C2 — Checkpoint Assurance and Source Reconciliation
 
-**Status:** pre-replay engineering gates passed on `fe6266cf2f49bb9d4d543fae00ae672f714d1b07` (GitHub Actions run `46420963835`). The first replay-marker commit changed only this handover file and did not dispatch Actions because the workflow path filter omitted it. No replay or reservation was created. The workflow trigger now includes this handover; the single authorized replay remains unstarted.
+**Status:** the one authorized national replay was attempted in GitHub Actions run `46422215883` on marker SHA `9fee766750fa913bf54a87b14ee658c75686012b`. It stopped before national B checkpoint creation because NPTG review materialization rejected the candidate. The replay reservation is consumed; no retry is authorized or scheduled.
 
 ## Scope and safety
 
@@ -31,17 +31,22 @@ The retained report's `110/1056/1/20019` row is present in the same source as co
 
 | Gate | Result |
 |---|---|
-| Exact-SHA offline suite on pre-replay SHA `fe6266c` (immutable Run #75 restore; deterministic Node suite; 15 Bus preparation/publication tests; 330 iBus review tests; 9 iBus acquisition/validity tests) | Passed in run `46420963835` |
-| Small prepared-candidate B creation and local verification | Passed in run `46420963835`; synthetic fixture, review-only |
-| Hosted B artifact upload | Passed; artifact `15379470659`, 10,109 bytes, digest `sha256:85bd6d292d29219b8d4cc60a5b0ab5f9d2fd15f4d4e8c2e101569d460b888aa0` |
-| Independent artifact download and byte verification | Passed in separate restore job |
-| Corruption rejection and pristine recovery check | Passed; injected byte change rejected, pristine checkpoint re-verified |
+| Exact-SHA offline suite on pre-replay SHA `fe6266c` | Passed in run `46420963835` |
+| Exact-SHA offline suite on replay-marker SHA `9fee766` (Run #75 immutable restore; full deterministic ATLAS suite; 15 Bus preparation/publication tests; 330 iBus review tests; 9 iBus acquisition/validity tests) | Passed in run `46422215883` |
+| Small prepared-candidate B creation and local verification | Passed on replay-marker SHA; synthetic fixture, review-only |
+| Hosted synthetic B artifact / separate restore / corruption rejection | Passed; artifact `15379577197`, 10,106 bytes, digest `sha256:f35a95cff319b6f71e2f571be5c10b17ec0dceead5c5400a00e88eacd5db33aa`; separate restore re-verified pristine bytes after rejecting injected corruption |
 | Retained C artifact hash and stage verification | Passed; artifact `15371592120`, digest `sha256:b7a8c31edf90733c26f77913b65423faf23dfa7e55ba84df652bb45f9f85c8c7` |
-| Same-source old/current diagnostic comparison | Passed; report artifact `15378691886`, 37,514 bytes, digest `sha256:cf3c16bbd342934dbdd1b3b35a0515b9570ea48e29a2bde76a3349d6a8e83ec4` |
-| Active Bank B / proposed inactive five-root A preflight | Passed; artifact `15378482102`, 1,090 bytes, digest `sha256:27bbe1e0e376169134235960557aab0b4f5f58f3d7d25c65972d76e2b3e025e5` |
-| One national B checkpoint creation and restore | Pending the single gated replay |
-| Partial Bus/TNDS/NPTG capacity and runner-space evidence | Pending replay |
-| Full iBus / complete candidate / D state | Pending replay; must remain blocked if source contract is incomplete |
+| Same-source old/current diagnostic comparison | Passed; artifact `15379737054`, 37,514 bytes, digest `sha256:50be815406386b37433d9f1ffaee7f71ddc67c45e5fa10ca39651b0d8b95d7cd` |
+| Active Bank B / proposed inactive five-root A preflight | Passed; artifact `15378334338`, 1,090 bytes, digest `sha256:3ffab9fd86335aaa0981f20f6825615a907d879eb493ccdf4fbfd5b8afc0dfad` |
+| Single replay reservation | Passed; artifact `15379572617`, 343 bytes, digest `sha256:fd5807fa694797deecad303ac0ca9443a706f7df723bf4472bad3e6d698b9838` |
+| Fixed primary and TNDS snapshot restores from run `45980750752` | Passed; supplied artifact IDs and digests verified; refresh ran with `--acquisition-disabled` |
+| National Bus/TNDS build and structural validation | Passed in candidate job `141862976139` |
+| NPTG review materialization | Failed in candidate job `141862976139`: `NPTG publication requires a V2 candidate with an authoritative NPTG source hash and locality shards.` |
+| National B checkpoint / partial-capacity artifact | Not produced; both workflow steps follow the failed NPTG materialization step |
+| iBus construction and complete candidate | Not reached |
+| C2 D-gate recovery | Failed in job `141905032281` before producing D evidence because `atlas-au3-c1-national-prepared-46422215883` did not exist (B checkpoint upload was not reached) |
+
+The saved source-snapshot metadata records NaPTAN/NPTG HTTP HEAD probes as `PROBE_UNAVAILABLE` at `2026-11-27T10:19:16Z`. These are historical metadata in the restored snapshot, not new source acquisitions by the C2 replay. The candidate command used the exact primary and TNDS snapshots and `--acquisition-disabled`. No successful NPTG refresh or materialization occurred.
 
 ## V1 production path and eligibility finalizer
 
@@ -59,8 +64,8 @@ No tooling was installed or configured.
 
 ## IET handover
 
-The checkpoint rehearsal demonstrates exact producer identity, report persistence, content inventory hashing, artifact recovery and fail-closed corruption handling. The iBus reconciliation documents how official data population and mapping rules affect unresolved pattern counts without changing passenger-facing semantics. The national replay, if it passes its prerequisites, remains review-only and keeps planner, publication and production eligibility false. This evidence is an engineering learning record, not a claim about the Product Owner’s personal competence.
+The checkpoint rehearsal demonstrates exact producer identity, report persistence, content inventory hashing, artifact recovery and fail-closed corruption handling. The iBus reconciliation documents how official data population and mapping rules affect unresolved pattern counts without changing passenger-facing semantics. The single national replay reached the Bus/TNDS build and validation, but NPTG materialization stopped the pipeline before an independently recoverable national B checkpoint. No complete candidate or D-state report exists. Planner, publication and production eligibility were never granted. The replay reservation is consumed and the candidate must not be rerun under this authorization. This evidence is an engineering learning record, not a claim about the Product Owner’s personal competence.
 
 ## Closeout record
 
-After the pre-replay gates passed on `fe6266c`, the controlled replay marker remains the only authorized way to start national candidate preparation. Record the replay SHA, check run and job IDs, exact test totals, source artifact IDs/digests/sizes, B/C/D state, capacity output, worktree status and push confirmation after that single run completes. If the replay or any downstream source/eligibility gate fails, report the resulting review-only or incomplete state; do not refresh sources or rerun national acquisition.
+The single controlled replay was dispatched from `9fee766750fa913bf54a87b14ee658c75686012b` in run `46422215883` and concluded `failure`. Its durable reservation is artifact `15379572617`. The candidate step restored the fixed primary artifact `15189771956` (`sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c`) and TNDS artifact `15191935225` (`sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d`) from run `45980750752`. Candidate preparation and structural validation passed; NPTG review materialization failed with the precondition above. No national B, partial-capacity, iBus, or D-gate artifact was produced. The D job failed trying to download the absent B artifact. The only remaining technical blocker is the missing authoritative NPTG source/shards required by the review materializer; resolving it needs a separately authorized source-evidence/recovery assignment. No second replay, source refresh, live-routing change, publication, or production change was made.

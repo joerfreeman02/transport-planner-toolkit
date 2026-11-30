@@ -7,6 +7,7 @@ import datetime as dt
 import hashlib
 import importlib.util
 import json
+import shutil
 import sys
 import xml.etree.ElementTree as ET
 import zipfile

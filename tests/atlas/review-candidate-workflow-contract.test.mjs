@@ -17,11 +17,12 @@ const step = (name) => {
 const position = (name) => candidate.indexOf(`      - name: ${name}\n`);
 
 const apiSteps = steps.filter((block) => /\bgh\s+api\b/.test(block));
-assert.equal(apiSteps.length, 3, 'all raw and candidate artifact API metadata calls are covered');
+assert.equal(apiSteps.length, 4, 'all raw and candidate artifact API metadata calls are covered');
 for (const apiStep of apiSteps) {
-  assert.match(apiStep.split('\n')[0], /^      - name: (Verify exact primary restore artifact metadata|Verify exact TNDS restore artifact metadata|Verify exact candidate restore artifact metadata)$/);
+  assert.match(apiStep.split('\n')[0], /^      - name: (Verify exact primary restore artifact metadata|Verify exact TNDS restore artifact metadata|Verify exact candidate restore artifact metadata|Preserve and verify independently recoverable national preparation checkpoint)$/);
   assert.match(apiStep, /^          GH_TOKEN: \$\{\{ github\.token \}\}$/m, `${apiStep.split('\n')[0]} has its own GitHub CLI token binding`);
 }
+assert.match(step('Preserve and verify independently recoverable national preparation checkpoint'), /PRIMARY_ARTIFACT|PRIMARY_ID|PRIMARY_DIGEST/);
 assert.match(step('Verify exact primary restore artifact metadata'), /ARTIFACT_DIGEST: \$\{\{ inputs\.primary_artifact_digest \}\}/);
 assert.match(step('Verify exact TNDS restore artifact metadata'), /ARTIFACT_DIGEST: \$\{\{ inputs\.tnds_artifact_digest \}\}/);
 assert.match(step('Verify exact candidate restore artifact metadata'), /ARTIFACT_DIGEST: \$\{\{ inputs\.candidate_artifact_digest \}\}/);

@@ -3,6 +3,7 @@ import { normalizeNptgSourceHash, validateNptgLocalityShardPaths } from '../../s
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 export const PAGES_DATASET_LIMIT_BYTES = 1_000_000_000;
 export const PUBLICATION_SAFETY_MARGIN_BYTES = 100_000_000;
@@ -276,7 +277,9 @@ export async function buildNptgPublicationManifest({ busManifest, candidateRoot,
     const absolute = path.join(candidateRoot, relative);
     const stat = await fs.stat(absolute);
     const sha256 = await digestFile(absolute);
-    const locality = JSON.parse(await fs.readFile(absolute, 'utf8'));
+    const shardBytes = await fs.readFile(absolute);
+    const shardJson = relative.endsWith('.gz') ? gunzipSync(shardBytes).toString('utf8') : shardBytes.toString('utf8');
+    const locality = JSON.parse(shardJson);
     if (locality?.schema !== 'atlas-prepared-nptg-localities-v1' || locality?.shardKey !== key || !Array.isArray(locality.localities)) throw new Error(`Prepared NPTG locality shard structure is invalid: ${key}`);
     const builderHash = busManifest.localityShardHashes?.[key];
     if (builderHash !== undefined && (!/^[a-f0-9]{64}$/i.test(String(builderHash)) || builderHash.toLowerCase() !== sha256)) throw new Error(`Prepared NPTG locality shard differs from its builder identity: ${key}`);

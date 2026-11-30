@@ -1,6 +1,6 @@
 # ATLAS AU-3-C2 — Checkpoint Assurance and Source Reconciliation
 
-**Status:** engineering implementation in progress; hosted gates and the single replay have not yet run.
+**Status:** pre-replay engineering gates passed on `fe6266cf2f49bb9d4d543fae00ae672f714d1b07` (GitHub Actions run `46420963835`). The one authorized national replay has not yet run; a replay-marker commit is the next controlled action.
 
 ## Scope and safety
 
@@ -23,21 +23,23 @@ The comparison job downloads and verifies the retained C artifact from run `4640
 - Friday: contract/service line 166, pattern 5329, sequence 52, `Stop_Point_Idx=25963`.
 - Monday: contract/service line 110, pattern 1056, sequence 1, `Stop_Point_Idx=20019`.
 
-The Friday Pattern_data archive SHA-256 (`ec0c9536c2225dc179af1302bd5d5d3db46d4005dc2176c86fbc3fabb7e7c1e2`) and Stop_Point archive SHA-256 (`f548fc97783ef62878288d791c6960e80267ad1ea92c640b0920e50e1da4d82b`) are asserted by the reconciliation script. The hosted report must supply the actual recomputed population, classification, record fields and comparison with the retained Monday report before conclusions are recorded here. No identifier inference or production-index change is authorized by this diagnosis.
+The Friday Pattern_data archive SHA-256 (`ec0c9536c2225dc179af1302bd5d5d3db46d4005dc2176c86fbc3fabb7e7c1e2`) and Stop_Point archive SHA-256 (`f548fc97783ef62878288d791c6960e80267ad1ea92c640b0920e50e1da4d82b`) are asserted by the reconciliation script. The hosted same-source recalculation passed against 769 retained, hash-verified source objects (base version `20261127`): 693 service lines, 767 contract lines, 2,729 productive patterns, 8,191 patterns overall, 110,754 productive stop references and 123,349 references across all patterns. The legacy productive-only and current productive-only rules each found one unresolved productive reference. The expanded all-pattern review found 5,349 unresolved references and one incomplete productive pattern; that larger count includes nonproductive source patterns and is not a count of missing productive stops.
+
+The retained report's `110/1056/1/20019` row is present in the same source as contract/service line 110, pattern 1056, sequence 1, stop point 20019, but its `Pattern.Type` is `2`. It is not a productive raw reference and does not contribute to either productive unresolved count. Its retained Stop_Point row is “Hounslow”, LBSL stop code `AV`, with no NaPTAN code. The retained report had recorded it as unresolved; the independent raw-source reconciliation separates it from productive service coverage. The Friday `166/5329/52/25963` target is a productive raw reference and remains unresolved under both the legacy and current productive-only rules. Its retained Stop_Point row is “Hail & Ride Rose Bushes”, LBSL stop code `HC880`, SMS code `48035`, with no NaPTAN code. These are review findings only; no identifier inference or production-index change is authorized.
 
 ## Checkpoint and capacity results
 
 | Gate | Result |
 |---|---|
-| Exact-SHA offline suite on final replay commit | Pending hosted run |
-| Small prepared-candidate B creation and local verification | Pending hosted run |
-| Hosted B artifact upload | Pending hosted run |
-| Independent artifact download and byte verification | Pending hosted run |
-| Corruption rejection and pristine recovery check | Pending hosted run |
-| Retained C artifact hash and stage verification | Pending hosted run |
-| Same-source old/current diagnostic comparison | Pending hosted run |
-| Active Bank B / proposed inactive five-root A preflight | Pending hosted run |
-| One national B checkpoint creation and restore | Pending replay; not yet authorized by the workflow gates |
+| Exact-SHA offline suite on pre-replay SHA `fe6266c` (immutable Run #75 restore; deterministic Node suite; 15 Bus preparation/publication tests; 330 iBus review tests; 9 iBus acquisition/validity tests) | Passed in run `46420963835` |
+| Small prepared-candidate B creation and local verification | Passed in run `46420963835`; synthetic fixture, review-only |
+| Hosted B artifact upload | Passed; artifact `15379470659`, 10,109 bytes, digest `sha256:85bd6d292d29219b8d4cc60a5b0ab5f9d2fd15f4d4e8c2e101569d460b888aa0` |
+| Independent artifact download and byte verification | Passed in separate restore job |
+| Corruption rejection and pristine recovery check | Passed; injected byte change rejected, pristine checkpoint re-verified |
+| Retained C artifact hash and stage verification | Passed; artifact `15371592120`, digest `sha256:b7a8c31edf90733c26f77913b65423faf23dfa7e55ba84df652bb45f9f85c8c7` |
+| Same-source old/current diagnostic comparison | Passed; report artifact `15378691886`, 37,514 bytes, digest `sha256:cf3c16bbd342934dbdd1b3b35a0515b9570ea48e29a2bde76a3349d6a8e83ec4` |
+| Active Bank B / proposed inactive five-root A preflight | Passed; artifact `15378482102`, 1,090 bytes, digest `sha256:27bbe1e0e376169134235960557aab0b4f5f58f3d7d25c65972d76e2b3e025e5` |
+| One national B checkpoint creation and restore | Pending the single gated replay |
 | Partial Bus/TNDS/NPTG capacity and runner-space evidence | Pending replay |
 | Full iBus / complete candidate / D state | Pending replay; must remain blocked if source contract is incomplete |
 
@@ -61,4 +63,4 @@ The checkpoint rehearsal demonstrates exact producer identity, report persistenc
 
 ## Closeout record
 
-This section will be completed from the hosted run and GitHub artifact metadata after the single gated replay. Record the final branch SHA, check run and job IDs, exact test totals, both diagnostic populations and row-level source fields, artifact IDs/digests/sizes, restore result, capacity output, B/C/D state, worktree status and push confirmation. If any pre-replay gate fails, the national replay must remain unexecuted and this handover must state that exact blocker.
+After the pre-replay gates passed on `fe6266c`, the controlled replay marker remains the only authorized way to start national candidate preparation. Record the replay SHA, check run and job IDs, exact test totals, source artifact IDs/digests/sizes, B/C/D state, capacity output, worktree status and push confirmation after that single run completes. If the replay or any downstream source/eligibility gate fails, report the resulting review-only or incomplete state; do not refresh sources or rerun national acquisition.

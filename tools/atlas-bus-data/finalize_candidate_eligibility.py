@@ -180,7 +180,7 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
                      "stepConclusion": run_evidence["stepConclusion"]},
         "checks": {
             "sourceAndStructuralValidation": {"state": "passed", "reportSha256": digest(validation), "candidateIdentity": candidate_identity},
-            "deterministicAtlasSuite": {"state": "passed", "githubEvidenceSha256": digest(run_evidence), "testLogSha256": run_evidence["testLogSha256"]},
+            "deterministicAtlasSuite": {"state": "passed", "githubEvidenceSha256": digest(run_evidence_path), "testLogSha256": run_evidence["testLogSha256"]},
             "boundedPublicationCapacity": {"state": "passed", "reportSha256": digest(measurement)},
             "mandatorySourceCoverageAndValidity": {"state": "passed", "busRegions": sorted(actual_bods), "tndsRegions": sorted(TNDS_REGIONS),
                                                     "nptgManifestSha256": digest(nptg_path), "ibusManifestSha256": digest(ibus_path)},

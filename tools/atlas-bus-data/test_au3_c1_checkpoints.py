@@ -123,7 +123,7 @@ class AU3C1CheckpointTests(unittest.TestCase):
             metadata = self.national_metadata(candidate)
             metadata["inputArtifacts"][0].pop("artifactDigest")
             with self.assertRaisesRegex(ValueError, "input artifact identity"):
-            create_checkpoint(candidate, root / "bad-artifact.json", metadata)
+                create_checkpoint(candidate, root / "bad-artifact.json", metadata)
 
     def test_review_only_incomplete_ibus_evidence_is_checkpointable_but_never_eligible(self):
         with tempfile.TemporaryDirectory() as temp:

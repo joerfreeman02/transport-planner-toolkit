@@ -193,13 +193,13 @@ def verify_checkpoint(content_root: Path, manifest_path: Path, *, expected_stage
         "eligibility": manifest.get("eligibility"),
     }
     validate_metadata(metadata)
-    validate_stage_content(expected_stage, content_root, metadata)
     files = file_inventory(content_root)
     if files != manifest.get("contentFiles"):
         raise ValueError("Checkpoint content file set or SHA-256 differs from the saved manifest.")
     core = {key: value for key, value in manifest.items() if key != "fingerprintSha256"}
     if canonical_sha256(core) != manifest.get("fingerprintSha256"):
         raise ValueError("Checkpoint manifest fingerprint mismatch.")
+    validate_stage_content(expected_stage, content_root, metadata)
     return manifest
 
 

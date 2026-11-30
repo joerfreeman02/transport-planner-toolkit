@@ -5,6 +5,7 @@ on:
     branches:
       - codex/atlas-auto-updater-au3-20261127
       - codex/atlas-auto-updater-au3-c1-20261130
+      - codex/atlas-auto-updater-au3-c2-20261130
     paths:
       - .github/workflows/atlas-au3-readonly-gates.yml
       - .github/workflows/atlas-bus-beta-candidate.yml
@@ -26,6 +27,8 @@ on:
       - tools/atlas-review/test_tfl_ibus_stop_mapping_diagnostic.py
       - tools/atlas-review/build-tfl-ibus-operator-index.py
       - tools/atlas-review/test_tfl_ibus_source.py
+      - tools/atlas-review/reconcile_tfl_ibus_diagnostic_runs.py
+      - tools/atlas-bus-data/test_candidate_validator.py
       - tests/atlas/run-all.mjs
       - tests/atlas/**/*.test.mjs
 
@@ -67,7 +70,7 @@ jobs:
           retention-days: 90
 
   ibus-source-inventory:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref != 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -95,7 +98,7 @@ jobs:
           retention-days: 30
 
   ibus-source-quality-review:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref != 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -160,6 +163,184 @@ jobs:
           name: atlas-au3-c1-ibus-source-review-${{ github.run_id }}
           path: ${{ runner.temp }}/atlas-c1-ibus-checkpoint-artifact
           if-no-files-found: ignore
+          overwrite: false
+          retention-days: 90
+
+  small-checkpoint-rehearsal-producer:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record small rehearsal capacity baseline
+        run: |
+          mkdir -p "$RUNNER_TEMP/au3-c2-rehearsal"
+          { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; } | tee "$RUNNER_TEMP/au3-c2-rehearsal/runner-capacity.txt"
+      - name: Build a small representative prepared V2 fixture with existing preparation-test helpers
+        env:
+          FIXTURE_COMMIT: ${{ github.sha }}
+          FIXTURE_RUN: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json, shutil, sys, os
+          from pathlib import Path
+          sys.path.insert(0, 'tools/atlas-bus-data')
+          from test_candidate_validator import CandidateValidatorTests
+          fixture=CandidateValidatorTests(); fixture.setUp()
+          try:
+              fixture._convert_candidate_to_v2(); fixture._convert_tnds_to_v2()
+              root=fixture.root; generated='2026-11-30T00:00:00Z'
+              bus_path=root/'atlas/data/bus/manifest.json'; bus=json.loads(bus_path.read_text())
+              expected=['east_anglia','east_midlands','london','north_east','north_west','south_east','south_west','west_midlands','yorkshire']
+              bus['sources']['bods']['regions']=[{'region':name,'serviceCount':1,'sourceHash':'1'*64} for name in expected]
+              bus['sources']['nptg'].update({'sourceHash':'2'*64,'url':'https://example.invalid/synthetic-nptg-fixture'}); bus['generatedAt']=generated
+              bus_path.write_text(json.dumps(bus,sort_keys=True)+'\n')
+              tnds_path=root/'atlas/data/bus-tnds/manifest.json'; tnds=json.loads(tnds_path.read_text()); tnds['generatedAt']=generated; tnds['source']='synthetic-rehearsal-fixture'; tnds_path.write_text(json.dumps(tnds,sort_keys=True)+'\n')
+              release=json.loads(Path('atlas/config/atlas-release.json').read_text()); release_path=root/'atlas/config/atlas-release.json'; release_path.parent.mkdir(parents=True,exist_ok=True); release_path.write_text(json.dumps(release,sort_keys=True)+'\n')
+              status={'schema':'atlas-bus-refresh-status-v1','status':'validated','validation':'passed','reviewOnly':True,'diagnosticOnly':True,
+                'repositoryCommit':os.environ['FIXTURE_COMMIT'],'workflowRun':os.environ['FIXTURE_RUN'],'candidateGeneratedAt':generated,
+                'version':release['version'],'build':release['build'],'preparedCounts':{'bodsRegionCount':9,'bodsServiceCount':9},
+                'sources':{name:{'identity':'synthetic rehearsal fixture','outcome':'complete','retrievedAt':generated,'validFrom':'2026-01-01','validTo':'2027-01-01','sourceHash':'3'*64} for name in ('naptan','bods','tnds','nptg')},
+                'plannerEligible':False,'publicationEligible':False,'productionEligible':False}
+              status_path=root/'atlas/data/status/manifest.json'; status_path.parent.mkdir(parents=True,exist_ok=True); status_path.write_text(json.dumps(status,sort_keys=True)+'\n')
+              shutil.copytree(root,'candidate-site')
+              print(json.dumps({'fixture':'synthetic-small-representative-v2','sourceData':'existing preparation-test helpers','fixtureOnly':True,'bodsRegions':9,'tndsRegions':len(tnds['regions'])}))
+          finally: fixture.tearDown()
+          PY
+      - name: Run the real candidate validator and persist its structural report
+        run: python tools/atlas-bus-data/validate_candidate.py --site-root candidate-site --report "$RUNNER_TEMP/au3-c2-rehearsal/candidate-validation.json"
+      - name: Run the real NPTG review materializer
+        run: node tools/atlas-bus-data/materialize_nptg_review_candidate.mjs candidate-site
+      - name: Create and locally verify a B checkpoint with the production checkpoint code
+        env:
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_REF: ${{ github.ref }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/au3-c2-rehearsal/run.json"
+          mkdir -p "$RUNNER_TEMP/au3-c2-rehearsal/content"
+          cp -a candidate-site/atlas "$RUNNER_TEMP/au3-c2-rehearsal/content/"
+          cp "$RUNNER_TEMP/au3-c2-rehearsal/candidate-validation.json" "$RUNNER_TEMP/au3-c2-rehearsal/content/structural-validation.json"
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'],'au3-c2-rehearsal','content'); run=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c2-rehearsal','run.json').read_text())
+          app=json.loads((root/'atlas/config/atlas-release.json').read_text()); status=json.loads((root/'atlas/data/status/manifest.json').read_text())
+          source_validity=[{'name':name,'identity':'synthetic rehearsal fixture','outcome':'complete','retrievedAt':status['candidateGeneratedAt'],'validFrom':'2026-01-01','validTo':'2027-01-01','sourceHash':str(i)*64} for i,name in enumerate(('naptan','bods','tnds','nptg'),1)]
+          metadata={'stage':'B_NATIONAL_PREPARED','state':'COMPLETE_NATIONAL_PREPARED_REVIEW_ONLY','producer':{'repository':os.environ['GH_REPOSITORY'],'workflow':run['name'],'workflowId':str(run['workflow_id']),'runId':str(run['id']),'runAttempt':str(run['run_attempt']),'commitSha':run['head_sha'],'ref':os.environ['GH_REF'],'event':run['event']},
+            'inputArtifacts':[{'name':'synthetic-primary-fixture','artifactId':'1','artifactDigest':'sha256:'+'a'*64,'producerRunId':str(run['id'])},{'name':'synthetic-tnds-fixture','artifactId':'2','artifactDigest':'sha256:'+'b'*64,'producerRunId':str(run['id'])}],
+            'sourceValidity':source_validity,'assessmentDate':'2026-11-30','preparationSchema':'v2','structuralValidationSha256':hashlib.sha256((root/'structural-validation.json').read_bytes()).hexdigest(),
+            'compatibility':{'applicationCommit':os.environ['GH_SHA'],'release':app,'preparationSchema':'v2'},'completeness':{'state':'COMPLETE','bodsRegions':9,'tndsRegions':8},'application':app,'eligibility':{'plannerEligible':False,'publicationEligible':False,'productionEligible':False}}
+          if status.get('repositoryCommit')!=os.environ['GH_SHA'] or str(status.get('workflowRun'))!=os.environ['GH_RUN_ID']: raise SystemExit('Fixture identity is not bound to this producer run and commit.')
+          Path(os.environ['RUNNER_TEMP'],'au3-c2-rehearsal','metadata.json').write_text(json.dumps(metadata,sort_keys=True,indent=2)+'\n')
+          PY
+          python tools/atlas-bus-data/au3_c1_checkpoints.py create --content-root "$RUNNER_TEMP/au3-c2-rehearsal/content" --metadata "$RUNNER_TEMP/au3-c2-rehearsal/metadata.json" --manifest "$RUNNER_TEMP/au3-c2-rehearsal/checkpoint-manifest.json"
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$RUNNER_TEMP/au3-c2-rehearsal/content" --manifest "$RUNNER_TEMP/au3-c2-rehearsal/checkpoint-manifest.json" --stage B_NATIONAL_PREPARED --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/au3-c2-rehearsal/artifact/content"
+          cp -a "$RUNNER_TEMP/au3-c2-rehearsal/content/." "$RUNNER_TEMP/au3-c2-rehearsal/artifact/content/"
+          cp "$RUNNER_TEMP/au3-c2-rehearsal/checkpoint-manifest.json" "$RUNNER_TEMP/au3-c2-rehearsal/artifact/checkpoint-manifest.json"
+          { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; du -sb "$RUNNER_TEMP/au3-c2-rehearsal/content"; } | tee -a "$RUNNER_TEMP/au3-c2-rehearsal/runner-capacity.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-c2-small-b-checkpoint-${{ github.run_id }}
+          path: ${{ runner.temp }}/au3-c2-rehearsal/artifact
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+  small-checkpoint-rehearsal-restore:
+    needs: [small-checkpoint-rehearsal-producer]
+    if: always() && needs.small-checkpoint-rehearsal-producer.result == 'success' && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c2-small-b-checkpoint-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/au3-c2-rehearsal/restored
+      - name: Independently verify the uploaded checkpoint and inject a corruption failure
+        env:
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          ROOT="$RUNNER_TEMP/au3-c2-rehearsal/restored/content"; MANIFEST="$RUNNER_TEMP/au3-c2-rehearsal/restored/checkpoint-manifest.json"
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$ROOT" --manifest "$MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          cp -a "$ROOT" "$RUNNER_TEMP/au3-c2-rehearsal/tampered"
+          printf '\ncorruption-injection\n' >> "$RUNNER_TEMP/au3-c2-rehearsal/tampered/atlas/data/bus/manifest.json"
+          if python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$RUNNER_TEMP/au3-c2-rehearsal/tampered" --manifest "$MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"; then echo 'Tampered checkpoint unexpectedly passed.' >&2; exit 1; fi
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$ROOT" --manifest "$MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          echo 'Separate-job artifact restore passed; injected byte corruption was rejected; pristine artifact re-verified after failure injection.'
+          { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; du -sb "$ROOT"; } | tee "$RUNNER_TEMP/au3-c2-rehearsal/restore-capacity.txt"
+
+  retained-source-reconciliation:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c1-ibus-source-review-46403098542
+          run-id: 46403098542
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/retained-c
+      - name: Recompute both diagnostic rules against the retained source ZIP hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/15371592120" > "$RUNNER_TEMP/retained-C-artifact-metadata.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'retained-C-artifact-metadata.json').read_text())
+          if artifact.get('digest')!='sha256:b7a8c31edf90733c26f77913b65423faf23dfa7e55ba84df652bb45f9f85c8c7' or artifact.get('expired') is not False:
+              raise SystemExit('Retained C artifact is expired or differs from the verified GitHub archive digest.')
+          PY
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$RUNNER_TEMP/retained-c/evidence" --manifest "$RUNNER_TEMP/retained-c/checkpoint-manifest.json" --stage C_IBUS_SOURCE_REVIEW --expected-run-id 46403098542 --expected-commit-sha af56aa4d88e14b6c284197d1946e0bcd38b1980b
+          ASSESSMENT_DATE=$(python -c "import json,os; from pathlib import Path; print(json.loads((Path(os.environ['RUNNER_TEMP'])/'retained-c/evidence/source-quality-review.json').read_text())['assessmentDate'])")
+          python tools/atlas-review/reconcile_tfl_ibus_diagnostic_runs.py --evidence-bundle "$RUNNER_TEMP/retained-c/evidence" --assessment-date "$ASSESSMENT_DATE" --output "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation.json"
+          mkdir -p "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation-artifact"
+          cp "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation.json" "$RUNNER_TEMP/atlas-au3-c2-source-reconciliation-artifact/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-c2-source-reconciliation-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-au3-c2-source-reconciliation-artifact
+          if-no-files-found: error
           overwrite: false
           retention-days: 90
 
@@ -231,6 +412,165 @@ jobs:
       tnds_artifact_id: '15191935225'
       tnds_artifact_digest: 'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'
     secrets: inherit
+
+  c2-national-replay-once-guard:
+    needs: [provisioned-storage-preflight, exact-sha-validation, small-checkpoint-rehearsal-producer, small-checkpoint-rehearsal-restore, retained-source-reconciliation]
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130' && contains(github.event.head_commit.message, '[AU-3-C2-CONTROLLED-REPLAY]') && needs.provisioned-storage-preflight.result == 'success' && needs.exact-sha-validation.result == 'success' && needs.small-checkpoint-rehearsal-producer.result == 'success' && needs.small-checkpoint-rehearsal-restore.result == 'success' && needs.retained-source-reconciliation.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Reserve the single permitted C2 historical-source replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          PRIOR=$(gh api --paginate "repos/$GH_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false and (.name | startswith("atlas-au3-c2-national-replay-attempt-"))) | .name')
+          if [ -n "$PRIOR" ]; then echo 'The one permitted AU-3-C2 national replay has already been reserved; refusing a second run.' >&2; exit 1; fi
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          out={'schema':'atlas-au3-c2-national-replay-attempt-v1','runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'reserved':True,'oneReplayOnly':True}
+          Path(os.environ['RUNNER_TEMP'],'atlas-au3-c2-national-replay-attempt.json').write_text(json.dumps(out,sort_keys=True,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-c2-national-replay-attempt-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-au3-c2-national-replay-attempt.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+  fresh-source-candidate-c2:
+    needs: [c2-national-replay-once-guard]
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130' && contains(github.event.head_commit.message, '[AU-3-C2-CONTROLLED-REPLAY]') && needs.c2-national-replay-once-guard.result == 'success'
+    uses: ./.github/workflows/atlas-bus-beta-candidate.yml
+    with:
+      mode: compose
+      au3_preflight_run_id: ${{ github.run_id }}
+      primary_source_run_id: '45980750752'
+      primary_artifact_id: '15189771956'
+      primary_artifact_digest: 'sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c'
+      tnds_source_run_id: '45980750752'
+      tnds_artifact_id: '15191935225'
+      tnds_artifact_digest: 'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'
+    secrets: inherit
+
+  c2-checkpoint-recovery-and-d-gate:
+    needs: [c2-national-replay-once-guard, fresh-source-candidate-c2]
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c2-20261130' && contains(github.event.head_commit.message, '[AU-3-C2-CONTROLLED-REPLAY]') && needs.c2-national-replay-once-guard.result == 'success' && (needs.fresh-source-candidate-c2.result == 'success' || needs.fresh-source-candidate-c2.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c1-ibus-source-review-46403098542
+          run-id: 46403098542
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/c2-restored-C
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c1-national-prepared-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/c2-restored-B
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c2-partial-capacity-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/c2-restored-partial-capacity
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c2-source-reconciliation-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/c2-restored-reconciliation
+      - name: Verify B, retained C, partial capacity, source reconciliation and artifact identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF: ${{ github.ref }}
+          GH_API_URL: ${{ github.api_url }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CANDIDATE_RESULT: ${{ needs.fresh-source-candidate-c2.result }}
+        run: |
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$RUNNER_TEMP/c2-restored-C/evidence" --manifest "$RUNNER_TEMP/c2-restored-C/checkpoint-manifest.json" --stage C_IBUS_SOURCE_REVIEW --expected-run-id 46403098542 --expected-commit-sha af56aa4d88e14b6c284197d1946e0bcd38b1980b
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$RUNNER_TEMP/c2-restored-B/content" --manifest "$RUNNER_TEMP/c2-restored-B/checkpoint-manifest.json" --stage B_NATIONAL_PREPARED --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          gh api "repos/$GH_REPOSITORY/actions/runs/$GH_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/c2-artifacts.json"
+          python - <<'PY'
+          import json,os,urllib.request
+          from pathlib import Path
+          run_temp=Path(os.environ['RUNNER_TEMP'])
+          api=os.environ['GH_API_URL'].rstrip('/')+'/repos/'+os.environ['GH_REPOSITORY']+'/actions/artifacts/'
+          token=os.environ['GH_TOKEN']
+          def get(aid):
+              req=urllib.request.Request(api+str(aid),headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(req,timeout=30) as response: return json.loads(response.read())
+          current=json.loads((run_temp/'c2-artifacts.json').read_text()).get('artifacts',[])
+          def identity(name, rows=current):
+              found=[row for row in rows if row.get('name')==name and row.get('expired') is False]
+              if len(found)!=1: raise SystemExit(f'Expected exactly one immutable artifact {name}.')
+              row=found[0]
+              if not row.get('digest','').startswith('sha256:') or get(row['id']).get('digest')!=row['digest']:
+                  raise SystemExit(f'GitHub artifact digest mismatch for {name}.')
+              return {'name':name,'artifactId':str(row['id']),'digest':row['digest'],'sizeInBytes':row.get('size_in_bytes')}
+          b=identity('atlas-au3-c1-national-prepared-'+os.environ['GH_RUN_ID'])
+          partial=identity('atlas-au3-c2-partial-capacity-'+os.environ['GH_RUN_ID'])
+          reconciliation=identity('atlas-au3-c2-source-reconciliation-'+os.environ['GH_RUN_ID'])
+          c_api=get(15371592120)
+          if c_api.get('digest')!='sha256:b7a8c31edf90733c26f77913b65423faf23dfa7e55ba84df652bb45f9f85c8c7': raise SystemExit('Retained C artifact hash changed from the verified source checkpoint.')
+          c={'name':'atlas-au3-c1-ibus-source-review-46403098542','artifactId':'15371592120','digest':c_api['digest'],'sizeInBytes':c_api.get('size_in_bytes'),'producerRunId':'46403098542','producerCommitSha':'af56aa4d88e14b6c284197d1946e0bcd38b1980b'}
+          source_report=json.loads((run_temp/'c2-restored-C/evidence/source-quality-review.json').read_text())
+          reconcile=json.loads((run_temp/'c2-restored-reconciliation/atlas-au3-c2-source-reconciliation.json').read_text())
+          partial_report=json.loads((run_temp/'c2-restored-partial-capacity/partial-candidate-capacity.json').read_text())
+          if partial_report.get('schema')!='atlas-au3-partial-capacity-v1' or partial_report.get('fullPublicationCapacityPassed') is not False:
+              raise SystemExit('Partial capacity evidence is missing or incorrectly marked as a complete publication pass.')
+          candidate_result=os.environ['CANDIDATE_RESULT']
+          current_counts=reconcile.get('sameSourceRecalculation',{}).get('currentAllPatternReview',{})
+          unresolved_productive=current_counts.get('unresolvedProductiveReferenceCount')
+          if not isinstance(unresolved_productive,int): raise SystemExit('Same-source reconciliation did not provide the current productive-gap count.')
+          current_source_state='COMPLETE' if unresolved_productive==0 else 'INCOMPLETE_UNRESOLVED_PATTERN_EVIDENCE'
+          state='VALIDATED_COMBINED_REVIEW_CANDIDATE' if candidate_result=='success' and current_source_state=='COMPLETE' else ('BLOCKED_SOURCE_INCOMPLETE' if current_source_state!='COMPLETE' else 'BLOCKED_CANDIDATE_FAILED')
+          report={'schema':'atlas-au3-c2-d-gate-v1','state':state,
+            'producer':{'repository':os.environ['GH_REPOSITORY'],'runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'ref':os.environ['GH_REF']},
+            'checkpoints':{'B':b,'C':c},'partialCapacityArtifact':partial,'sourceReconciliationArtifact':reconciliation,
+            'partialCapacityState':partial_report.get('state'),'partialCapacityDatasets':{key:bool(partial_report.get('measurement',{}).get(key)) for key in ('bus','tnds','nptg')},
+            'retainedC1SourceContractResult':source_report.get('sourceContractResult'),'sourceContractResult':current_source_state,'replayCandidateResult':candidate_result,
+            'currentUnresolvedProductiveReferenceCount':unresolved_productive,
+            'sameSourceReconciliationCounts':(reconcile or {}).get('sameSourceRecalculation'),
+            'crossRunCLineageExplicit':True,'plannerEligible':False,'publicationEligible':False,'productionEligible':False}
+          (run_temp/'atlas-au3-c2-d-gate.json').write_text(json.dumps(report,sort_keys=True,indent=2)+'\n')
+          print(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-au3-c2-d-gate-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-au3-c2-d-gate.json
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
 
   checkpoint-recovery-and-combined-review-gate:
     needs: [provisioned-storage-preflight, ibus-source-quality-review, exact-sha-validation, fresh-source-candidate]

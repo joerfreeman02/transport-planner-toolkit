@@ -96,13 +96,18 @@ STOP_POINT_FIELDS = (
 )
 
 
-def run(assessment_date: dt.date, cache_dir: Path) -> dict:
-    source = BUILDER.Source(cache_dir)
-    metadata_path, _ = source.get("Base_Version.xml", public_root=True, refresh=True)
-    metadata_root = ET.parse(metadata_path).getroot()
-    version = BUILDER.child_text(metadata_root, "Base_Version")
-    valid_from = BUILDER.child_text(metadata_root, "Valid_From")
-    valid_to = BUILDER.child_text(metadata_root, "Valid_To")
+def run(assessment_date: dt.date, cache_dir: Path, *, source=None, source_validity: dict | None = None) -> dict:
+    source = source or BUILDER.Source(cache_dir)
+    if source_validity is None:
+        metadata_path, _ = source.get("Base_Version.xml", public_root=True, refresh=True)
+        metadata_root = ET.parse(metadata_path).getroot()
+        version = BUILDER.child_text(metadata_root, "Base_Version")
+        valid_from = BUILDER.child_text(metadata_root, "Valid_From")
+        valid_to = BUILDER.child_text(metadata_root, "Valid_To")
+    else:
+        version = source_validity.get("baseVersion")
+        valid_from = source_validity.get("validFrom")
+        valid_to = source_validity.get("validTo")
     if not version or not valid_from or not valid_to:
         raise ValueError("Official Base_Version.xml is missing version validity metadata.")
     start, end = dt.datetime.fromisoformat(valid_from), dt.datetime.fromisoformat(valid_to)

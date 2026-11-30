@@ -1,6 +1,8 @@
 import gzip
 import json
+import subprocess
 import shutil
+import sys
 import unittest
 from pathlib import Path
 
@@ -168,6 +170,21 @@ class CandidateValidatorTests(unittest.TestCase):
         result = validate(self.root)
         self.assertEqual(result['serviceShardRecords'], 1)
         self.assertEqual(result['stopIds'], 1)
+
+    def test_cli_persists_the_exact_validation_report_when_requested(self):
+        status = self.root / 'atlas/data/status/manifest.json'
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({'repositoryCommit': 'a' * 40, 'workflowRun': '123', 'candidateGeneratedAt': '2026-11-30T00:00:00Z'}))
+        release = self.root / 'atlas/config/atlas-release.json'
+        release.parent.mkdir(parents=True, exist_ok=True)
+        release.write_text(json.dumps({'version': '2.0.0-beta.1', 'build': 'fixture'}))
+        report = self.root.parent / 'candidate-validation-report.json'
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name('validate_candidate.py')),
+                                  '--site-root', str(self.root), '--report', str(report)],
+                                check=True, capture_output=True, text=True)
+        self.assertTrue(report.is_file())
+        self.assertEqual(json.loads(report.read_text()), json.loads(result.stdout))
+        self.assertEqual(json.loads(report.read_text())['candidateIdentity']['repositoryCommit'], 'a' * 40)
 
     def _convert_candidate_to_v2(self):
         bus = self.root / 'atlas/data/bus'

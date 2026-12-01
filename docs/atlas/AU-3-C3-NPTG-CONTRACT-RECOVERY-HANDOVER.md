@@ -332,11 +332,13 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **ADDITIONAL EXPENDITURE — NONE** (no paid usage, billing change, upgrade or payment change)
 
+**CONTROLLED ATTEMPT ADMISSION — AUTHORIZED, NATIONAL CAPACITY UNMEASURED** (joint TD/PO approval; admission-contract correction passed exact-head hosted validation on `400c1968c5615bb6fb731d7cbf0bf391a2bdf3ff` in run `46651409004`; all required jobs passed; national jobs correctly skipped because replay markers were absent)
+
 **TECHNICAL STORAGE ADMISSION — PARTIAL / NOT ESTABLISHED FOR NATIONAL B0+B** (16.084 GB current repository artifacts and 2.549 GB Run #75 artifact are admitted; national archive sizes and actual disk headroom are unknown)
 
 **C3 NATIONAL REPLAY AUTHORISATION — GRANTED, ONE ATTEMPT** (joint TD/PO instruction dated 1 December 2026; limited to the exact C3 branch, approved descendant, retained inputs and $0 spending boundary)
 
-**C3 NATIONAL REPLAY — NOT EXECUTED**
+**C3 NATIONAL REPLAY — AUTHORIZED; NOT YET STARTED AT VALIDATED CHECKPOINT** (the next exact branch descendant carries both authorized markers; its replay remains gated on that run's passing preflight, regression, source integrity, bounded recovery and durable single-use reservation)
 
 **B0 NATIONAL CHECKPOINT — INCOMPLETE**
 
@@ -370,9 +372,9 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **CSS MIGRATION — NOT AUTHORISED**
 
-**EXACT-HEAD REGRESSION — PASS** (job `exact-sha-regression` in run `46627517139` on `19fdf5d`; 332 + 15 Python suites and complete deterministic Node suite passed)
+**EXACT-HEAD REGRESSION — PASS** (job `exact-sha-regression` in run `46651409004` on `400c196`; 332 + 15 Python suites and complete deterministic Node suite passed)
 
-**EXACT-HEAD AU-3-C3 VALIDATION WORKFLOW — PASS** (run `46627517139` on `19fdf5d` passed preflight and all enabled jobs; prior run `46626169495` recorded a transient TNDS B/B4 health-marker HTTP 503, which cleared without a Bank B change)
+**EXACT-HEAD AU-3-C3 VALIDATION WORKFLOW — PASS** (run `46651409004` on `400c196` passed preflight, regression, pinned-source integrity and bounded recovery; reservation and national replay jobs were skipped because this admission-validation commit was unmarked. The earlier transient B4 HTTP 503 cleared in run `46627517139` without a Bank B change.)
 
 **IET HANDOVER — COMPLETE** (this evidence update is recorded; dashboard evidence provenance is explicit)
 
@@ -384,7 +386,7 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **COMPUTER USE — NOT PERFORMED**
 
-**Next action at this documentation checkpoint:** exact-head hosted validation of the narrow admission-contract correction without replay markers. If all existing required checks pass, a separate authorized marker-bearing descendant may consume the single C3 attempt. No further approval is needed within the scope of the joint instruction.
+**Next action at this documentation checkpoint:** the authorized marker-bearing descendant may consume the single C3 attempt after that exact run's required checks pass. No further approval is needed within the scope of the joint instruction.
 
 ## Joint TD and Product Owner authorization — 1 December 2026
 

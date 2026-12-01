@@ -387,13 +387,19 @@ jobs:
           path: ${{ runner.temp }}/c4-restored-b
       - name: Verify reservation content and independently restored B0 and B
         env:
-          B0_ROOT: ${{ runner.temp }}/c4-restored-b0/content
-          B0_MANIFEST: ${{ runner.temp }}/c4-restored-b0/checkpoint-manifest.json
-          B_ROOT: ${{ runner.temp }}/c4-restored-b/content
-          B_MANIFEST: ${{ runner.temp }}/c4-restored-b/checkpoint-manifest.json
+          B0_ARTIFACT_ROOT: ${{ runner.temp }}/c4-restored-b0
+          B_ARTIFACT_ROOT: ${{ runner.temp }}/c4-restored-b
           RESERVATION_FILE: ${{ runner.temp }}/c4-restored-reservation/au3-c4-probe-reservation.json
         run: |
+          B0_MANIFEST="$(find "$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
+          test -n "$B0_MANIFEST"
+          B0_ROOT="$(dirname "$B0_MANIFEST")/content"
+          test -d "$B0_ROOT"
           python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B0_ROOT" --manifest "$B0_MANIFEST" --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          B_MANIFEST="$(find "$B_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
+          test -n "$B_MANIFEST"
+          B_ROOT="$(dirname "$B_MANIFEST")/content"
+          test -d "$B_ROOT"
           python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B_ROOT" --manifest "$B_MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
           PYTHONPATH=tools/atlas-bus-data python - <<'PY'
           import json,os
@@ -829,11 +835,14 @@ jobs:
         env:
           RESERVATION_FILE: ${{ runner.temp }}/restored-c4-reservation/c4-replacement-reservation.json
           RESERVATION_ID: ${{ needs.c4-replacement-reservation.outputs.reservation_id }}
-          B0_ROOT: ${{ runner.temp }}/restored-c4-b0/content
-          B0_MANIFEST: ${{ runner.temp }}/restored-c4-b0/checkpoint-manifest.json
+          B0_ARTIFACT_ROOT: ${{ runner.temp }}/restored-c4-b0
           B0_ID: ${{ steps.artifacts.outputs.b0_id }}
           B0_DIGEST: ${{ steps.artifacts.outputs.b0_digest }}
         run: |
+          B0_MANIFEST="$(find "$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
+          test -n "$B0_MANIFEST"
+          B0_ROOT="$(dirname "$B0_MANIFEST")/content"
+          test -d "$B0_ROOT"
           python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B0_ROOT" --manifest "$B0_MANIFEST" --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
           python - <<'PY'
           import json,os
@@ -857,6 +866,10 @@ jobs:
       - name: Verify independently restored B checkpoint when retained
         if: steps.artifacts.outputs.b_id != ''
         env:
-          B_ROOT: ${{ runner.temp }}/restored-c4-b/content
-          B_MANIFEST: ${{ runner.temp }}/restored-c4-b/checkpoint-manifest.json
-        run: python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B_ROOT" --manifest "$B_MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          B_ARTIFACT_ROOT: ${{ runner.temp }}/restored-c4-b
+        run: |
+          B_MANIFEST="$(find "$B_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
+          test -n "$B_MANIFEST"
+          B_ROOT="$(dirname "$B_MANIFEST")/content"
+          test -d "$B_ROOT"
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B_ROOT" --manifest "$B_MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"

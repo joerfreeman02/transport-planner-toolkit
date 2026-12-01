@@ -83,6 +83,7 @@ assert.ok(integration.indexOf('materialize_nptg_review_candidate.mjs') < integra
   'the synthetic B checkpoint is promoted only after NPTG is materialized from B0');
 assert.match(integrationRestore, /artifact-ids: \$\{\{ needs\.c4-artifact-identity-integration\.outputs\.b0_id \}\}/);
 assert.match(integrationRestore, /consumesReplacementAuthorization':False/);
+assert.match(integrationRestore, /find "\$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest\.json/);
 assert.match(integration, /name: atlas-au3-c4-probe-b0-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
 assert.match(integration, /name: atlas-au3-c4-probe-b-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
 assert.match(c4Reservation, /atlas-au3-c4-single-replacement-reservation/);
@@ -91,6 +92,7 @@ assert.match(c4Reservation, /atlas-au3-c4-replacement-reservation-/);
 assert.match(c4Replay, /needs: \[.*c4-replacement-reservation\]/);
 assert.match(c4Replay, /\[AU-3-C4-REPLACEMENT-APPROVED\]/);
 assert.match(c4Restore, /artifact-ids: \$\{\{ steps\.artifacts\.outputs\.b0_id \}\}/);
+assert.match(c4Restore, /find "\$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest\.json/);
 assert.match(c4Restore, /B0_PRE_NPTG --expected-run-id/);
 
 console.log('AU-3-C3 national recovery workflow contract suite passed.');

@@ -33,8 +33,69 @@ Completed locally:
 - Both changed workflow files parsed as YAML.
 - `git diff --check`: passed.
 
-## Hosted gate and conditional replacement
+## Exact-head hosted integration gate
 
-The hosted integration run at this implementation commit is still required. The one-time replacement authorization is not yet recorded because it must cite that successful exact-head run and its separate-runner restore. Only after that integration run and all exact-SHA, storage, source, and B0/B rehearsal gates succeed may a separate direct-child commit carry the C4 replacement markers and a consumed-single-use authorization manifest. That workflow must revalidate the preserved C3 reservation and prove the C3 national replay/restore jobs were skipped. Any failed gate closes the attempt without retry.
+The corrective implementation and the artifact-path correction are verified by exact-head run `46674342302`, attempt `1`, at `754ed6c5360e6cc37266e2fc2d4eea7ceca05a68`. Overall conclusion: `success`. Successful jobs: `exact-sha-regression`, `provisioned-storage-preflight`, `pinned-historical-source-integrity`, `b0-create-and-upload`, `b0-independent-restore-and-b-verify`, `c4-artifact-identity-integration`, and the separate-runner `c4-artifact-identity-restore`. The two C4 probe jobs uploaded distinct reservation-shaped, B0, and B artifacts and passed upload-output versus GitHub API verification; the independent restore found the downloaded reservation by filename and verified its content plus full B0 and B checkpoint inventories. Local workflow contract, YAML parse, and diff checks also passed.
+
+Run `46674342302` retained probe artifacts (all unexpired at verification): reservation `15503300069`, digest `sha256:fbc105b4bd7383874963d7f1e5213e52a3e887696d565482a5f34ca668ba8707`; B0 `15502412777`, digest `sha256:9657c4cd2a42d4468f212a60acc23f4c8a6bf7f210ea8e648c8fb0e34a69045e`; B `15503230087`, digest `sha256:730cb3f216504d1b0c86e19d2d86b118953e75b7d13811bbf4a123904430e813`. They are bounded integration evidence, not national checkpoints.
+
+The exact-head run confirms the pinned historical source-integrity job passes for source run `45980750752` and the pinned primary/TNDS artifact IDs and digests recorded above. It did not reacquire source data. The original C3 reservation `15491061602` remains unexpired and unchanged; original run `46652126883` still shows reservation failure and national replay/restore skipped. The original attempt is closed and its preparation status remains `NOT STARTED`.
+
+## Conditional replacement admission
+
+The Product Owner and Technical Director authorized one replacement attempt, conditional on the gates above. All listed admission gates are now evidenced as passed: the shared strict identity contract is used at reservation/B0/B boundaries; the actual hosted upload/API integration and separate restore passed; exact Run #75 plus the relevant Python and review/source-integration suites passed; the original reservation and failed-run history remain preserved; GitHub confirms national preparation never started in the original run; no new material artifact/recovery interface blocker remains in the focused review and exact-head exercise; pinned source artifacts remain available and valid; and the existing zero-dollar budgets/usage blocks and storage, disk, source-integrity, and recovery guards remain in force.
+
+The single-use manifest is `docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json`. It binds authorization `AU-3-C4-REPLACEMENT-2026-12-01-01` to integration run `46674342302`, exact parent/integration commit `754ed6c5360e6cc37266e2fc2d4eea7ceca05a68`, original reservation/run/commit, and the pinned historical sources. It is recorded as consumed before the attempt, requires both C4-specific commit markers, rejects C3 markers, checks direct-parent and `event.before` equality, requires integration run success and all required job conclusions, verifies the original run and artifact from GitHub, and is restricted to attempt 1 on the approved branch. The workflow concurrency group prevents concurrent reservation jobs. No retry or second replacement is authorized if this attempt fails.
+
+The next direct-child commit is the one authorized trigger. The replacement reservation job will revalidate the durable original C3 evidence and the successful integration lineage before national replay can run. Any failure or skipped reservation prevents national processing. The replacement replay uses only the retained source artifacts and NPTG digest recorded above; it does not start acquisition or refresh. Technical archive admission remains unverified; the accepted risk is one zero-cost attempt under the existing `$0` Actions budget with usage blocked and the other spending protections unchanged. Actual final billing telemetry is not available and must not be claimed as independently confirmed.
+
+## Engineering understanding and professional competence
+
+1. **SHA-256:** a cryptographic digest is a fixed-length fingerprint calculated from bytes. A changed byte is expected to produce a different digest; the digest is an integrity identifier, not encryption.
+2. **Prefix equivalence:** `sha256:` names the algorithm. Removing only this exact supported label leaves the same 64 hexadecimal digits, and therefore the same digest value. It does not ignore or truncate the digest.
+3. **Safe normalization:** the shared helper accepts exactly the documented bare or `sha256:` forms, validates all 64 hex characters, canonicalizes case, then compares the full value. It rejects absent, malformed, unsupported, and conflicting values.
+4. **Why earlier tests missed it:** the old workflow-structure test checked that steps and names existed, not the runtime strings produced by `actions/upload-artifact` and GitHub’s artifact API. Both interfaces were individually valid but serialized the same digest differently.
+5. **Why hosted integration is stronger:** the C4 job passed the real upload action outputs and API metadata into the production verifier, then downloaded distinct artifacts by exact IDs on a separate runner and checked the actual contents.
+6. **Why retain the original reservation:** it is the audit record of an authorized attempt, even though the attempt stopped before preparation. Preserving it prevents a failed attempt from being erased or mistaken for unused approval.
+7. **How replacement is controlled:** a committed consumed-single-use manifest names the original attempt, exact successful integration parent, fixed source snapshots, and joint approval. A direct-child check, event-before check, C4-only markers, attempt-1 limit, original artifact recheck, and workflow concurrency gate prevent marker reuse or concurrent double consumption.
+8. **Why durable B0/B matters:** B0 is a verified recovery point before NPTG materialization; B is produced only after NPTG validation. Independent restore demonstrates that a lost or failed later stage can resume from retained checkpoints without repeating the expensive preparation stage.
+9. **Alternatives and trade-offs:** skipping digest comparison would weaken integrity; comparing only suffixes could accept malformed identities; manually adding a prefix to test fixtures would hide the interface failure; repeating only the structure test would not exercise the producer/consumer boundary; paid storage or a larger runner is outside approval. The selected approach preserves full digest comparison and uses bounded free hosted artifacts, while accepting that actual national technical capacity remains unknown until the one authorized attempt.
+10. **What has been demonstrated:** the actual hosted representation mismatch is corrected for reservation, B0 and B uploads; bounded real uploads and GitHub API metadata agree under the production helper; exact-ID restores verify the expected reservation and B0/B content; exact Run #75 and source-integrity gates pass. National data preparation, national capacity, iBus completeness, production readiness, and a fully integrated Beta.2 identity are not yet demonstrated at this point.
+
+### Comprehension questions
+
+1. Which exact digest transformations are accepted, and why does the helper still compare the complete SHA-256 value?
+2. What runtime values caused the original reservation check to fail even though the uploaded artifact was intact?
+3. Which evidence proves the original workflow never began national preparation?
+4. What prevents a second commit or workflow attempt from reusing the replacement authorization?
+5. What does a successful bounded B0/B restore prove, and what national-scale claims does it not prove?
+
+### UK-SPEC A–E evidence opportunities
+
+- **A — Knowledge and understanding:** explain cryptographic digests, GitHub artifact metadata, immutable inputs, checkpoint state, and the distinction between bounded and national evidence.
+- **B — Design and problem solving:** develop a fail-closed artifact identity contract and a single-use recovery path while retaining source and production constraints.
+- **C — Responsibility, management and leadership:** maintain an auditable approval trail, preserve the original reservation, protect the frozen main/production baseline, and coordinate conditional gates.
+- **D — Communication and interpersonal skills:** present exact run, commit, artifact, test, limitation, and decision evidence in the handover; distinguish TD direction, PO authorization, and engineering implementation.
+- **E — Professional commitment:** retain zero-cost controls, avoid unsupported capacity or billing claims, protect source integrity, and record that further attempts or paid changes are not authorized.
+
+These are potential evidence prompts only. They do not establish an individual’s competence, registration, or CPD record. Codex performed the implementation and tests; the Technical Director supplied the independent root-cause findings and engineering direction; the Product Owner supplied constraints and the conditional authorization. No personal technical contribution or understanding is inferred beyond what the Product Owner has actually demonstrated.
+
+## Current engineering gate status (1 December 2026)
+
+- Shared digest helper and strict identity verification: **PASS**.
+- Reservation, B0 and B verification contracts: **PASS**.
+- Local tests: `test_artifact_identity.py` 13/13, `test_au3_c4_replacement.py` 7/7, `test_au3_c1_checkpoints.py` 8/8; workflow contract passed.
+- Exact-head hosted Run #75 regression, storage preflight, pinned-source integrity, B0/B rehearsal and recovery, C4 upload/API integration and separate restore: **PASS**, run `46674342302` at `754ed6c5360e6cc37266e2fc2d4eea7ceca05a68`.
+- Original C3 reservation: **PRESERVED**, artifact `15491061602`, unexpired; original national preparation: **NOT STARTED**.
+- C4 replacement authorization: **RECORDED as one consumed-single-use authorization**; its marker-bearing direct-child workflow is the only authorized replacement attempt.
+- Replacement reservation and national replay: **NOT YET EXECUTED** at this handover revision.
+- National B0/B, NPTG national materialization, capacity and five-root measurements: **NOT YET EXECUTED**.
+- iBus source contract: **INCOMPLETE** for the already-recorded unresolved productive reference; no source semantics were changed.
+- Combined national candidate, integrated Beta.2 release identity, production preparation, bank activation and release readiness: **NOT ESTABLISHED**.
+- Main remains `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`; no merge, tag, release, deployment, publication, Bank B change, or Computer Use occurred.
+
+## GitHub tooling adoption review
+
+Dependabot remains configured. Codecov, OpenSSF Scorecard, and Sentry remain deferred. Renovate remains deferred in favor of Dependabot. No tooling was installed or configured; any future adoption must preserve the zero-cost boundary.
 
 No national data acquisition or refresh, production routing change, Bank B change, release, deployment, merge, tag, or publication is authorized by this record.

@@ -152,3 +152,119 @@ Final implementation head: `4efd8e8c4d4291e80d1ee2852cce1c271f0598e4`, based on 
 **MAIN AND PRODUCTION —** UNCHANGED
 
 **COMPUTER USE —** NOT PERFORMED
+
+## Continuation — national recovery and platform assurance (1 December 2026)
+
+This section supersedes the earlier closeout-state block above where the two conflict. The starting checkout was branch `codex/atlas-auto-updater-au3-c3-20261130` at `4a3b83595c5829f90896b4955682d048285d5f2c`, clean, with frozen `main` at `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. No replay markers were present. PR #56 and the original Beta.2 checkpoint remain outside this continuation's write scope.
+
+### Administrator storage evidence and replay decision
+
+The Product Owner reports the 1 December account screenshots showed GitHub Free, a $0 subscription, 0.5 GB included Actions storage, 0 GB usage shown for December to date, $0.05 gross and $0.05 included discount, $0 due. The Technical Director confirmed the repository is public. These are accepted as the reported account evidence; they do not by themselves state whether public repository artifact storage is exempt, show the latest accrued storage after GitHub's reporting delay, or guarantee headroom for two new national checkpoints.
+
+GitHub's current billing guide says standard GitHub-hosted runners in public repositories remain free. The same guide lists a 500 MB artifact allowance for GitHub Free and says Actions artifacts share that storage pool with GitHub Packages. The Actions limits table likewise lists 500 MB for Free and says limits may cancel jobs when reached. The public-runner compute exception is clear; the documentation does not clearly describe a public-repository artifact-storage exemption. Storage is reported on an hourly/GB-hour basis, and billing usage can lag by 6–12 hours. [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) · [Actions limits](https://docs.github.com/en/actions/reference/limits)
+
+Read-only GitHub artifact API inventory returned **16,084,064,309 bytes** of unexpired artifacts at this check (all pages, 100/page). This includes pinned primary source artifact `15189771956` at 2,305,014,336 bytes, pinned TNDS artifact `15191935225` at 987,536,309 bytes, and immutable Run #75 candidate artifact `12275615359` at 2,549,732,499 bytes. The C3 synthetic B0/B recovery artifacts remain small (about 6.8 KB and 1.4 KB); they do not predict national checkpoint size. National B0 and B have not been generated, so their exact additional sizes and archive digests are unknown. Existing multi-gigabyte artifact upload/download success is operational evidence only; it does not prove future admission or zero cost.
+
+**Storage admission remains BLOCKED. No replay marker was added, no reservation was consumed, and no national preparation was started.** To clear this gate, the Product Owner needs an administrator billing view or written GitHub/account confirmation that reconciles the unexpired artifact inventory with the displayed 0 GB for December, clarifies whether public-repository artifacts draw from the included 500 MB Actions/Packages allowance, and confirms the proposed B0+B retained storage can be uploaded without paid usage or an upgrade. The evidence must show current accrued/current storage after the reporting window. No artifact deletion, billing change, upgrade or quota override was attempted.
+
+### National B0/B recovery path added (not yet run at national scale)
+
+Inspection found the production compose path creates B0 after structural validation, uploads it immediately, verifies the GitHub artifact identity, then materializes independent NPTG. The later `B_NATIONAL_PREPARED` checkpoint includes NPTG and is uploaded before iBus work. There was no fresh-run job restoring the actual national B0/B artifacts from GitHub. B0 uses hard links where supported, but its upload occurs immediately after construction; no downstream preparation step runs between construction and upload. The artifact is then an independent GitHub archive. The upload condition is now success-only, so a failed or partial B0 construction is not uploaded under the national checkpoint name. A local full checkpoint re-verification now runs after GitHub has accepted B0 and before NPTG processing.
+
+The C3 validation workflow now defines a separate Ubuntu restore job after the one authorized national replay. It retrieves the exact run's B0 and optional B artifact IDs from GitHub, verifies archive digest syntax, non-expiry, producer run and commit, downloads by exact artifact ID, and re-runs the full checkpoint file-inventory/content-hash/stage checks. It also checks the producer attempt and pinned primary/TNDS IDs, digests and source run against the replay authorization. If B is missing, the job still restores and reports B0; it records B as incomplete. The restore job emits evidence in the run summary and does not upload another copy. Replay is restricted to attempt 1 so a GitHub job rerun cannot repeat national preparation. The workflow-contract test asserts this ordering, identity checking and B0-only recovery behavior.
+
+This new national restore path has not executed because storage admission is unresolved. The prior bounded synthetic rehearsal still passed in run `46460022743`; it is not national-scale evidence. The current checkpoint's expected producer/archive identities and the national capacity evidence remain unverified.
+
+### CSS and component ownership — proposed, discovery complete
+
+Read-only inspection found multiple active styling entry points rather than one platform stylesheet:
+
+| Layer/file | Current ownership and evidence | Main risk |
+|---|---|---|
+| `assets/css/eas-theme.css` | ATLAS brand tokens and global rules for `body`, headings/headers, `.step`, primary buttons, table headers, panels, focus rings and hidden content. | Broad element and generic class selectors, several `!important` rules, and aliases also named for the legacy TPT theme. |
+| `atlas/assets/css/atlas-shell.css` | ATLAS shell tokens, responsive shell/layout, shared controls and tables. | Defines overlapping `body`, `main`, buttons, `.step`, table and `th` rules already touched by EAS theme and Bus workspace CSS. |
+| `atlas/assets/css/bus-beta-workspace.css` | 37,894-byte Bus workspace sheet; tokens plus shell-like home guidance, stage/step cards, tables and global control rules. | It currently carries platform-looking components and broad selectors; `atlas/index.html` loads it after `atlas-shell.css`, so later equal-specificity declarations win. |
+| `assets/css/tpt-theme.css`, `assets/css/shell.css` | Earlier shared Toolkit theme and shell used by standalone modules; expose overlapping generic tokens and controls. | They are not the ATLAS shell contract and must not silently become the new platform layer. |
+| `modules/bus/assets/css/bus.css` | Standalone Bus module styling with global `body`, `main`, `button`, `table`, `.panel`, `.step`, `.wide`, and route-specific selectors. | Generic classes overlap Atlas shell and standalone Bus, while stylesheet ordering varies by entry point. |
+| `modules/railway/assets/css/railway.css`, `rail-4.2.css` | Railway-specific sheet plus module-level variables; contains global `body`, `.panel`, `.step`, controls and table styles. | Rail has its own competing variable values and global selectors. |
+
+`atlas/index.html` currently loads `eas-theme.css`, Leaflet, `atlas-shell.css`, then `bus-beta-workspace.css`; the standalone Bus and Rail pages load different combinations and order. `eas-theme.css` supplies 33 custom-property declarations, `atlas-shell.css` and Bus workspace each define their own token groups, and Railway defines its own generic `--ink`, `--accent`, `--bg` and related names. This creates cascade/semantic collision risk. The existing stylesheet inventory also includes Site Research, accessibility, drawing-generator and vendor styles, which should remain independent unless a later approved platform review proves shared ownership.
+
+**Proposed architecture decision (not approved):** ATLAS should own one versioned platform token and component layer. It should define semantic tokens (colour roles, spacing, typography, radii, focus, elevation and breakpoints), reset/base rules scoped under an ATLAS root, and accessible shared components for shell navigation, buttons, fields, cards/panels, tables, status/warning/empty/loading states. Each module should own only domain-specific layout and visuals, scoped under a module root such as `[data-atlas-module="bus"]` or `[data-atlas-module="rail"]`. Common mapping utilities may be shared as an independent platform component only after behavior and accessibility contracts are tested. Bus must cease being the implicit platform-style owner; Rail should consume shared ATLAS components instead of copying Bus CSS. Toolkit-wide CSS sharing, repository consolidation and monorepo work are excluded.
+
+Recommended sequence after Beta.2 acceptance/deployment and Technical Director approval: (1) inventory selector ownership and capture existing Bus/Rail/Site Research screenshots at desktop, tablet and mobile widths; (2) define semantic tokens and the ATLAS root scope without changing output; (3) extract shell and common controls/status components behind opt-in classes; (4) migrate Bus in small visual-parity slices; (5) migrate Rail before further feature growth; (6) use screenshot/DOM regressions, keyboard focus and reduced-motion checks at every step; (7) remove duplicate legacy rules only after all entry points pass. CSS migration and visual redesign are not authorized in AU-3-C3.
+
+### Application/data independence and release integration
+
+Existing AU-3/2 workflows and exact-head tests provide code-level separation and several identity checks: review preparation invokes `--acquisition-disabled`, preserves checked-out application version/build, and records repository commit/run in data status; application-only preflight checks the selected application and published data status; the V1 refresh workflow remains a separate data path. These are useful implementation/contract evidence. The hosted exact-head run did **not** execute a production application-only release or a production data-only pointer update, so bidirectional operational independence is **PARTIAL**, not demonstrated. Temporary Actions artifacts remain engineering recovery objects, not production hosting.
+
+Integration recommendation: retain Beta.2 application checkpoint `12b2c1425cdf61ba997e9206ce6ffb078f3859a9` as the product baseline; treat AU-2/AU-3 changes and prepared-data schema changes as separate engineering/data identities; do not relabel the current integrated work, which still reports Beta.1 release metadata, as Beta.2. Before an integrated Beta.2 candidate, Technical Director and Product Owner should approve the source/allowlist relationship, derive an explicit descendant from the protected application baseline, confirm v2 runtime compatibility against immutable Run #75, and rerun Beta.2 browser/Word/export acceptance. A future application-only release must execute without national acquisition/preparation and preserve the selected data pointer; a data-only update must preserve the exact selected app identity and support independent data rollback. The existing V1 weekly production refresh is not evidence of V2 production readiness. Keep V2 production preparation and activation disabled until both operational paths, schema incompatibility handling, rollback and owner acceptance are exercised.
+
+### IET handover extension — understanding and competence
+
+The workflow first checks source identity, prepares review-only Bus/TNDS data, validates structure, then takes a B0 snapshot before it creates an independent NPTG index. B0 preserves prepared Bus/TNDS and raw NPTG locality sidecars plus status and structural evidence. B is a later checkpoint that includes independently materialized NPTG shards. Each checkpoint manifest records a complete file path/size/SHA-256 inventory and a canonical fingerprint, alongside producer repository/workflow/run/attempt/commit, original source artifact IDs/digests, application compatibility and explicit ineligibility. A restore is accepted only if the archive is tied to the exact run/commit, every path and hash matches, and stage-specific source and schema contracts hold.
+
+B0 and B are separate because the NPTG materialization is a downstream transformation with its own validation boundary. If it fails, B0 can still preserve expensive successful Bus/TNDS preparation. Hard links reduce local runner duplication during B0 construction, but a later mutable write to any linked file would also change the checkpoint working tree; therefore upload is adjacent to creation and successful upload is followed by integrity verification before downstream work. GitHub archives are temporary, can expire, and storage is finite; production rollback must use independently managed production storage and immutable release identities.
+
+For UK-SPEC, the work provides possible evidence of Codex implementation in A (data format/hash and compatibility knowledge), B (checkpoint and fault-isolation design), C (workflow sequencing and bounded resource controls), D (this handover's evidence/limitations), and E (integrity, explicit uncertainty and passenger/transport-data responsibility). The CSS proposal also demonstrates the platform/module/data ownership alternatives and their cascade and migration trade-offs. These mappings describe the agent's code and reasoning only. Product-owner confirmations and approvals belong to the Product Owner; they do not prove the Product Owner's personal engineering competence, contribution, CPD hours or registration. No national-scale recovery, manual acceptance or production operation has been performed in this continuation.
+
+Comprehension questions for review:
+1. Which data files and evidence does B0 preserve that allow the team to avoid repeating national preparation?
+2. Why can B0 pass its integrity checks while still being ineligible for planner or publication use?
+3. Which exact identities must agree before a restored artifact can be trusted as the output of the authorized replay?
+4. Why is a separate restore runner useful, and what does it still fail to prove until a national replay occurs?
+5. Which CSS layer should own semantic colours and controls in the proposed ATLAS architecture, and what should remain module-specific?
+
+### Current continuation status (authoritative)
+
+The exact-head regression from the previous checkpoint is run `46460022743` on `4a3b83595c5829f90896b4955682d048285d5f2c`: full deterministic Node suite, 332 Bus preparation/publication Python tests, 15 review/source-integration Python tests, pinned source integrity, bounded B0/B recovery and inactive Bank A preflight passed; national replay was skipped. The present workflow/document changes still require focused/local checks and a new exact-head hosted run. No new national replay or capacity measurement has occurred. No source acquisition, data routing change, production publication/deployment, bank activation, version/build change, main change, PR #56 change, billing change, artifact deletion or Computer Use occurred.
+
+**AU-3-C3 ENGINEERING —** PARTIAL
+
+**STORAGE ADMISSION —** BLOCKED
+
+**C3 NATIONAL REPLAY —** NOT EXECUTED
+
+**B0 NATIONAL CHECKPOINT —** INCOMPLETE
+
+**B0 INDEPENDENT NATIONAL RESTORE —** NOT RUN
+
+**NPTG NATIONAL MATERIALISATION —** NOT RUN
+
+**B NATIONAL CHECKPOINT —** INCOMPLETE
+
+**B INDEPENDENT NATIONAL RESTORE —** NOT RUN
+
+**PARTIAL CAPACITY —** UNMEASURED
+
+**FIVE-ROOT CAPACITY —** UNMEASURED
+
+**APPLICATION/DATA INDEPENDENCE —** PARTIAL
+
+**APPLICATION-ONLY NO-ACQUISITION CONTRACT —** INCOMPLETE (code and workflow contracts exist; live application-only release not executed)
+
+**DATA-ONLY APPLICATION-PRESERVATION CONTRACT —** INCOMPLETE (identity guards exist; live data-only update not executed)
+
+**ATLAS SHARED CSS ARCHITECTURE —** PROPOSED / DISCOVERY COMPLETE
+
+**CSS MIGRATION —** NOT AUTHORISED
+
+**IBUS SOURCE CONTRACT —** INCOMPLETE (productive Service 166 / pattern 5329 / sequence 52 / stop 25963 remains unresolved; ADR-018 remains proposed)
+
+**COMPLETE COMBINED CANDIDATE —** BLOCKED
+
+**PRODUCTION PREPARATION PATH —** UNRESOLVED
+
+**INTEGRATED BETA.2 IDENTITY —** UNRESOLVED
+
+**EXACT-HEAD REGRESSION —** PASS on prior checkpoint; continuation SHA pending hosted run
+
+**IET HANDOVER —** COMPLETE (with national recovery and CSS platform proposal explicitly marked unverified/proposed)
+
+**READY FOR AU-4 REVIEW —** NO
+
+**MAIN AND PRODUCTION —** UNCHANGED
+
+**COMPUTER USE —** NOT PERFORMED
+
+**Remaining Product Owner administrator requirement:** reconcile current public-repository Actions artifact storage and billing after the reporting delay; confirm effective free/public artifact headroom and that retaining the forthcoming national B0+B pair cannot incur paid usage. Until documented, do not add either replay marker.

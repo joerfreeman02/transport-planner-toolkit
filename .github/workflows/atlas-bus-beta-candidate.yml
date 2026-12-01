@@ -373,7 +373,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUN_METADATA_PATH"
           python tools/atlas-bus-data/create_au3_c3_b0_checkpoint.py
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        if: success() && inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
         id: upload-b0
         with:
           name: atlas-au3-c3-b0-national-${{ github.run_id }}
@@ -398,6 +398,7 @@ jobs:
               raise SystemExit('Uploaded B0 artifact identity or producer run failed GitHub verification.')
           print(json.dumps({'artifactId':artifact['id'],'digest':artifact['digest'],'sizeInBytes':artifact.get('size_in_bytes'),'expired':artifact['expired']},sort_keys=True))
           PY
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root au3-c3-b0-artifact/content --manifest au3-c3-b0-artifact/checkpoint-manifest.json --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
 
       - name: Materialize an isolated NPTG review dataset from prepared locality shards
         if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''

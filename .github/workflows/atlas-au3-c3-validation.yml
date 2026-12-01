@@ -292,7 +292,7 @@ jobs:
 
   c3-national-historical-replay:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity, c3-national-replay-reservation]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]')
     uses: ./.github/workflows/atlas-bus-beta-candidate.yml
     with:
       mode: compose
@@ -304,3 +304,128 @@ jobs:
       tnds_artifact_id: '15191935225'
       tnds_artifact_digest: 'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'
     secrets: inherit
+
+  c3-national-independent-restore:
+    needs: c3-national-historical-replay
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]') && needs.c3-national-historical-replay.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Locate and validate retained national B0 and optional B artifact identities
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_SHA: ${{ github.sha }}
+          GH_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/au3-c3-national-artifacts.json"
+          python - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          payload=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c3-national-artifacts.json').read_text())
+          run_id=int(os.environ['GITHUB_RUN_ID']); sha=os.environ['GH_SHA']
+          expected={
+            'b0':f"atlas-au3-c3-b0-national-{run_id}",
+            'b':f"atlas-au3-c1-national-prepared-{run_id}",
+          }
+          found={key:[row for row in payload.get('artifacts',[]) if row.get('name')==name] for key,name in expected.items()}
+          if len(found['b0'])!=1:
+              raise SystemExit('National B0 was not retained exactly once; independent recovery cannot be claimed.')
+          output=[]
+          for key,rows in found.items():
+              if not rows:
+                  output.extend([f'{key}_id=',f'{key}_digest=',f'{key}_size='])
+                  continue
+              row=rows[0]; workflow_run=row.get('workflow_run') or {}
+              digest=str(row.get('digest') or '')
+              if (row.get('expired') is not False or workflow_run.get('id')!=run_id
+                      or workflow_run.get('head_sha')!=sha or not re.fullmatch(r'sha256:[a-f0-9]{64}',digest)):
+                  raise SystemExit(f'{key.upper()} GitHub artifact identity, archive digest or retention state failed.')
+              output.extend([f"{key}_id={row['id']}",f'{key}_digest={digest}',f"{key}_size={row.get('size_in_bytes',0)}"])
+          Path(os.environ['GITHUB_OUTPUT']).write_text('\n'.join(output)+'\n')
+          print(json.dumps({key:([{'id':row['id'],'name':row['name'],'sizeInBytes':row['size_in_bytes'],'digest':row['digest'],'expired':row['expired']} for row in rows] if rows else []) for key,rows in found.items()},sort_keys=True))
+          PY
+      - name: Download national B0 by exact GitHub artifact ID
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.artifacts.outputs.b0_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/restored-national-b0
+      - name: Verify independently restored national B0 and exact attempt
+        env:
+          B0_ROOT: ${{ runner.temp }}/restored-national-b0/content
+          B0_MANIFEST: ${{ runner.temp }}/restored-national-b0/checkpoint-manifest.json
+          ARTIFACT_ID: ${{ steps.artifacts.outputs.b0_id }}
+          ARTIFACT_DIGEST: ${{ steps.artifacts.outputs.b0_digest }}
+          ARTIFACT_SIZE: ${{ steps.artifacts.outputs.b0_size }}
+        run: |
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B0_ROOT" --manifest "$B0_MANIFEST" --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          manifest=json.loads(Path(os.environ['B0_MANIFEST']).read_text())
+          producer=manifest.get('producer') or {}
+          inputs=manifest.get('inputs') or []
+          expected={'15189771956':('sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c','primary-source'),
+                    '15191935225':('sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d','tnds-source')}
+          actual={str(item.get('artifactId')):(item.get('artifactDigest'),item.get('name'),str(item.get('producerRunId'))) for item in inputs}
+          if (str(producer.get('runAttempt'))!=os.environ['GITHUB_RUN_ATTEMPT'] or len(actual)!=2
+                  or any(actual.get(artifact_id)!=(digest,name,'45980750752') for artifact_id,(digest,name) in expected.items())):
+              raise SystemExit('Restored B0 attempt or pinned primary/TNDS source artifact lineage differs from the authorized replay inputs.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write(f"## National B0 independent restore\n\nPASS — artifact `{os.environ['ARTIFACT_ID']}`, `{os.environ['ARTIFACT_SIZE']}` bytes, archive `{os.environ['ARTIFACT_DIGEST']}`; full inventory and per-file hashes verified for run `{os.environ['GITHUB_RUN_ID']}`, attempt `{os.environ['GITHUB_RUN_ATTEMPT']}`, commit `{os.environ['GITHUB_SHA']}`.\n")
+          PY
+      - name: Download national B by exact GitHub artifact ID when retained
+        if: steps.artifacts.outputs.b_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.artifacts.outputs.b_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/restored-national-b
+      - name: Verify independently restored national B when retained
+        if: steps.artifacts.outputs.b_id != ''
+        env:
+          B_ROOT: ${{ runner.temp }}/restored-national-b/content
+          B_MANIFEST: ${{ runner.temp }}/restored-national-b/checkpoint-manifest.json
+          ARTIFACT_ID: ${{ steps.artifacts.outputs.b_id }}
+          ARTIFACT_DIGEST: ${{ steps.artifacts.outputs.b_digest }}
+          ARTIFACT_SIZE: ${{ steps.artifacts.outputs.b_size }}
+        run: |
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B_ROOT" --manifest "$B_MANIFEST" --stage B_NATIONAL_PREPARED --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          manifest=json.loads(Path(os.environ['B_MANIFEST']).read_text())
+          producer=manifest.get('producer') or {}
+          inputs=manifest.get('inputs') or []
+          expected={'15189771956':('sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c','primary-source'),
+                    '15191935225':('sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d','tnds-source')}
+          actual={str(item.get('artifactId')):(item.get('artifactDigest'),item.get('name'),str(item.get('producerRunId'))) for item in inputs}
+          if (str(producer.get('runAttempt'))!=os.environ['GITHUB_RUN_ATTEMPT'] or len(actual)!=2
+                  or any(actual.get(artifact_id)!=(digest,name,'45980750752') for artifact_id,(digest,name) in expected.items())):
+              raise SystemExit('Restored B attempt or pinned primary/TNDS source artifact lineage differs from the authorized replay inputs.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write(f"\n## National B independent restore\n\nPASS — artifact `{os.environ['ARTIFACT_ID']}`, `{os.environ['ARTIFACT_SIZE']}` bytes, archive `{os.environ['ARTIFACT_DIGEST']}`; full inventory and per-file hashes verified for run `{os.environ['GITHUB_RUN_ID']}`, attempt `{os.environ['GITHUB_RUN_ATTEMPT']}`, commit `{os.environ['GITHUB_SHA']}`.\n")
+          PY
+      - name: Record B0-only recovery when downstream B is absent
+        if: steps.artifacts.outputs.b_id == ''
+        env:
+          B0_ID: ${{ steps.artifacts.outputs.b0_id }}
+          B0_DIGEST: ${{ steps.artifacts.outputs.b0_digest }}
+          B0_SIZE: ${{ steps.artifacts.outputs.b0_size }}
+        run: |
+          echo "## National B checkpoint" >> "$GITHUB_STEP_SUMMARY"
+          echo "INCOMPLETE — no B artifact was retained. Independently restored B0 remains verified as artifact $B0_ID ($B0_SIZE bytes; $B0_DIGEST); downstream failure does not discard the earlier recovery point." >> "$GITHUB_STEP_SUMMARY"

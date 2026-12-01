@@ -97,6 +97,7 @@ await import('./atlas-data-publication.test.mjs');
 await import('./app-data-release.test.mjs');
 await import('./app-only-data-preflight.test.mjs');
 await import('./app-data-release-workflow-contract.test.mjs');
+await import('./au3-c3-national-recovery-workflow-contract.test.mjs');
 await import('./re1-release-boundary.test.mjs');
 await import('./tfl-replay-privacy.test.mjs');
 await import('./publication-wait.test.mjs');

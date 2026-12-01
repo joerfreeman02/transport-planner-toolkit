@@ -330,15 +330,15 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **FINANCIAL SPENDING PROTECTION — PASS, REPORTED** (November all-net-zero CSV; supplied $0 Actions budget shows blocked usage; dashboard not independently inspected)
 
-**ADDITIONAL EXPENDITURE — NONE** (no paid usage, billing change, upgrade or payment change)
+**ADDITIONAL EXPENDITURE — NO PAID RESOURCES SELECTED** (no billing change, upgrade, payment change or paid runner; final billed telemetry for the current run is not independently available)
 
-**CONTROLLED ATTEMPT ADMISSION — AUTHORIZED, NATIONAL CAPACITY UNMEASURED** (joint TD/PO approval; admission-contract correction passed exact-head hosted validation on `400c1968c5615bb6fb731d7cbf0bf391a2bdf3ff` in run `46651409004`; all required jobs passed; national jobs correctly skipped because replay markers were absent)
+**CONTROLLED ATTEMPT ADMISSION — STOPPED AT RESERVATION DURABILITY CHECK** (joint TD/PO approval; admission correction passed on `400c1968c5615bb6fb731d7cbf0bf391a2bdf3ff` in run `46651409004`; final attempt's preflight, regression, source integrity and bounded recovery passed, but post-upload reservation digest comparison failed; the reservation artifact remains durable)
 
 **TECHNICAL STORAGE ADMISSION — PARTIAL / NOT ESTABLISHED FOR NATIONAL B0+B** (16.084 GB current repository artifacts and 2.549 GB Run #75 artifact are admitted; national archive sizes and actual disk headroom are unknown)
 
-**C3 NATIONAL REPLAY AUTHORISATION — GRANTED, ONE ATTEMPT** (joint TD/PO instruction dated 1 December 2026; limited to the exact C3 branch, approved descendant, retained inputs and $0 spending boundary)
+**C3 NATIONAL REPLAY AUTHORISATION — ONE ATTEMPT CONSUMED AT RESERVATION** (joint TD/PO instruction dated 1 December 2026; workflow run `46652126883`, attempt 1, uploaded the durable reservation before verification failed)
 
-**C3 NATIONAL REPLAY — AUTHORIZED; NOT YET STARTED AT VALIDATED CHECKPOINT** (the next exact branch descendant carries both authorized markers; its replay remains gated on that run's passing preflight, regression, source integrity, bounded recovery and durable single-use reservation)
+**C3 NATIONAL REPLAY — NOT STARTED** (reservation durability verification failed before national preparation; replay and national independent-restore jobs were skipped; no retry is authorized)
 
 **B0 NATIONAL CHECKPOINT — INCOMPLETE**
 
@@ -374,7 +374,7 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **EXACT-HEAD REGRESSION — PASS** (job `exact-sha-regression` in run `46651409004` on `400c196`; 332 + 15 Python suites and complete deterministic Node suite passed)
 
-**EXACT-HEAD AU-3-C3 VALIDATION WORKFLOW — PASS** (run `46651409004` on `400c196` passed preflight, regression, pinned-source integrity and bounded recovery; reservation and national replay jobs were skipped because this admission-validation commit was unmarked. The earlier transient B4 HTTP 503 cleared in run `46627517139` without a Bank B change.)
+**EXACT-HEAD AU-3-C3 VALIDATION WORKFLOW — FAIL AT RESERVATION** (run `46652126883`, attempt 1, head `94e92595c6d4db8da188b5f477251791cd72f516`; preflight, regression, pinned-source integrity and bounded recovery passed; reservation upload succeeded but its API identity check failed; national replay and national restore skipped. Admission-only validation run `46651409004` passed. The earlier transient B4 HTTP 503 cleared in run `46627517139` without a Bank B change.)
 
 **IET HANDOVER — COMPLETE** (this evidence update is recorded; dashboard evidence provenance is explicit)
 
@@ -386,7 +386,7 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **COMPUTER USE — NOT PERFORMED**
 
-**Next action at this documentation checkpoint:** the authorized marker-bearing descendant may consume the single C3 attempt after that exact run's required checks pass. No further approval is needed within the scope of the joint instruction.
+**Next action:** stop. The single C3 reservation is consumed, and the national replay did not start. Do not rerun or bypass the durability check under this authorization. Any future recovery decision requires a separate explicit authorization; no next sprint is started here.
 
 ## Joint TD and Product Owner authorization — 1 December 2026
 
@@ -402,4 +402,12 @@ The only source inputs authorized are the retained primary and TNDS snapshots fr
 
 The decision permits one measured attempt because actual national checkpoint sizes cannot be known before creating them. Historical billing and the `$0` usage block address financial exposure; they do not prove technical storage admission. B0 is created and structurally validated after preparation, uploaded, and verified before NPTG work; B is created after materialisation. A separate hosted job downloads by exact artifact IDs and checks digests, producer run/commit/attempt, stage and complete file inventory. This makes the recovery evidence independent of the original runner. The amendment changes only how the authorized zero-cost attempt is represented. It preserves the replay marker, exact-branch and attempt gate, single-use reservation, pinned source identities, B0-before-NPTG order, integrity checks and recovery path.
 
-If successful, the national run will demonstrate actual checkpoint and runner measurements for that frozen source snapshot only. It will not establish unlimited future capacity. The iBus Service 166 / pattern 5329 / sequence 52 / stop 25963 reference remains unresolved; it must stay explicitly incomplete and cannot be inferred or fabricated. Alternatives included waiting indefinitely for pre-execution sizes, trying another small synthetic upload, assuming public artifacts are unlimited, or enabling paid storage. The approved path uses existing evidence, preserves the financial block, measures the actual attempt, and stops at any failed gate. The earlier five-question knowledge check and UK-SPEC A–E evidence opportunities remain; they support review and learning, not a claim of the Product Owner's personal competence or CPD.
+This attempt did not reach national preparation, so it provides no national checkpoint-size, runner-capacity, five-root or national restore evidence. The iBus Service 166 / pattern 5329 / sequence 52 / stop 25963 reference remains unresolved; it must stay explicitly incomplete and cannot be inferred or fabricated. Alternatives included waiting indefinitely for pre-execution sizes, trying another small synthetic upload, assuming public artifacts are unlimited, or enabling paid storage. The approved attempt used existing evidence and preserved the financial block, then stopped at the failed reservation identity check. The earlier five-question knowledge check and UK-SPEC A–E evidence opportunities remain; they support review and learning, not a claim of the Product Owner's personal competence or CPD.
+
+### Authorized run result — 1 December 2026
+
+The single marker-bearing descendant was `94e92595c6d4db8da188b5f477251791cd72f516`; hosted run `46652126883`, attempt 1. The unmarked admission-validation run `46651409004` on parent `400c1968c5615bb6fb731d7cbf0bf391a2bdf3ff` passed first. In the authorized run, provisioned-storage preflight, exact Run #75 regression (332 Bus preparation/publication Python tests, 15 review/source-integration Python tests and the full deterministic ATLAS suite), pinned primary/TNDS/NPTG source integrity, and bounded synthetic B0/B creation, upload, independent restore and verification all passed. No sources were reacquired.
+
+The `c3-national-replay-reservation` job created and uploaded artifact `15491061602`, `atlas-au3-c3-national-replay-reservation`, 454 bytes, digest reported by the artifact API as `sha256:178a09de8f70eb4c2d24edab5ef3e5def8d0832f7414d4c0f5e35336b274a817`, attached to run `46652126883` and commit `94e92595c6d4db8da188b5f477251791cd72f516`. The upload step succeeded. The following “Verify C3 replay reservation is durably recorded” step failed with `C3 replay reservation failed its GitHub durability identity check.` The workflow output variable was the bare digest `178a09de8f70eb4c2d24edab5ef3e5def8d0832f7414d4c0f5e35336b274a817`, while the API reports that digest with the `sha256:` prefix; the implementation compares the two strings directly. This explains the exact gate failure. The artifact remains present and unexpired; do not delete it or attempt another reservation.
+
+Because the reservation job failed, `c3-national-historical-replay` and `c3-national-independent-restore` were skipped. National source preparation, national B0, NPTG national materialisation, national B, independent national restore and national capacity measurements did not occur. The small rehearsal B0/B artifacts from this run are synthetic test evidence, not national checkpoints. The `$0` budgets, usage blocks, protected artifacts, main, PR #56, Bank B and production were not changed. No paid resource was selected; final billed expenditure for this run has not been independently confirmed from billing telemetry. The C3 single-use reservation is now consumed. This is the terminal outcome of the authorized attempt; there was no retry or workaround.

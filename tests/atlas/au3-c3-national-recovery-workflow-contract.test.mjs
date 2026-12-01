@@ -79,6 +79,8 @@ assert.doesNotMatch(integration, /atlas-au3-c3-national-replay-reservation/,
   'the bounded integration probe never consumes or reuses the C3 reservation name');
 assert.match(integration, /export GITHUB_WORKFLOW_ID=.*gh api[\s\S]*?au3_c3_b0_rehearsal\.py create/,
   'the workflow identity is exported in the same step that creates the rehearsal checkpoint');
+assert.ok(integration.indexOf('materialize_nptg_review_candidate.mjs') < integration.indexOf('au3_c3_b0_rehearsal.py promote'),
+  'the synthetic B checkpoint is promoted only after NPTG is materialized from B0');
 assert.match(integrationRestore, /artifact-ids: \$\{\{ needs\.c4-artifact-identity-integration\.outputs\.b0_id \}\}/);
 assert.match(integrationRestore, /consumesReplacementAuthorization':False/);
 assert.match(c4Reservation, /atlas-au3-c4-single-replacement-reservation/);

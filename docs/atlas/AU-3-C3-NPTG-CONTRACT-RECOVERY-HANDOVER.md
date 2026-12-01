@@ -306,7 +306,7 @@ The existing workflow records runner free disk at start and during preparation. 
 
 ### Current repository and test status
 
-Starting/final head before this documentation-only follow-up: `0bda203fe879faead73115eb4786b27ea3e0c291`; branch `codex/atlas-auto-updater-au3-c3-20261130`; worktree clean. Remote branch matched. Frozen `main` remained `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. PR #56 remained open/draft with head `12b2c1425cdf61ba997e9206ce6ffb078f3859a9` and base `main`. Exact-head run `46613226316` passed on `0bda203`; no national replay or national recovery job ran. The C3 recovery workflow implementation was last changed at `8ca6416b00f6ad2c1074d354b7291c452cd879fb` and passed in run `46612121112`; `0bda203` is a documentation-only descendant and also passed exact-head regression in run `46613226316`.
+Before the documentation follow-up, head was `0bda203fe879faead73115eb4786b27ea3e0c291`; the documentation commit is `7bde3da6e844af5b963ad7b87912387dc4df35fa` on branch `codex/atlas-auto-updater-au3-c3-20261130`. Frozen `main` remained `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. PR #56 remained open/draft with head `12b2c1425cdf61ba997e9206ce6ffb078f3859a9` and base `main`. Run `46626169495` on `7bde3da` passed the exact-SHA deterministic regression job, pinned-source integrity and bounded B0/B recovery, but the overall workflow failed in the read-only provisioned Bank A preflight: the existing TNDS B/B4 site-health marker returned HTTP 503. No national replay, reservation or national recovery ran. The exact source/code recovery implementation was last changed at `8ca6416b00f6ad2c1074d354b7291c452cd879fb` and passed in run `46612121112`; `0bda203` also passed all enabled jobs in run `46613226316`. The HTTP 503 is external preflight evidence, not a regression in the documentation-only change; Bank B was not modified.
 
 ### Zero-cost IET explanation and knowledge check
 
@@ -370,7 +370,9 @@ The UK-SPEC A–E evidence map earlier in this handover remains applicable. This
 
 **CSS MIGRATION — NOT AUTHORISED**
 
-**EXACT-HEAD REGRESSION — PASS** (`46613226316` on `0bda203`; this follow-up is documentation-only and will be checked at its own pushed head)
+**EXACT-HEAD REGRESSION — PASS** (job `exact-sha-regression` in run `46626169495` on `7bde3da`; 332 + 15 Python suites and complete deterministic Node suite passed)
+
+**EXACT-HEAD AU-3-C3 VALIDATION WORKFLOW — FAIL** (the read-only Bank A preflight received HTTP 503 from the existing TNDS B/B4 health marker; all other enabled jobs passed; this is an external Bank B health-marker/preflight limitation)
 
 **IET HANDOVER — COMPLETE** (this evidence update is recorded; dashboard evidence provenance is explicit)
 

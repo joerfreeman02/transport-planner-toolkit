@@ -185,17 +185,21 @@ jobs:
           ARTIFACT_ID: ${{ inputs.primary_artifact_id }}
           ARTIFACT_DIGEST: ${{ inputs.primary_artifact_digest }}
           PRODUCER_RUN: ${{ inputs.primary_source_run_id }}
+          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/source-artifact.json"
-          python - "$RUNNER_TEMP/source-artifact.json" <<'PY'
-          import json,os,sys
-          a=json.load(open(sys.argv[1])); expected={'id':int(os.environ['ARTIFACT_ID']),'name':'atlas-reference-source-snapshot-'+os.environ['PRODUCER_RUN'],'digest':os.environ['ARTIFACT_DIGEST'],'expired':False,'workflow_run':{'id':int(os.environ['PRODUCER_RUN'])}}
-          for k,v in expected.items():
-              actual=a.get(k) or {} if isinstance(v,dict) else a.get(k)
-              if isinstance(v,dict):
-                  for nk,nv in v.items():
-                      if actual.get(nk)!=nv: raise SystemExit(f'Primary artifact {k}.{nk} mismatch')
-              elif actual!=v: raise SystemExit(f'Primary artifact {k} mismatch')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRODUCER_RUN" > "$RUNNER_TEMP/source-run.json"
+          PYTHONPATH=tools/atlas-bus-data python - <<'PY'
+          import json,os
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'source-artifact.json').read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'source-run.json').read_text())
+          print(json.dumps(verify_artifact_identity(artifact,run,expected_id=os.environ['ARTIFACT_ID'],
+            expected_name='atlas-reference-source-snapshot-'+os.environ['PRODUCER_RUN'],expected_digest=os.environ['ARTIFACT_DIGEST'],
+            expected_run_id=os.environ['PRODUCER_RUN'],expected_commit_sha=run.get('head_sha'),expected_branch=run.get('head_branch'),
+            expected_repository=os.environ['GITHUB_REPOSITORY'],expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],
+            expected_attempt=run.get('run_attempt')),sort_keys=True))
           PY
       - name: Verify exact TNDS restore artifact metadata
         if: inputs.mode == 'compose' && inputs.tnds_source_run_id != ''
@@ -204,17 +208,21 @@ jobs:
           ARTIFACT_ID: ${{ inputs.tnds_artifact_id }}
           ARTIFACT_DIGEST: ${{ inputs.tnds_artifact_digest }}
           PRODUCER_RUN: ${{ inputs.tnds_source_run_id }}
+          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/tnds-artifact.json"
-          python - "$RUNNER_TEMP/tnds-artifact.json" <<'PY'
-          import json,os,sys
-          a=json.load(open(sys.argv[1])); expected={'id':int(os.environ['ARTIFACT_ID']),'name':'atlas-tnds-quarantined-'+os.environ['PRODUCER_RUN'],'digest':os.environ['ARTIFACT_DIGEST'],'expired':False,'workflow_run':{'id':int(os.environ['PRODUCER_RUN'])}}
-          for k,v in expected.items():
-              actual=a.get(k) or {} if isinstance(v,dict) else a.get(k)
-              if isinstance(v,dict):
-                  for nk,nv in v.items():
-                      if actual.get(nk)!=nv: raise SystemExit(f'TNDS artifact {k}.{nk} mismatch')
-              elif actual!=v: raise SystemExit(f'TNDS artifact {k} mismatch')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRODUCER_RUN" > "$RUNNER_TEMP/tnds-run.json"
+          PYTHONPATH=tools/atlas-bus-data python - <<'PY'
+          import json,os
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'tnds-artifact.json').read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'tnds-run.json').read_text())
+          print(json.dumps(verify_artifact_identity(artifact,run,expected_id=os.environ['ARTIFACT_ID'],
+            expected_name='atlas-tnds-quarantined-'+os.environ['PRODUCER_RUN'],expected_digest=os.environ['ARTIFACT_DIGEST'],
+            expected_run_id=os.environ['PRODUCER_RUN'],expected_commit_sha=run.get('head_sha'),expected_branch=run.get('head_branch'),
+            expected_repository=os.environ['GITHUB_REPOSITORY'],expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],
+            expected_attempt=run.get('run_attempt')),sort_keys=True))
           PY
       - name: Restore exact primary raw snapshot
         if: inputs.mode == 'compose' && inputs.primary_source_run_id != ''
@@ -241,6 +249,7 @@ jobs:
           python - <<'PY'
           import json,os
           from pathlib import Path
+          from artifact_identity import normalize_sha256
           manifest=json.loads(Path('source-snapshot/manifest.json').read_text())
           producer=manifest.get('producer') or {}
           expected=os.environ['PRIMARY_RUN']
@@ -387,16 +396,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           B0_ARTIFACT_ID: ${{ steps.upload-b0.outputs.artifact-id }}
           B0_ARTIFACT_DIGEST: ${{ steps.upload-b0.outputs.artifact-digest }}
+          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$B0_ARTIFACT_ID" > "$RUNNER_TEMP/au3-c3-b0-artifact.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/au3-c3-b0-run.json"
           python - <<'PY'
-          import json, os
+          import json, os, sys
           from pathlib import Path
+          sys.path.insert(0, 'tools/atlas-bus-data')
+          from artifact_identity import verify_artifact_identity
           artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c3-b0-artifact.json').read_text())
-          if (str(artifact.get('id'))!=os.environ['B0_ARTIFACT_ID'] or artifact.get('digest')!=os.environ['B0_ARTIFACT_DIGEST']
-                  or artifact.get('expired') is not False or artifact.get('workflow_run',{}).get('id')!=int(os.environ['GITHUB_RUN_ID'])):
-              raise SystemExit('Uploaded B0 artifact identity or producer run failed GitHub verification.')
-          print(json.dumps({'artifactId':artifact['id'],'digest':artifact['digest'],'sizeInBytes':artifact.get('size_in_bytes'),'expired':artifact['expired']},sort_keys=True))
+          producer=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c3-b0-run.json').read_text())
+          verified=verify_artifact_identity(artifact,producer,expected_id=os.environ['B0_ARTIFACT_ID'],
+            expected_name='atlas-au3-c3-b0-national-'+os.environ['GITHUB_RUN_ID'],expected_digest=os.environ['B0_ARTIFACT_DIGEST'],
+            expected_run_id=os.environ['GITHUB_RUN_ID'],expected_commit_sha=os.environ['GITHUB_SHA'],
+            expected_branch=os.environ['GITHUB_REF_NAME'],expected_repository=os.environ['GITHUB_REPOSITORY'],
+            expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],expected_attempt=os.environ['GITHUB_RUN_ATTEMPT'])
+          print(json.dumps({'apiArtifactIdentity':verified},sort_keys=True))
           PY
           python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root au3-c3-b0-artifact/content --manifest au3-c3-b0-artifact/checkpoint-manifest.json --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
 
@@ -460,6 +476,7 @@ jobs:
           cp "$RUNNER_TEMP/au3-c1-national-checkpoint.json" au3-c1-national-checkpoint-artifact/checkpoint-manifest.json
       - name: Upload immutable national preparation checkpoint
         if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        id: upload-b
         uses: actions/upload-artifact@v4
         with:
           name: atlas-au3-c1-national-prepared-${{ github.run_id }}
@@ -467,6 +484,31 @@ jobs:
           if-no-files-found: error
           overwrite: false
           retention-days: 90
+
+      - name: Verify B artifact identity in GitHub before downstream operations
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          B_ARTIFACT_ID: ${{ steps.upload-b.outputs.artifact-id }}
+          B_ARTIFACT_DIGEST: ${{ steps.upload-b.outputs.artifact-digest }}
+          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$B_ARTIFACT_ID" > "$RUNNER_TEMP/au3-c3-b-artifact.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/au3-c3-b-run.json"
+          python - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/atlas-bus-data')
+          from artifact_identity import verify_artifact_identity
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c3-b-artifact.json').read_text())
+          producer=json.loads(Path(os.environ['RUNNER_TEMP'],'au3-c3-b-run.json').read_text())
+          verified=verify_artifact_identity(artifact,producer,expected_id=os.environ['B_ARTIFACT_ID'],
+            expected_name='atlas-au3-c1-national-prepared-'+os.environ['GITHUB_RUN_ID'],expected_digest=os.environ['B_ARTIFACT_DIGEST'],
+            expected_run_id=os.environ['GITHUB_RUN_ID'],expected_commit_sha=os.environ['GITHUB_SHA'],
+            expected_branch=os.environ['GITHUB_REF_NAME'],expected_repository=os.environ['GITHUB_REPOSITORY'],
+            expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],expected_attempt=os.environ['GITHUB_RUN_ATTEMPT'])
+          print(json.dumps({'apiArtifactIdentity':verified},sort_keys=True))
+          PY
 
       - name: Measure and preserve partial Bus, TNDS and NPTG capacity before iBus
         if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
@@ -575,12 +617,12 @@ jobs:
           python - <<'PY'
           import json,os
           from pathlib import Path
+          from artifact_identity import normalize_sha256
           primary=json.loads(Path('source-snapshot/manifest.json').read_text())
           tnds=json.loads(Path(os.environ['RUNNER_TEMP'],'tnds-quarantined-snapshot','manifest.json').read_text())
           pp=primary.get('producer') or {}; tp=tnds.get('producer') or {}
           if not pp.get('workflow') or not tp.get('workflow') or not tp.get('repository'): raise SystemExit('Raw snapshot producer workflow or repository identity is missing.')
-          def digest(value): return value if value.startswith('sha256:') else 'sha256:'+value
-          value={'repository':os.environ['GITHUB_REPOSITORY'],'workflow':os.environ['GITHUB_WORKFLOW'],'primary':{'snapshotId':primary['snapshotId'],'producerRunId':str(pp.get('runId') or os.environ['PRIMARY_RUN']),'producerWorkflow':pp['workflow'],'producerCommitSha':pp.get('repositoryCommitSha'),'producerRef':pp.get('ref'),'artifactId':os.environ['PRIMARY_ID'],'artifactDigest':digest(os.environ['PRIMARY_DIGEST']),'artifactName':'atlas-reference-source-snapshot-'+os.environ['PRIMARY_RUN']},'tnds':{'snapshotId':tnds['snapshotId'],'producerRunId':str(tp.get('runId') or os.environ['TNDS_RUN']),'producerWorkflow':tp['workflow'],'producerCommitSha':tp.get('repositoryCommitSha'),'producerRef':tp.get('ref'),'artifactId':os.environ['TNDS_ID'],'artifactDigest':digest(os.environ['TNDS_DIGEST']),'artifactName':'atlas-tnds-quarantined-'+os.environ['TNDS_RUN']}}
+          value={'repository':os.environ['GITHUB_REPOSITORY'],'workflow':os.environ['GITHUB_WORKFLOW'],'primary':{'snapshotId':primary['snapshotId'],'producerRunId':str(pp.get('runId') or os.environ['PRIMARY_RUN']),'producerWorkflow':pp['workflow'],'producerCommitSha':pp.get('repositoryCommitSha'),'producerRef':pp.get('ref'),'artifactId':os.environ['PRIMARY_ID'],'artifactDigest':normalize_sha256(os.environ['PRIMARY_DIGEST']),'artifactName':'atlas-reference-source-snapshot-'+os.environ['PRIMARY_RUN']},'tnds':{'snapshotId':tnds['snapshotId'],'producerRunId':str(tp.get('runId') or os.environ['TNDS_RUN']),'producerWorkflow':tp['workflow'],'producerCommitSha':tp.get('repositoryCommitSha'),'producerRef':tp.get('ref'),'artifactId':os.environ['TNDS_ID'],'artifactDigest':normalize_sha256(os.environ['TNDS_DIGEST']),'artifactName':'atlas-tnds-quarantined-'+os.environ['TNDS_RUN']}}
           if not all(value[k]['artifactId'] and value[k]['artifactDigest'] for k in ('primary','tnds')): raise SystemExit('Raw artifact identity outputs are missing.')
           Path('candidate-site/atlas/data/status/review-source-provenance.json').write_text(json.dumps(value,indent=2,sort_keys=True)+'\n')
           PY

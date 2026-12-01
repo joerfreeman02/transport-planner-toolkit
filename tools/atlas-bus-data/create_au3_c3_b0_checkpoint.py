@@ -8,6 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
+from artifact_identity import normalize_sha256
 from au3_c1_checkpoints import create_checkpoint, verify_checkpoint
 
 
@@ -87,8 +88,8 @@ def create_b0(candidate_site: Path, output_root: Path, run: dict) -> dict:
                      "runAttempt": str(run.get("run_attempt")), "commitSha": run.get("head_sha"),
                      "ref": os.environ["GITHUB_REF"], "event": run.get("event")},
         "inputArtifacts": [
-            {"name": "primary-source", "artifactId": os.environ["PRIMARY_ID"], "artifactDigest": os.environ["PRIMARY_DIGEST"], "producerRunId": primary_run},
-            {"name": "tnds-source", "artifactId": os.environ["TNDS_ID"], "artifactDigest": os.environ["TNDS_DIGEST"], "producerRunId": tnds_run},
+            {"name": "primary-source", "artifactId": os.environ["PRIMARY_ID"], "artifactDigest": normalize_sha256(os.environ["PRIMARY_DIGEST"], field="Primary source artifact digest"), "producerRunId": primary_run},
+            {"name": "tnds-source", "artifactId": os.environ["TNDS_ID"], "artifactDigest": normalize_sha256(os.environ["TNDS_DIGEST"], field="TNDS source artifact digest"), "producerRunId": tnds_run},
         ],
         "sourceValidity": source_validity, "assessmentDate": str(status.get("candidateGeneratedAt", ""))[:10],
         "preparationSchema": "v2", "structuralValidationSha256": hashlib.sha256(validation_path.read_bytes()).hexdigest(),

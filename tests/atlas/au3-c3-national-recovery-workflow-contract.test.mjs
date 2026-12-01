@@ -32,9 +32,10 @@ assert.match(restore, /if: always\(\)[^\n]*needs\.c3-national-historical-replay\
   'recovery runs after a failed downstream candidate but stays gated when no replay was authorized');
 assert.match(restore, /actions\/download-artifact@v4[\s\S]*?artifact-ids: \$\{\{ steps\.artifacts\.outputs\.b0_id \}\}/);
 assert.match(restore, /artifact-ids: \$\{\{ steps\.artifacts\.outputs\.b_id \}\}/);
-assert.match(restore, /workflow_run\.get\('head_sha'\)!=sha/);
-assert.match(restore, /row\.get\('expired'\) is not False/);
-assert.match(restore, /re\.fullmatch\(r'sha256:\[a-f0-9\]\{64\}'/);
+assert.match(restore, /expected_commit_sha=sha/);
+assert.match(restore, /expected_attempt=os\.environ\['GH_RUN_ATTEMPT'\]/);
+assert.match(restore, /from artifact_identity import verify_artifact_identity/,
+  'independent restore validates archive identity with the shared digest normalizer');
 assert.match(restore, /B0_PRE_NPTG --expected-run-id/);
 assert.match(restore, /B_NATIONAL_PREPARED --expected-run-id/);
 assert.match(restore, /15189771956/);
@@ -51,10 +52,39 @@ assert.ok(createB0 >= 0 && createB0 < uploadB0 && uploadB0 < verifyB0 && verifyB
   'B0 is created, uploaded only after successful creation, verified locally and in GitHub, then downstream work starts');
 assert.doesNotMatch(candidate.slice(uploadB0, verifyB0), /if: always\(\)/,
   'a partial failed B0 is never uploaded as a purported recovery checkpoint');
+const uploadB = candidate.indexOf('      - name: Upload immutable national preparation checkpoint\n');
+const verifyB = candidate.indexOf('      - name: Verify B artifact identity in GitHub before downstream operations\n');
+const capacityAfterB = candidate.indexOf('      - name: Measure and preserve partial Bus, TNDS and NPTG capacity before iBus\n');
+assert.ok(uploadB >= 0 && uploadB < verifyB && verifyB < capacityAfterB,
+  'B is checked against GitHub API identity before downstream capacity and iBus operations');
 
 assert.match(restore, /permissions:\n      actions: read\n      contents: read/);
 assert.doesNotMatch(restore, /actions: write|contents: write|pages: write/);
 assert.doesNotMatch(restore, /upload-artifact@v4/,
   'independent national restore emits evidence in the run summary without another retained copy');
+
+const integration = jobs.find((block) => block.startsWith('  c4-artifact-identity-integration:\n'));
+const integrationRestore = jobs.find((block) => block.startsWith('  c4-artifact-identity-restore:\n'));
+const c4Reservation = jobs.find((block) => block.startsWith('  c4-replacement-reservation:\n'));
+const c4Replay = jobs.find((block) => block.startsWith('  c4-national-historical-replay:\n'));
+const c4Restore = jobs.find((block) => block.startsWith('  c4-national-independent-restore:\n'));
+for (const [name, block] of [['integration', integration], ['integration restore', integrationRestore],
+  ['replacement reservation', c4Reservation], ['replacement replay', c4Replay], ['replacement restore', c4Restore]]) {
+  assert.ok(block, `C4 ${name} is explicit`);
+}
+assert.match(integration, /\[AU-3-C4-ARTIFACT-INTEGRATION\]/);
+assert.match(integration, /actions\/upload-artifact@v4[\s\S]*?atlas-au3-c4-probe-reservation-/);
+assert.match(integration, /from artifact_identity import verify_artifact_identity/);
+assert.doesNotMatch(integration, /atlas-au3-c3-national-replay-reservation/,
+  'the bounded integration probe never consumes or reuses the C3 reservation name');
+assert.match(integrationRestore, /artifact-ids: \$\{\{ needs\.c4-artifact-identity-integration\.outputs\.b0_id \}\}/);
+assert.match(integrationRestore, /consumesReplacementAuthorization':False/);
+assert.match(c4Reservation, /atlas-au3-c4-single-replacement-reservation/);
+assert.match(c4Reservation, /expectedParentSha/);
+assert.match(c4Reservation, /atlas-au3-c4-replacement-reservation-/);
+assert.match(c4Replay, /needs: \[.*c4-replacement-reservation\]/);
+assert.match(c4Replay, /\[AU-3-C4-REPLACEMENT-APPROVED\]/);
+assert.match(c4Restore, /artifact-ids: \$\{\{ steps\.artifacts\.outputs\.b0_id \}\}/);
+assert.match(c4Restore, /B0_PRE_NPTG --expected-run-id/);
 
 console.log('AU-3-C3 national recovery workflow contract suite passed.');

@@ -1,0 +1,145 @@
+"""Fail-closed admission checks for the single AU-3-C4 replacement attempt."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from artifact_identity import normalize_sha256, verify_artifact_identity
+
+BRANCH = "codex/atlas-auto-updater-au3-c3-20261130"
+REPOSITORY = "joerfreeman02/transport-planner-toolkit"
+ORIGINAL_RESERVATION_ID = "15491061602"
+ORIGINAL_RESERVATION_NAME = "atlas-au3-c3-national-replay-reservation"
+ORIGINAL_RESERVATION_DIGEST = "sha256:178a09de8f70eb4c2d24edab5ef3e5def8d0832f7414d4c0f5e35336b274a817"
+ORIGINAL_RUN_ID = "46652126883"
+ORIGINAL_COMMIT_SHA = "94e92595c6d4db8da188b5f477251791cd72f516"
+PRIMARY_SOURCE_ID = "15189771956"
+PRIMARY_SOURCE_DIGEST = "sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c"
+TNDS_SOURCE_ID = "15191935225"
+TNDS_SOURCE_DIGEST = "sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d"
+REPLACEMENT_MARKER = "[AU-3-C4-REPLACEMENT-APPROVED]"
+REPLAY_MARKER = "[AU-3-C4-CONTROLLED-REPLAY]"
+
+_REQUIRED_INTEGRATION_JOBS = {
+    "exact-sha-regression", "provisioned-storage-preflight", "pinned-historical-source-integrity",
+    "b0-create-and-upload", "b0-independent-restore-and-b-verify",
+    "c4-artifact-identity-integration", "c4-artifact-identity-restore",
+}
+
+
+def _successful_run(run: Mapping[str, object], *, run_id: str, sha: str, branch: str, repo: str, repo_id: str, attempt: str) -> bool:
+    repository = run.get("repository")
+    return (str(run.get("id")) == run_id and run.get("head_sha") == sha and run.get("head_branch") == branch
+            and run.get("status") == "completed" and run.get("conclusion") == "success"
+            and str(run.get("run_attempt")) == attempt and isinstance(repository, Mapping)
+            and repository.get("full_name") == repo and str(repository.get("id")) == repo_id)
+
+
+def _job_conclusions(jobs: Sequence[Mapping[str, object]]) -> dict[str, str | None]:
+    return {str(job.get("name")): job.get("conclusion") for job in jobs}
+
+
+def validate_replacement_authorization(
+    manifest: Mapping[str, object], *,
+    commit_message: str,
+    current_branch: str,
+    current_commit_sha: str,
+    commit_parent_sha: str,
+    event_before_sha: str,
+    run_attempt: object,
+    repository_id: object,
+    integration_run: Mapping[str, object],
+    integration_jobs: Sequence[Mapping[str, object]],
+    original_run: Mapping[str, object],
+    original_jobs: Sequence[Mapping[str, object]],
+    original_reservation_artifact: Mapping[str, object],
+) -> dict[str, object]:
+    """Validate one committed replacement authorization and its full lineage."""
+    required = {
+        "schema", "authorizationId", "state", "branch", "expectedParentSha", "integrationRunId",
+        "integrationCommitSha", "originalReservationArtifactId", "originalReservationDigest",
+        "originalRunId", "originalCommitSha", "originalRunAttempt", "sourceWorkflowRunId",
+        "primaryArtifactId", "primaryArtifactDigest", "tndsArtifactId", "tndsArtifactDigest",
+        "approval", "admissionDecision",
+    }
+    if not isinstance(manifest, Mapping) or set(manifest) != required:
+        raise ValueError("C4 replacement authorization manifest has missing or unexpected fields.")
+    if manifest.get("schema") != "atlas-au3-c4-replacement-authorization-v1" or manifest.get("state") != "CONSUMED_SINGLE_USE":
+        raise ValueError("C4 replacement authorization is absent or not recorded as consumed.")
+    if not manifest.get("authorizationId") or manifest.get("approval") != "Joint TD and Product Owner instruction dated 2026-12-01":
+        raise ValueError("C4 replacement approval identity is missing or unexpected.")
+    if manifest.get("admissionDecision") != "one zero-cost attempt; technical storage admission remains unverified":
+        raise ValueError("C4 replacement admission decision overstates or changes the approved risk.")
+    if manifest.get("branch") != BRANCH or current_branch != BRANCH:
+        raise ValueError("C4 replacement branch is not the approved branch.")
+    if str(run_attempt) != "1":
+        raise ValueError("C4 replacement is restricted to workflow attempt 1.")
+    expected_parent = str(manifest.get("expectedParentSha") or "")
+    if (not expected_parent or expected_parent != event_before_sha or expected_parent != commit_parent_sha
+            or manifest.get("integrationCommitSha") != expected_parent):
+        raise ValueError("C4 single-use parent checkpoint does not match the exact pushed event and integration head.")
+    if not current_commit_sha or current_commit_sha == expected_parent:
+        raise ValueError("C4 replacement trigger commit identity is invalid.")
+    if REPLACEMENT_MARKER not in commit_message or REPLAY_MARKER not in commit_message:
+        raise ValueError("C4 replacement-specific approval markers are missing.")
+    if "[AU-3-C3-CONTROLLED-REPLAY]" in commit_message or "[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]" in commit_message:
+        raise ValueError("Ordinary C3 markers cannot authorize the C4 replacement attempt.")
+
+    fixed = {
+        "originalReservationArtifactId": ORIGINAL_RESERVATION_ID,
+        "originalReservationDigest": ORIGINAL_RESERVATION_DIGEST,
+        "originalRunId": ORIGINAL_RUN_ID,
+        "originalCommitSha": ORIGINAL_COMMIT_SHA,
+        "originalRunAttempt": "1",
+        "sourceWorkflowRunId": "45980750752",
+        "primaryArtifactId": PRIMARY_SOURCE_ID,
+        "primaryArtifactDigest": PRIMARY_SOURCE_DIGEST,
+        "tndsArtifactId": TNDS_SOURCE_ID,
+        "tndsArtifactDigest": TNDS_SOURCE_DIGEST,
+    }
+    for key, value in fixed.items():
+        if manifest.get(key) != value:
+            raise ValueError(f"C4 replacement manifest has incorrect preserved lineage: {key}.")
+    for key in ("originalReservationDigest", "primaryArtifactDigest", "tndsArtifactDigest"):
+        if normalize_sha256(manifest.get(key), field=key) != fixed[key]:
+            raise ValueError(f"C4 replacement manifest has invalid pinned digest: {key}.")
+
+    repo_id = str(repository_id)
+    integration_run_id = str(manifest.get("integrationRunId") or "")
+    if not integration_run_id or not _successful_run(
+        integration_run, run_id=integration_run_id, sha=expected_parent, branch=BRANCH,
+        repo=REPOSITORY, repo_id=repo_id, attempt="1",
+    ):
+        raise ValueError("Exact-head hosted artifact integration run is not a successful attempt-1 run.")
+    integration_conclusions = _job_conclusions(integration_jobs)
+    if any(integration_conclusions.get(name) != "success" for name in _REQUIRED_INTEGRATION_JOBS):
+        raise ValueError("Exact-head hosted integration evidence is incomplete or contains a failed job.")
+
+    if (not isinstance(original_run, Mapping) or str(original_run.get("id")) != ORIGINAL_RUN_ID
+            or original_run.get("head_sha") != ORIGINAL_COMMIT_SHA or original_run.get("status") != "completed"
+            or original_run.get("conclusion") != "failure" or str(original_run.get("run_attempt")) != "1"
+            or original_run.get("head_branch") != BRANCH):
+        raise ValueError("Original C3 failure run identity or terminal status mismatch.")
+    original_repository = original_run.get("repository")
+    if (not isinstance(original_repository, Mapping) or original_repository.get("full_name") != REPOSITORY
+            or str(original_repository.get("id")) != repo_id):
+        raise ValueError("Original C3 failure repository identity mismatch.")
+    original_conclusions = _job_conclusions(original_jobs)
+    if (original_conclusions.get("c3-national-replay-reservation") != "failure"
+            or original_conclusions.get("c3-national-historical-replay") != "skipped"
+            or original_conclusions.get("c3-national-independent-restore") != "skipped"):
+        raise ValueError("Original C3 reservation failure and skipped national jobs are not confirmed.")
+
+    verify_artifact_identity(
+        original_reservation_artifact, original_run,
+        expected_id=ORIGINAL_RESERVATION_ID, expected_name=ORIGINAL_RESERVATION_NAME,
+        expected_digest=ORIGINAL_RESERVATION_DIGEST, expected_run_id=ORIGINAL_RUN_ID,
+        expected_commit_sha=ORIGINAL_COMMIT_SHA, expected_branch=BRANCH,
+        expected_repository=REPOSITORY, expected_repository_id=repo_id, expected_attempt="1",
+    )
+    return {
+        "authorizationId": manifest["authorizationId"],
+        "singleUseParentSha": expected_parent,
+        "integrationRunId": integration_run_id,
+        "originalReservationArtifactId": ORIGINAL_RESERVATION_ID,
+        "originalRunId": ORIGINAL_RUN_ID,
+    }

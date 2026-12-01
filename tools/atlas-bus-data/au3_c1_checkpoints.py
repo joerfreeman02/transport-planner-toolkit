@@ -10,6 +10,8 @@ import os
 import re
 from pathlib import Path
 
+from artifact_identity import normalize_sha256
+
 CHECKPOINT_SCHEMA = "atlas-au3-c1-checkpoint-v1"
 SHA256 = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 COMMIT = re.compile(r"^[a-f0-9]{40}$", re.IGNORECASE)
@@ -66,8 +68,11 @@ def validate_metadata(metadata: dict) -> None:
             if valid_to and assessment_date >= dt.date.fromisoformat(valid_to[:10]):
                 raise ValueError(f"Assessment date is outside source validity for {source.get('name')}.")
     for artifact in metadata.get("inputArtifacts", []):
+        try:
+            normalize_sha256(artifact.get("artifactDigest"), field="Checkpoint input artifact digest")
+        except ValueError as error:
+            raise ValueError("Checkpoint input artifact identity is incomplete or malformed.") from error
         if (not str(artifact.get("artifactId", "")).isdigit()
-                or not SHA256.fullmatch(str(artifact.get("artifactDigest", "")).removeprefix("sha256:"))
                 or not str(artifact.get("producerRunId", "")).isdigit()
                 or not artifact.get("name")):
             raise ValueError("Checkpoint input artifact identity is incomplete or malformed.")

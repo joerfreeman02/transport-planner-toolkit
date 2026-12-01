@@ -83,6 +83,8 @@ assert.ok(integration.indexOf('materialize_nptg_review_candidate.mjs') < integra
   'the synthetic B checkpoint is promoted only after NPTG is materialized from B0');
 assert.match(integrationRestore, /artifact-ids: \$\{\{ needs\.c4-artifact-identity-integration\.outputs\.b0_id \}\}/);
 assert.match(integrationRestore, /consumesReplacementAuthorization':False/);
+assert.match(integration, /name: atlas-au3-c4-probe-b0-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
+assert.match(integration, /name: atlas-au3-c4-probe-b-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
 assert.match(c4Reservation, /atlas-au3-c4-single-replacement-reservation/);
 assert.match(c4Reservation, /expectedParentSha/);
 assert.match(c4Reservation, /atlas-au3-c4-replacement-reservation-/);

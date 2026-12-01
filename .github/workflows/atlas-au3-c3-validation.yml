@@ -300,7 +300,9 @@ jobs:
         id: upload-b0
         with:
           name: atlas-au3-c4-probe-b0-${{ github.run_id }}
-          path: ${{ runner.temp }}/au3-c4-b0
+          path: |
+            ${{ runner.temp }}/au3-c4-b0/content
+            ${{ runner.temp }}/au3-c4-b0/checkpoint-manifest.json
           if-no-files-found: error
           overwrite: false
           retention-days: 7
@@ -308,7 +310,9 @@ jobs:
         id: upload-b
         with:
           name: atlas-au3-c4-probe-b-${{ github.run_id }}
-          path: ${{ runner.temp }}/au3-c4-b
+          path: |
+            ${{ runner.temp }}/au3-c4-b/content
+            ${{ runner.temp }}/au3-c4-b/checkpoint-manifest.json
           if-no-files-found: error
           overwrite: false
           retention-days: 7

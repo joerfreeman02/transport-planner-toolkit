@@ -273,12 +273,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           export GITHUB_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
-          python tools/atlas-bus-data/au3_c3_b0_rehearsal.py create "$RUNNER_TEMP/au3-c4-b0"
-          node tools/atlas-bus-data/materialize_nptg_review_candidate.mjs "$RUNNER_TEMP/au3-c4-b0/content"
-          python tools/atlas-bus-data/au3_c3_b0_rehearsal.py promote "$RUNNER_TEMP/au3-c4-b0"
+          python tools/atlas-bus-data/au3_c3_b0_rehearsal.py create "$RUNNER_TEMP/au3-c4-b0-work"
+          cp -a "$RUNNER_TEMP/au3-c4-b0-work" "$RUNNER_TEMP/au3-c4-b0-artifact"
+          node tools/atlas-bus-data/materialize_nptg_review_candidate.mjs "$RUNNER_TEMP/au3-c4-b0-work/content"
+          python tools/atlas-bus-data/au3_c3_b0_rehearsal.py promote "$RUNNER_TEMP/au3-c4-b0-work"
           mkdir -p "$RUNNER_TEMP/au3-c4-b"
-          cp -a "$RUNNER_TEMP/au3-c4-b0/content" "$RUNNER_TEMP/au3-c4-b/content"
-          cp "$RUNNER_TEMP/au3-c4-b0/b-checkpoint-manifest.json" "$RUNNER_TEMP/au3-c4-b/checkpoint-manifest.json"
+          cp -a "$RUNNER_TEMP/au3-c4-b0-work/content" "$RUNNER_TEMP/au3-c4-b/content"
+          cp "$RUNNER_TEMP/au3-c4-b0-work/b-checkpoint-manifest.json" "$RUNNER_TEMP/au3-c4-b/checkpoint-manifest.json"
           python - <<'PY'
           import json,os
           from pathlib import Path
@@ -301,8 +302,8 @@ jobs:
         with:
           name: atlas-au3-c4-probe-b0-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/au3-c4-b0/content
-            ${{ runner.temp }}/au3-c4-b0/checkpoint-manifest.json
+            ${{ runner.temp }}/au3-c4-b0-artifact/content
+            ${{ runner.temp }}/au3-c4-b0-artifact/checkpoint-manifest.json
           if-no-files-found: error
           overwrite: false
           retention-days: 7

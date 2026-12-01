@@ -81,6 +81,8 @@ assert.match(integration, /export GITHUB_WORKFLOW_ID=.*gh api[\s\S]*?au3_c3_b0_r
   'the workflow identity is exported in the same step that creates the rehearsal checkpoint');
 assert.ok(integration.indexOf('materialize_nptg_review_candidate.mjs') < integration.indexOf('au3_c3_b0_rehearsal.py promote'),
   'the synthetic B checkpoint is promoted only after NPTG is materialized from B0');
+assert.ok(integration.indexOf('au3-c4-b0-artifact') < integration.indexOf('materialize_nptg_review_candidate.mjs'),
+  'the immutable B0 upload copy is preserved before NPTG materialization mutates the working copy');
 assert.match(integrationRestore, /artifact-ids: \$\{\{ needs\.c4-artifact-identity-integration\.outputs\.b0_id \}\}/);
 assert.match(integrationRestore, /consumesReplacementAuthorization':False/);
 assert.match(integrationRestore, /find "\$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest\.json/);

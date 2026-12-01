@@ -390,8 +390,11 @@ jobs:
         env:
           B0_ARTIFACT_ROOT: ${{ runner.temp }}/c4-restored-b0
           B_ARTIFACT_ROOT: ${{ runner.temp }}/c4-restored-b
-          RESERVATION_FILE: ${{ runner.temp }}/c4-restored-reservation/au3-c4-probe-reservation.json
+          RESERVATION_ROOT: ${{ runner.temp }}/c4-restored-reservation
         run: |
+          RESERVATION_FILE="$(find "$RESERVATION_ROOT" -type f -name au3-c4-probe-reservation.json -print -quit)"
+          test -n "$RESERVATION_FILE"
+          export RESERVATION_FILE
           B0_MANIFEST="$(find "$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
           test -n "$B0_MANIFEST"
           B0_ROOT="$(dirname "$B0_MANIFEST")/content"
@@ -834,12 +837,15 @@ jobs:
           path: ${{ runner.temp }}/restored-c4-b0
       - name: Verify independently restored reservation and B0 content
         env:
-          RESERVATION_FILE: ${{ runner.temp }}/restored-c4-reservation/c4-replacement-reservation.json
+          RESERVATION_ROOT: ${{ runner.temp }}/restored-c4-reservation
           RESERVATION_ID: ${{ needs.c4-replacement-reservation.outputs.reservation_id }}
           B0_ARTIFACT_ROOT: ${{ runner.temp }}/restored-c4-b0
           B0_ID: ${{ steps.artifacts.outputs.b0_id }}
           B0_DIGEST: ${{ steps.artifacts.outputs.b0_digest }}
         run: |
+          RESERVATION_FILE="$(find "$RESERVATION_ROOT" -type f -name c4-replacement-reservation.json -print -quit)"
+          test -n "$RESERVATION_FILE"
+          export RESERVATION_FILE
           B0_MANIFEST="$(find "$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
           test -n "$B0_MANIFEST"
           B0_ROOT="$(dirname "$B0_MANIFEST")/content"

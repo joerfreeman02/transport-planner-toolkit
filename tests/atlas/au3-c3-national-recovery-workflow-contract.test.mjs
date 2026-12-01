@@ -9,10 +9,24 @@ const candidate = fs.readFileSync(path.join(root, '.github/workflows/atlas-bus-b
 
 const jobs = c3.split(/(?=^  [a-z0-9-]+:\n)/m);
 const replay = jobs.find((block) => block.startsWith('  c3-national-historical-replay:\n'));
+const reservation = jobs.find((block) => block.startsWith('  c3-national-replay-reservation:\n'));
 const restore = jobs.find((block) => block.startsWith('  c3-national-independent-restore:\n'));
 assert.ok(replay, 'the existing one-time national replay remains explicit');
+assert.ok(reservation, 'the replay reservation remains a separate job');
 assert.ok(restore, 'national artifacts have a separate-runner recovery job');
 assert.match(replay, /github\.run_attempt == 1/, 'a rerun cannot consume a second national replay');
+assert.match(reservation, /github\.run_attempt == 1/, 'a rerun cannot create a second reservation');
+for (const [name, block] of [['reservation', reservation], ['replay', replay], ['restore', restore]]) {
+  assert.match(block, /\[AU-3-C3-CONTROLLED-REPLAY\]/, `${name} requires the controlled replay marker`);
+  assert.match(block, /\[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED\]/,
+    `${name} requires the accurate joint zero-cost attempt approval marker`);
+  assert.doesNotMatch(block, /\[AU-3-C3-ARTIFACT-QUOTA-VERIFIED\]/,
+    `${name} must not claim unmeasured national storage capacity is verified`);
+}
+assert.match(replay, /github\.ref == 'refs\/heads\/codex\/atlas-auto-updater-au3-c3-20261130'/,
+  'the replay remains restricted to the approved C3 branch');
+assert.match(reservation, /github\.ref == 'refs\/heads\/codex\/atlas-auto-updater-au3-c3-20261130'/,
+  'the reservation remains restricted to the approved C3 branch');
 assert.match(restore, /needs: c3-national-historical-replay/);
 assert.match(restore, /if: always\(\)[^\n]*needs\.c3-national-historical-replay\.result != 'skipped'/,
   'recovery runs after a failed downstream candidate but stays gated when no replay was authorized');

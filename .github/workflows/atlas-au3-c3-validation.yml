@@ -231,7 +231,7 @@ jobs:
 
   c3-national-replay-reservation:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -292,7 +292,7 @@ jobs:
 
   c3-national-historical-replay:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity, c3-national-replay-reservation]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]')
     uses: ./.github/workflows/atlas-bus-beta-candidate.yml
     with:
       mode: compose
@@ -307,7 +307,7 @@ jobs:
 
   c3-national-independent-restore:
     needs: c3-national-historical-replay
-    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]') && needs.c3-national-historical-replay.result != 'skipped'
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]') && needs.c3-national-historical-replay.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

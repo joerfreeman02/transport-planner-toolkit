@@ -268,3 +268,118 @@ Exact-head hosted run `46612121112` passed on `8ca6416b00f6ad2c1074d354b7291c452
 **COMPUTER USE —** NOT PERFORMED
 
 **Remaining Product Owner administrator requirement:** reconcile current public-repository Actions artifact storage and billing after the reporting delay; confirm effective free/public artifact headroom and that retaining the forthcoming national B0+B pair cannot incur paid usage. Until documented, do not add either replay marker.
+
+## Administrator evidence follow-up — zero-cost storage and replay approval (1 December 2026)
+
+This follow-up supersedes the previous storage-admission conclusion that relied on the nominal Free allowance alone. It uses the supplied November CSV and the two supplied screenshots; those account materials were supplied by the Product Owner. The CSV was independently summed in this checkout. I did not access or independently inspect the private GitHub billing dashboard.
+
+### Reconciled usage and financial controls
+
+The November CSV contains 64 records; all 64 have `$0` net amount. Recomputed totals are:
+
+| Scope | Actions Linux | Actions storage | Gross usage | Discount | Net |
+|---|---:|---:|---:|---:|---:|
+| Account | 770 min; $4.620 | 9,305.217674157 GB-hours; $3.126738874 | $7.746738874 | $7.746738874 | $0 |
+| `transport-planner-toolkit` | 749 min; $4.494 | 9,305.034834095 GB-hours; $3.126677587 | $7.620677587 | $7.620677587 | $0 |
+
+The repository’s storage usage averages **12.923659 GB** over November (GB-hours divided by 720 hours). This is historical metered usage, not an instantaneous size. The December 1 account screenshot rounds storage gross to $3.13 and billed to $0. The separate budget screenshot shows an Actions budget of $0 with “Usage blocked”; Packages, Git LFS, Codespaces and AI Credit SKUs also show $0 budgets and blocked status. The Product Owner also reports GitHub Free and a $0 subscription. These screenshots are account-specific evidence supplied by the Product Owner, not direct GitHub API observations. No billing setting was changed.
+
+This is materially stronger than the earlier evidence: the repository was actually metered for over 9,305 GB-hours of storage, and the supplied account report shows the full gross storage value discounted with no net charge. The account’s $0 Actions budget and blocked-usage state is a financial safeguard against an uncovered bill, as represented in the supplied screenshot. It could also stop a future upload or job if GitHub treats that operation as blocked usage. It does not turn a failed upload into an admitted checkpoint. No additional expenditure was incurred or authorised.
+
+The official documentation continues to distinguish free standard runner compute in public repositories from artifact/storage allowances and hourly billing. It lists 500 MB as the Free artifact-storage allowance and says Actions artifacts share the allowance with Packages. [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) · [Actions limits](https://docs.github.com/en/actions/reference/limits). The observed account data now establishes full discounting at the historical volume actually consumed; it does not establish a public-repository exception for every future upload or unlimited storage. The evidence supports **zero-cost financial protection at observed historical usage**, subject to the budget block, while exact future technical admission remains unverified.
+
+### Current artifact and runner evidence
+
+The GitHub Actions artifact API currently reports **16,084,082,849 bytes** in unexpired repository artifacts. The retained primary snapshot `15189771956` is 2,305,014,336 bytes, unexpired through 25 February 2027, digest `sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c`. The retained TNDS snapshot `15191935225` is 987,536,309 bytes, unexpired through 25 February 2027, digest `sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d`. The immutable Run #75 review candidate artifact `12275615359` is 2,549,732,499 bytes, unexpired through 18 January 2027, digest `sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471`. The latest exact-head hosted run restored the pinned primary and TNDS artifacts and the frozen Run #75 candidate successfully.
+
+These records show that GitHub has admitted and retained multi-gigabyte artifacts and that the current store exceeds the earlier 16 GB inventory by the small artifacts from the exact-head validation. The Run #75 archive is a planning reference only, **not** a measured size or safe upper bound for B0 or B. No national B0/B archive exists; their compressed size, combined retention increment and exact archive digest are unknown. No artificial filler or redundant storage rehearsal was performed: a further small upload would add no useful information, while re-uploading Run #75 would duplicate multi-gigabyte evidence without testing the actual national checkpoint.
+
+The existing workflow records runner free disk at start and during preparation. It gates primary materialization on `2 × source bytes + 1 GiB` free space, and TNDS extraction on `compressed source bytes + 3 × largest expanded region + 3 GiB reserve`. Actual source expansion, runner free space and peak working-space values for this national snapshot have not been measured in a C3 replay. These existing guards are appropriate and remain unchanged.
+
+### Admission and authorization decision
+
+**Financial spending protection: PASS based on Product Owner supplied account evidence.** November Actions storage and Linux usage netted to zero; the supplied screenshot shows a $0 Actions budget and blocked usage. This provides a strong no-charge safeguard, but if GitHub blocks an upload, the artifact must remain unverified and the replay must not continue as though B0 were durable.
+
+**Technical admission of the exact national B0+B pair: PARTIAL / NOT ESTABLISHED.** Existing public-repository artifacts and a 2.55 GB single candidate prove successful admission at substantial historical scale. The upcoming two checkpoints have not been generated or sized; current inventory growth and the nominal storage limit mean future upload acceptance cannot be guaranteed from the November discount evidence alone. Actual runner capacity is guarded by workflow checks but not measured for this national source snapshot. The C3 marker contract therefore remains intact; neither `[AU-3-C3-CONTROLLED-REPLAY]` nor `[AU-3-C3-ARTIFACT-QUOTA-VERIFIED]` was added.
+
+**National replay approval: OUTSTANDING.** The prior conditional authority allowed at most one replay, but the current instruction specifically requires explicit Technical Director and Product Owner approval for the resulting evidence and exact replay. No such approval is recorded for this storage evidence and current branch head. The reservation remains unused; C2 remains consumed. I did not begin source restoration or national preparation. The shortest next step is independent Technical Director review of this readiness evidence and explicit joint authorization for the single attempt, identifying the current C3 branch/head and zero-dollar/blocked-usage boundary. No further billing-dashboard information or CSV is requested from the Product Owner. If the $0 usage-block setting prevents a national checkpoint upload, the replay must stop at that failed upload, retain any verified prior checkpoint, and report the exact technical result; no paid workaround is allowed.
+
+### Current repository and test status
+
+Starting/final head before this documentation-only follow-up: `0bda203fe879faead73115eb4786b27ea3e0c291`; branch `codex/atlas-auto-updater-au3-c3-20261130`; worktree clean. Remote branch matched. Frozen `main` remained `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. PR #56 remained open/draft with head `12b2c1425cdf61ba997e9206ce6ffb078f3859a9` and base `main`. Exact-head run `46613226316` passed on `0bda203`; no national replay or national recovery job ran. The C3 recovery workflow implementation was last changed at `8ca6416b00f6ad2c1074d354b7291c452cd879fb` and passed in run `46612121112`; `0bda203` is a documentation-only descendant and also passed exact-head regression in run `46613226316`.
+
+### Zero-cost IET explanation and knowledge check
+
+The CSV separates gross metered value, discounts and net expenditure. A usage line can therefore show several dollars of gross value and still cost $0 after discounts. Storage is accumulated in GB-hours: 9,305 GB-hours over a 720-hour month corresponds to roughly 12.92 GB on average; it is not a claim that the store had exactly that size at every moment. The API’s current artifact bytes are an instantaneous retained-object inventory. Neither figure alone predicts whether a new archive will upload. A zero-dollar budget with “usage blocked” protects against an unapproved bill, but may prevent the upload needed to create a durable recovery point. The workflow must verify B0 before proceeding, and GitHub Actions artifacts remain temporary engineering recovery—not permanent production hosting.
+
+The actual alternatives considered remain: rely on the nominal Free allowance (insufficiently reconciled with observed public-repository use); assume public artifacts are unlimited (unsupported); perform another small synthetic upload (already proven and not representative); or use the existing observed billing and artifact evidence, retain zero-dollar blocking, and require exact B0/B size and upload verification during the one approved replay. The last option avoids speculative extra storage and financial changes while preserving the existing recovery design. It still leaves the precise national artifact admission unknown until a separately approved attempt.
+
+Knowledge check for Product Owner review:
+
+1. Why does `$3.13` gross storage usage alongside a `$0` net amount demonstrate historical zero cost without proving future upload capacity?
+2. How do 9,305 GB-hours relate to, and differ from, the API’s 16.08 GB current artifact inventory?
+3. What must be verified before the workflow may proceed from B0 into NPTG materialisation?
+4. What would the zero-dollar “usage blocked” budget do if a future checkpoint upload is not admitted?
+5. Why can the 2.55 GB Run #75 artifact guide planning but not serve as a national B0/B size guarantee?
+
+The UK-SPEC A–E evidence map earlier in this handover remains applicable. This reconciliation is an opportunity for Product Owner learning about metering, discounts, controls and capacity evidence, not proof of personal engineering competence. The CSV arithmetic was independently recomputed from the supplied file; the dashboard settings and screenshot values remain Product Owner-supplied evidence. No personal CPD hours or competence are claimed.
+
+### Latest status (supersedes previous storage/replay statuses above)
+
+**ZERO-COST INFRASTRUCTURE REQUIREMENT — PARTIAL** (zero net charge established at observed scale; future national artifact admission remains conditional)
+
+**FINANCIAL SPENDING PROTECTION — PASS, REPORTED** (November all-net-zero CSV; supplied $0 Actions budget shows blocked usage; dashboard not independently inspected)
+
+**ADDITIONAL EXPENDITURE — NONE** (no paid usage, billing change, upgrade or payment change)
+
+**TECHNICAL STORAGE ADMISSION — PARTIAL / NOT ESTABLISHED FOR NATIONAL B0+B** (16.084 GB current repository artifacts and 2.549 GB Run #75 artifact are admitted; national archive sizes and actual disk headroom are unknown)
+
+**C3 NATIONAL REPLAY AUTHORISATION — OUTSTANDING** (explicit Technical Director and Product Owner approval for this evidence and exact one-time replay is not recorded)
+
+**C3 NATIONAL REPLAY — NOT EXECUTED**
+
+**B0 NATIONAL CHECKPOINT — INCOMPLETE**
+
+**B0 INDEPENDENT NATIONAL RESTORE — NOT RUN**
+
+**NPTG NATIONAL MATERIALISATION — NOT RUN**
+
+**B NATIONAL CHECKPOINT — INCOMPLETE**
+
+**B INDEPENDENT NATIONAL RESTORE — NOT RUN**
+
+**PARTIAL CAPACITY — UNMEASURED**
+
+**FIVE-ROOT CAPACITY — UNMEASURED**
+
+**IBUS SOURCE CONTRACT — INCOMPLETE** (productive Service 166 / pattern 5329 / sequence 52 / stop 25963 unresolved; ADR-018 proposed)
+
+**COMPLETE COMBINED CANDIDATE — BLOCKED**
+
+**APPLICATION/DATA INDEPENDENCE — PARTIAL** (contracts and identities exist; no live application-only release or data-only production update executed)
+
+**APPLICATION-ONLY NO-ACQUISITION CONTRACT — INCOMPLETE**
+
+**DATA-ONLY APPLICATION-PRESERVATION CONTRACT — INCOMPLETE**
+
+**PRODUCTION PREPARATION PATH — UNRESOLVED**
+
+**INTEGRATED BETA.2 IDENTITY — UNRESOLVED**
+
+**ATLAS SHARED CSS ARCHITECTURE — PROPOSED / DISCOVERY COMPLETE**
+
+**CSS MIGRATION — NOT AUTHORISED**
+
+**EXACT-HEAD REGRESSION — PASS** (`46613226316` on `0bda203`; this follow-up is documentation-only and will be checked at its own pushed head)
+
+**IET HANDOVER — COMPLETE** (this evidence update is recorded; dashboard evidence provenance is explicit)
+
+**GITHUB TOOLING ADOPTION REVIEW — COMPLETE** (Dependabot retained; Codecov, Scorecard, Sentry and Renovate deferred; no tooling installed)
+
+**READY FOR AU-4 REVIEW — NO**
+
+**MAIN AND PRODUCTION — UNCHANGED**
+
+**COMPUTER USE — NOT PERFORMED**
+
+**Next action:** independent Technical Director review and the explicit joint approval described above. Do not start a national replay or a further engineering sprint before that approval.

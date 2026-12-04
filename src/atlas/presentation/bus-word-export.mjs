@@ -150,7 +150,7 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
       else if (plannerFacingServiceNote(service.routeGroupNote)) serviceRows.push(noteRow(`Service note: ${plannerFacingServiceNote(service.routeGroupNote)}`));
     }
   });
-  for (const item of result.reviewItems ?? []) {
+  for (const item of (result.reviewItems ?? []).filter(item => item.actionability === 'review' && item.severity === 'warning')) {
     const scope = [
       item.route ? `Route ${text(item.route)}` : null,
       item.stop ? `stop ${text(item.stop)}` : null,

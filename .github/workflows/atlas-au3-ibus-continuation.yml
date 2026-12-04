@@ -8,6 +8,7 @@ on:
       - .github/workflows/atlas-au3-ibus-continuation.yml
       - src/atlas/adapters/authoritative-bus-timetable-adapter.mjs
       - src/atlas/adapters/tfl-ibus-operator-adapter.mjs
+      - src/atlas/presentation/bus-word-export.mjs
       - tools/atlas-review/build-tfl-ibus-operator-index.py
       - tools/atlas-review/test_tfl_ibus_source.py
       - tests/atlas/**

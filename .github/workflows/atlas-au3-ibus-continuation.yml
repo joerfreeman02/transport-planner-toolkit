@@ -1,20 +1,13 @@
 name: ATLAS AU-3 iBus checkpoint continuation
 
 on:
-  push:
-    branches:
-      - codex/atlas-auto-updater-au3-c3-20261130
-    paths:
-      - .github/workflows/atlas-au3-ibus-continuation.yml
-      - src/atlas/adapters/authoritative-bus-timetable-adapter.mjs
-      - src/atlas/adapters/tfl-ibus-operator-adapter.mjs
-      - src/atlas/presentation/bus-word-export.mjs
-      - tools/atlas-review/build-tfl-ibus-operator-index.py
-      - tools/atlas-review/test_tfl_ibus_source.py
-      - tests/atlas/**
-      - docs/adr/ADR-018-tfl-ibus-partial-pattern-evidence-proposal.md
-      - docs/atlas/AU-3-C3-NPTG-CONTRACT-RECOVERY-HANDOVER.md
-      - docs/atlas/AU-3-C4-ARTIFACT-IDENTITY-AND-RECOVERY-ASSURANCE.md
+  workflow_dispatch:
+    inputs:
+      authorize_bounded_ibus_acquisition:
+        description: Explicitly authorize this bounded official TfL iBus retrieval and review-candidate qualification.
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -22,7 +15,7 @@ permissions:
 
 jobs:
   continue-from-verified-b:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C4-B-CHECKPOINT-CONTINUATION]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && inputs.authorize_bounded_ibus_acquisition == true
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -33,6 +26,22 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+      - name: Initialize failure-safe qualification diagnostics
+        run: |
+          mkdir -p "$RUNNER_TEMP/atlas-au3-diagnostics"
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'],'atlas-au3-diagnostics')
+          def git(*args):
+              return subprocess.check_output(['git',*args],text=True).strip()
+          (root/'execution-identity.json').write_text(json.dumps({
+              'workflow':os.environ.get('GITHUB_WORKFLOW'),'runId':os.environ.get('GITHUB_RUN_ID'),
+              'runAttempt':os.environ.get('GITHUB_RUN_ATTEMPT'),'repository':os.environ.get('GITHUB_REPOSITORY'),
+              'ref':os.environ.get('GITHUB_REF'),'commitSha':os.environ.get('GITHUB_SHA'),
+              'head':git('rev-parse','HEAD'),'status':git('status','--short')
+          },sort_keys=True,indent=2)+'\n')
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -183,13 +192,14 @@ jobs:
         env:
           RUNNER_TEMP: ${{ runner.temp }}
         run: |
+          set -o pipefail
           mkdir -p "$RUNNER_TEMP/atlas-ibus-cache"
           IBUS_DATE=$(date -u +%F)
           python tools/atlas-review/build-tfl-ibus-operator-index.py \
             --assessment-date "$IBUS_DATE" --all-service-lines \
             --cache-dir "$RUNNER_TEMP/atlas-ibus-cache" \
             --output "candidate-site/atlas/data/tfl-ibus/$IBUS_DATE/operator-index.json" \
-            --manifest-output candidate-site/atlas/data/tfl-ibus/manifest.json
+            --manifest-output candidate-site/atlas/data/tfl-ibus/manifest.json 2>&1 | tee "$RUNNER_TEMP/atlas-au3-diagnostics/ibus-build.log"
           python - <<'PY'
           import json
           from pathlib import Path
@@ -267,15 +277,18 @@ jobs:
           ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
           PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
         run: |
+          set -o pipefail
           INDEX_RELATIVE=$(python -c "import json; from pathlib import Path; print(json.loads(Path('candidate-site/atlas/data/tfl-ibus/manifest.json').read_text())['indexPath'])")
           export ATLAS_TEST_TFL_IBUS_INDEX_PATH="$GITHUB_WORKSPACE/candidate-site/atlas/data/tfl-ibus/$INDEX_RELATIVE"
           test -f "$ATLAS_TEST_TFL_IBUS_INDEX_PATH"
-          node tests/atlas/run-all.mjs
-          node tests/atlas/tfl-ibus-partial-pattern-candidate.test.mjs
-          python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py'
-          python -m unittest discover -s tools/atlas-review -p 'test_*.py'
+          node tests/atlas/run-all.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-diagnostics/run-all.log"
+          node tests/atlas/tfl-ibus-partial-pattern-candidate.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-diagnostics/ibus-partial-pattern.log"
+          python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-diagnostics/bus-data-python-tests.log"
+          python -m unittest discover -s tools/atlas-review -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-diagnostics/review-python-tests.log"
       - name: Audit actual B-derived candidate runtime, Browser and Word parity
-        run: node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/candidate-browser-word-audit.json"
+        run: |
+          set -o pipefail
+          node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/atlas-au3-diagnostics/runtime-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-diagnostics/runtime-audit.log"
       - name: Create immutable review-only candidate checkpoint with separate data and app lineage
         run: >-
           node tools/atlas-data-publication/review-candidate-checkpoint.mjs create
@@ -288,7 +301,40 @@ jobs:
           cp "$RUNNER_TEMP/candidate-validation.json" candidate-audit/
           cp "$RUNNER_TEMP/full-candidate-capacity.json" candidate-audit/
           cp "$RUNNER_TEMP/candidate-runner-capacity.txt" candidate-audit/
-          cp "$RUNNER_TEMP/candidate-browser-word-audit.json" candidate-audit/
+          cp "$RUNNER_TEMP/atlas-au3-diagnostics/runtime-audit.json" candidate-audit/candidate-browser-word-audit.json
+      - name: Retain failure-safe diagnostic evidence without accepting the candidate
+        if: always()
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set +e
+          diagnostics="$RUNNER_TEMP/atlas-au3-diagnostics"
+          mkdir -p "$diagnostics"
+          for file in \
+            "$RUNNER_TEMP/candidate-validation.json" \
+            "$RUNNER_TEMP/full-candidate-capacity.json" \
+            "$RUNNER_TEMP/candidate-runner-capacity.txt" \
+            "$RUNNER_TEMP/candidate-browser-word-audit.json" \
+            candidate-site/atlas/data/tfl-ibus/manifest.json \
+            candidate-site/atlas/data/status/manifest.json \
+            candidate-site/atlas/data/status/review-source-provenance.json \
+            candidate-site/atlas/data/bus/manifest.json \
+            candidate-site/atlas/data/bus-tnds/manifest.json \
+            candidate-site/atlas/data/nptg/manifest.json \
+            candidate-site/atlas/data/status/review-candidate-lineage.json \
+            candidate-site/atlas/config/atlas-candidate-measurement.json; do
+            if [ -f "$file" ]; then cp --parents "$file" "$diagnostics/"; fi
+          done
+          find "$diagnostics" -type f -printf '%p %s bytes\n' | sort > "$diagnostics/inventory.txt"
+      - name: Upload non-acceptance diagnostic evidence
+        if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit'
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-au3-ibus-diagnostics-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlas-au3-diagnostics
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
       - name: Upload derived review candidate and audit evidence
         uses: actions/upload-artifact@v4
         with:

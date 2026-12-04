@@ -79,7 +79,8 @@ export async function createReviewCheckpoint({ candidateRoot, checkpointRoot, pr
     if (!/^\d+$/.test(String(value?.artifactId ?? ''))) throw new Error(`${label} raw artifact ID is invalid.`);
     if (!/^sha256:[a-f0-9]{64}$/i.test(String(value?.artifactDigest ?? ''))) throw new Error(`${label} raw artifact digest is invalid.`);
   }
-  if (release.version !== '2.0.0-alpha.15' || release.build !== 'ATLAS-2.0.0-alpha.15-20260914') throw new Error('Candidate release identity changed from Alpha.15.');
+  const releaseVersion = required(release.version, 'Authoritative ATLAS release version');
+  const releaseBuild = required(release.build, 'Authoritative ATLAS release build');
   const files = await filesBelow(candidateRoot);
   const sourceBinding = { primarySnapshotId: primaryId, primaryProducerRunId: primaryRun, tndsSnapshotId: tndsId, tndsProducerRunId: tndsRun };
   const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ commitSha, sourceBinding, files })).digest('hex');
@@ -87,7 +88,7 @@ export async function createReviewCheckpoint({ candidateRoot, checkpointRoot, pr
     schema: 'atlas-review-candidate-checkpoint-v1', state: 'BUILT_STRUCTURALLY_VERIFIED_REVIEW_ONLY',
     plannerEligible: false, productionEligible: false, publicationEligible: false,
     createdAt, producer: { repository: provenance.repository, workflow: provenance.workflow, runId: String(runId), commitSha },
-    release: { version: release.version, build: release.build }, sourceBinding,
+    release: { version: releaseVersion, build: releaseBuild }, sourceBinding,
     sourceArtifacts: { primary: provenance.primary, tnds: provenance.tnds },
     candidateFingerprint: fingerprint, candidateRoot: 'candidate-site', fileCount: files.length,
     candidateBytes: files.reduce((sum, item) => sum + item.bytes, 0), files

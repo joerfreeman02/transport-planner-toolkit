@@ -63,6 +63,20 @@ for (const region of TNDS_REGIONS) await fs.writeFile(path.join(tndsRoot, 'servi
 const configuredCandidateMeasure = await measureCandidateDatasets(candidate, { rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'] });
 assert.deepEqual(configuredCandidateMeasure.proposedPublication.rootIds, ['A1', 'A2', 'A3', 'A4', 'A5']);
 assert.equal(configuredCandidateMeasure.proposedPublication.bankRootCount, 5);
+const tflIbusRoot = path.join(candidate, 'atlas', 'data', 'tfl-ibus');
+await fs.mkdir(tflIbusRoot, { recursive: true });
+await fs.writeFile(path.join(tflIbusRoot, 'manifest.json'), '{}');
+const measuredIbusBytes = 255_913_200;
+const measuredIbusCandidate = await measureCandidateDatasets(candidate, {
+  rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'],
+  measureTree: async target => target === tflIbusRoot
+    ? { bytes: measuredIbusBytes, fileCount: 2, sha256: 'i'.repeat(64), files: [{ path: 'manifest.json', bytes: 100 }, { path: '2026-12-04/operator-index.json', bytes: measuredIbusBytes - 100, sha256: 'j'.repeat(64) }], largest: [{ path: '2026-12-04/operator-index.json', bytes: measuredIbusBytes - 100 }] }
+    : measurePublicationTree(target)
+});
+assert.equal(measuredIbusCandidate.tflIbus.allFilesFitSafeGitBlobLimit, false);
+assert.equal(measuredIbusCandidate.tflIbus.oversizedFiles[0].bytes, measuredIbusBytes - 100);
+assert.ok(measuredIbusCandidate.tflIbus.oversizedFiles[0].excessBytes > 150_000_000);
+assert.equal(measuredIbusCandidate.completeCandidate.currentFootprintBytes, measuredIbusCandidate.bus.candidateBytes + measuredIbusCandidate.tnds.candidateBytes + (measuredIbusCandidate.nptg?.bytes ?? 0) + measuredIbusBytes);
 const configuredBankAMeasure = await measureCandidateDatasets(candidate, { rootIds: configuredBankA.map(root => root.id), rootRegionAssignments: configuredBankA });
 assert.deepEqual(configuredBankAMeasure.proposedPublication.roots.map(root => [root.id, root.regions]), configuredBankA.map(root => [root.id, root.regions]));
 await assert.rejects(() => measureCandidateDatasets(candidate), /requires the configured inactive TNDS root identities/);

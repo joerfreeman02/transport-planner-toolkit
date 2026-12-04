@@ -101,7 +101,7 @@ jobs:
         run: python -m unittest discover -s tools/atlas-review -p 'test_*.py'
 
   b0-create-and-upload:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-B0-REHEARSAL]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -125,7 +125,7 @@ jobs:
 
   b0-independent-restore-and-b-verify:
     needs: b0-create-and-upload
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C3-B0-REHEARSAL]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

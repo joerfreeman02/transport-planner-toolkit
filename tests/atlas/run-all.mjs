@@ -104,5 +104,7 @@ await import('./publication-wait.test.mjs');
 await import('./publication-preflight.test.mjs');
 await import('./atlas-candidate-checkpoint.test.mjs');
 await import('./review-candidate-checkpoint.test.mjs');
+await import('./region-runtime-sample.test.mjs');
+await import('./au3-ibus-continuation-workflow-contract.test.mjs');
 await import('./atlas-recovery-0f-publication.integration.test.mjs');
 console.log('ATLAS Alpha.15 deterministic suite passed.');

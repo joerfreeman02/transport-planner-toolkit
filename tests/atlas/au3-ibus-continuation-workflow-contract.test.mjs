@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const continuation = fs.readFileSync(path.join(root, '.github/workflows/atlas-au3-ibus-continuation.yml'), 'utf8').replace(/\r\n/g, '\n');
+const c3 = fs.readFileSync(path.join(root, '.github/workflows/atlas-au3-c3-validation.yml'), 'utf8').replace(/\r\n/g, '\n');
+const checkpoint = fs.readFileSync(path.join(root, 'tools/atlas-data-publication/review-candidate-checkpoint.mjs'), 'utf8');
+assert.match(continuation, /workflow_dispatch:[\s\S]*authorize_bounded_ibus_acquisition:[\s\S]*default: false/);
+assert.doesNotMatch(continuation.slice(0, continuation.indexOf('\npermissions:')), /^  push:/m, 'iBus acquisition cannot start from routine corrective pushes');
+assert.match(continuation, /inputs\.authorize_bounded_ibus_acquisition == true/);
+assert.match(continuation, /Retain failure-safe diagnostic evidence without accepting the candidate\n        if: always\(\)/);
+assert.match(continuation, /Upload non-acceptance diagnostic evidence\n        if: always\(\)/);
+assert.match(continuation, /atlas-au3-ibus-diagnostics-\$\{\{ github\.run_id \}\}-attempt-/);
+assert.match(continuation, /runtime-audit\.json/);
+assert.doesNotMatch(checkpoint, /2\.0\.0-alpha\.15|ATLAS-2\.0\.0-alpha\.15-20260914/);
+assert.match(checkpoint, /required\(release\.version, 'Authoritative ATLAS release version'\)/);
+assert.match(checkpoint, /required\(release\.build, 'Authoritative ATLAS release build'\)/);
+assert.match(c3, /b0-create-and-upload:\n    if: [^\n]*\[AU-3-C3-B0-REHEARSAL\]/);
+assert.match(c3, /b0-independent-restore-and-b-verify:[\s\S]*?if: [^\n]*\[AU-3-C3-B0-REHEARSAL\]/);
+console.log('AU-3 continuation workflow safety contract passed.');

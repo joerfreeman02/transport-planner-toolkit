@@ -19,7 +19,7 @@ try {
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, gzipSync(JSON.stringify(value)));
   };
-  await writeJson('atlas/config/atlas-release.json', { version: '2.0.0-alpha.15', build: 'ATLAS-2.0.0-alpha.15-20260914' });
+  await writeJson('atlas/config/atlas-release.json', { version: '2.0.0-beta.1', build: 'ATLAS-2.0.0-beta.1-20261025' });
   await writeJson('atlas/data/bus/manifest.json', { schema: 'atlas-prepared-bus-data-v2', sources: { bods: { regions: Array.from({ length: 9 }, (_, i) => ({ region: String(i) })) } } });
   await writeGzipJson('atlas/data/bus/services/route.json.gz', { circularPatternStopIds: ['A', 'B'] });
   await writeJson('atlas/data/bus-tnds/manifest.json', { schema: 'atlas-prepared-bus-tnds-v1', regions: ['EA', 'EM', 'NE', 'NW', 'SE', 'SW', 'WM', 'Y'] });
@@ -38,6 +38,7 @@ try {
   const created = await createReviewCheckpoint({ candidateRoot: candidate, checkpointRoot: checkpoint, provenancePath: provenance,
     commitSha: 'c'.repeat(40), runId: '303', createdAt: '2026-10-16T00:00:00Z' });
   assert.equal(created.state, 'BUILT_STRUCTURALLY_VERIFIED_REVIEW_ONLY');
+  assert.deepEqual(created.release, { version: '2.0.0-beta.1', build: 'ATLAS-2.0.0-beta.1-20261025' }, 'checkpoint release identity follows the candidate authoritative configuration');
   assert.equal(created.plannerEligible, false);
   const restored = await verifyReviewCheckpoint({ candidateRoot: candidate, checkpointRoot: checkpoint, expectedRunId: '303', expectedCommitSha: 'c'.repeat(40) });
   assert.equal(restored.sourceBinding.primaryProducerRunId, '101');

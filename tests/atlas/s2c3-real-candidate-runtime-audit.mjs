@@ -10,6 +10,7 @@ import { createSite, confirmSite } from '../../src/atlas/domain/site.mjs';
 import { buildBusWordTables } from '../../src/atlas/presentation/bus-word-export.mjs';
 import { partialTimetableQualification } from '../../src/atlas/domain/bus-source-presentation.mjs';
 import { launchAtlasBrowser } from './playwright-launch.mjs';
+import { findRepresentativeRegionSample } from './region-runtime-sample.mjs';
 
 const [candidateArg, reportArg] = process.argv.slice(2);
 if (!candidateArg) throw new Error('Usage: node tests/atlas/s2c3-real-candidate-runtime-audit.mjs <candidate-root> [report.json]');
@@ -173,14 +174,10 @@ const tndsManifest = JSON.parse(await readFile(path.join(tndsRoot, 'manifest.jso
 const regionSweep = [];
 for (const region of ['EA', 'EM', 'NE', 'NW', 'SE', 'SW', 'WM', 'Y']) {
   try {
-    const descriptors = Object.values(tndsManifest.serviceShards ?? {}).flat();
-    const descriptor = descriptors.find(item => String(item.path).toLowerCase().includes(`-${region.toLowerCase()}-`) && item.stopIds?.length);
-    if (!descriptor) throw new Error(`No selectable TNDS runtime shard for ${region}`);
-    const stopId = descriptor.stopIds[0];
-    const result = await adapter.servicesForStops([{ id: stopId, name: `candidate ${region} sweep stop`, routes: [], timetableAuthority: 'NaPTAN', timetableCallEligible: true }]);
-    const matched = (result.data ?? []).filter(service => String(service.source?.region ?? '').toUpperCase() === region);
-    regionSweep.push({ region, outcome: matched.length ? 'PASS' : 'FAIL', reason: matched.length ? null : 'No composed row matched the selected shard stop.', stopId, descriptorPath: descriptor.path, parentRows: matched.length, requestedShards: result.provenance?.tndsShardRequests ?? null, supplementarySourceCondition: result.provenance?.supplementarySourceCondition ?? null, sourceCompleteness: result.provenance?.sourceCompleteness ?? null });
-    check(`national-region-${region}`, matched.length > 0, `No composed row matched ${region} at ${stopId}.`);
+    const sample = await findRepresentativeRegionSample(tndsManifest, region, stopId => adapter.servicesForStops([{ id: stopId, name: `candidate ${region} sweep stop`, routes: [], timetableAuthority: 'NaPTAN', timetableCallEligible: true }]));
+    const result = sample.result;
+    regionSweep.push({ ...sample, result: undefined, requestedShards: result?.provenance?.tndsShardRequests ?? null, supplementarySourceCondition: result?.provenance?.supplementarySourceCondition ?? null, sourceCompleteness: result?.provenance?.sourceCompleteness ?? null });
+    check(`national-region-${region}`, sample.outcome === 'PASS', sample.reason ?? null);
   } catch (error) {
     regionSweep.push({ region, outcome: 'BLOCKED', reason: error.message });
     check(`national-region-${region}`, false, error.message);
@@ -315,6 +312,7 @@ const report = {
   },
   pe1: { callEligibleStops: pe1CallEligibleStops, serviceRows: pe1.serviceRows, unresolved: pe1.unresolvedRequestIdentities, sourceCompleteness: pe1.sourceCompleteness, localOutcomeVisible: pe1HasVisibleLocalOutcome },
   nationalRegionSweep: regionSweep,
+  nationalTndsSourceIdentity: { schema: tndsManifest.schema ?? null, generatedAt: tndsManifest.generatedAt ?? null, source: tndsManifest.source ?? null, regions: tndsManifest.regions ?? tndsManifest.expectedRegions ?? null, sourceSnapshot: tndsManifest.sourceSnapshot ?? null },
   completenessSafety: {
     missingCandidateFragmentMustBeUnresolved: afterFailure.provenance?.supplementarySourceCondition === 'UNRESOLVED' && afterFailure.provenance?.sourceCompleteness === 'PARTIAL',
     incompleteParentWithheld: !(afterFailure.data ?? []).some(service => service.id === fragmentedDescriptor.parentServiceId),

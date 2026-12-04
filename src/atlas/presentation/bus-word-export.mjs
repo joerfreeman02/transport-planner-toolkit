@@ -150,6 +150,15 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
       else if (plannerFacingServiceNote(service.routeGroupNote)) serviceRows.push(noteRow(`Service note: ${plannerFacingServiceNote(service.routeGroupNote)}`));
     }
   });
+  for (const item of result.reviewItems ?? []) {
+    const scope = [
+      item.route ? `Route ${text(item.route)}` : null,
+      item.stop ? `stop ${text(item.stop)}` : null,
+      item.source ? `source ${text(item.source)}` : null
+    ].filter(Boolean).join('; ');
+    const message = text(item.message);
+    if (message) serviceRows.push(noteRow(`Planner review required${scope ? ` (${scope})` : ''}: ${message}`, 'evidence-review'));
+  }
   return [
     {
       caption: 'Table 3.2 - Bus Stop Summary',

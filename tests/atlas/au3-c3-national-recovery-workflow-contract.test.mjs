@@ -72,7 +72,7 @@ for (const [name, block] of [['integration', integration], ['integration restore
   ['replacement reservation', c4Reservation], ['replacement replay', c4Replay], ['replacement restore', c4Restore]]) {
   assert.ok(block, `C4 ${name} is explicit`);
 }
-assert.match(integration, /\[AU-3-C4-ARTIFACT-INTEGRATION\]/);
+assert.match(integration, /\[AU-3-C4-RESERVATION-INTEGRATION\]/);
 assert.match(integration, /actions\/upload-artifact@v4[\s\S]*?atlas-au3-c4-probe-reservation-/);
 assert.match(integration, /from artifact_identity import verify_artifact_identity/);
 assert.doesNotMatch(integration, /atlas-au3-c3-national-replay-reservation/,
@@ -84,16 +84,18 @@ assert.ok(integration.indexOf('materialize_nptg_review_candidate.mjs') < integra
 assert.ok(integration.indexOf('au3-c4-b0-artifact') < integration.indexOf('materialize_nptg_review_candidate.mjs'),
   'the immutable B0 upload copy is preserved before NPTG materialization mutates the working copy');
 assert.match(integrationRestore, /artifact-ids: \$\{\{ needs\.c4-artifact-identity-integration\.outputs\.b0_id \}\}/);
-assert.match(integrationRestore, /consumesReplacementAuthorization':False/);
+assert.match(integrationRestore, /consumesAuthorization':False/);
 assert.match(integrationRestore, /find "\$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest\.json/);
 assert.match(integrationRestore, /find "\$RESERVATION_ROOT" -type f -name au3-c4-probe-reservation\.json/);
 assert.match(integration, /name: atlas-au3-c4-probe-b0-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
 assert.match(integration, /name: atlas-au3-c4-probe-b-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
 assert.match(c4Reservation, /atlas-au3-c4-single-replacement-reservation/);
-assert.match(c4Reservation, /expectedParentSha/);
+assert.match(c4Reservation, /create_au3_c4_reservation\.py --mode national/);
+assert.match(c4Reservation, /\[AU-3-C4-FRIDAY-REPLAY-APPROVED\]/);
+assert.match(c4Reservation, /artifact-ids: \$\{\{ steps\.reservation\.outputs\.artifact-id \}\}/);
 assert.match(c4Reservation, /atlas-au3-c4-replacement-reservation-/);
 assert.match(c4Replay, /needs: \[.*c4-replacement-reservation\]/);
-assert.match(c4Replay, /\[AU-3-C4-REPLACEMENT-APPROVED\]/);
+assert.match(c4Replay, /\[AU-3-C4-FRIDAY-REPLAY-APPROVED\]/);
 assert.match(c4Restore, /artifact-ids: \$\{\{ steps\.artifacts\.outputs\.b0_id \}\}/);
 assert.match(c4Restore, /find "\$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest\.json/);
 assert.match(c4Restore, /find "\$RESERVATION_ROOT" -type f -name c4-replacement-reservation\.json/);

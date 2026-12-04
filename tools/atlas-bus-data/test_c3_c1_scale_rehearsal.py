@@ -55,7 +55,8 @@ class C3C1ScaleRehearsalTests(unittest.TestCase):
     def test_run_42_three_stop_evidence_per_service_is_bounded_and_reconciles_incrementally(self):
         self.assertEqual(sum(RUN_42_COUNTS.values()), RUN_42_TOTAL)
         fingerprint = projection_compatibility_fingerprint()
-        producer_commit = "39e142767946aa31ecf0f87544e6d7491ca90297"
+        current_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        producer_commit = current_commit
         regional = {"schema": "atlas-tnds-region-evidence-v1", "fixtureOnly": False, "regions": {
             region: {"region": region, "acquisitionId": TNDS_SNAPSHOT, "archiveSha256": "a" * 64,
                 "sourceBytes": 1, "archiveValidation": "passed", "semanticValidation": "passed",
@@ -88,7 +89,6 @@ class C3C1ScaleRehearsalTests(unittest.TestCase):
             t_rows = list(iter_checkpoint_bucket(root / "tnds", checked_tnds, "EA", same_stop_bucket))
             self.assertTrue(p_rows and t_rows)
             self.assertEqual({row["stopId"] for row in p_rows + t_rows}, {"EA-STOP-0"})
-            current_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
             summary = run(root / "primary", root / "tnds",
                 {"side": "PRIMARY", "sourceSnapshotId": PRIMARY_SNAPSHOT, "sourceProducerRunId": "38533475680",
                  "sourceArtifactName": "atlas-reference-source-snapshot-38533475680", "sourceArtifactId": "11878857366",

@@ -590,8 +590,9 @@ function nationalCoverageAfterAuthority(service, tflServices, fallbackServices, 
   return retainedStopIds.length ? scopedScheduledService(service, retainedStopIds) : null;
 }
 
-export function createAuthoritativeBusTimetableAdapter({ tflAdapter, nationalAdapter, londonSupplementAdapter = nationalAdapter, tflIbusOperatorAdapter = null, londonCoverage = isGreaterLondonPoint, requestLimit = 20 } = {}) {
+export function createAuthoritativeBusTimetableAdapter({ tflAdapter, nationalAdapter, londonSupplementAdapter = nationalAdapter, tflIbusOperatorAdapter = null, tflIbusProfile = 'required', londonCoverage = isGreaterLondonPoint, requestLimit = 20 } = {}) {
   if (!tflAdapter?.servicesForStop || !nationalAdapter?.servicesForStops || !londonSupplementAdapter?.servicesForStops) throw new Error('TfL, national and London supplementary timetable adapters are required.');
+  if (!['required', 'optional-preview'].includes(tflIbusProfile)) throw new Error('TfL iBus profile must be required or optional-preview.');
 
   async function servicesForStops(stops, options = {}) {
     if (!stops?.length) return sourceSuccess({ data: [], warnings: [], provenance: { source: 'TfL scheduled timetable authority', authority: 'TfL', requestCount: 0, processedRequests: 0, unprocessedRequests: 0, timetableConclusion: 'NO_CURRENT_MATCH', tflTimetableAttempted: false, nationalTimetableAttempted: false, nationalSupplementaryAttempted: false, nationalEvidenceRequired: false, nationalEvidenceNotRequired: true, nationalTimetableStopIds: [], tflTimetableRequestIdentities: [], nationalTimetableProviders: [] } });
@@ -764,7 +765,23 @@ export function createAuthoritativeBusTimetableAdapter({ tflAdapter, nationalAda
         const evidence = await tflIbusOperatorAdapter.resolveOperator(service, { assessmentDate: options.assessmentDate ?? options.serviceDate ?? new Date() });
         composed[index] = withIbusOperatorEvidence(service, evidence, directTfLOperators.get(text(service.id)) ?? '');
       }
+    } else if (tflIbusProfile === 'optional-preview') {
+      for (let index = 0; index < composed.length; index += 1) {
+        const service = composed[index];
+        if (normal(service.provider ?? service.timetableSource ?? service.source?.provider) !== 'tfl') continue;
+        const operator = text(service.operator);
+        const hasNamedOperator = Boolean(operator) && !/^operator (?:unresolved|not supplied)/i.test(operator);
+        if (hasNamedOperator) continue;
+        const qualification = 'Operator attribution is unresolved for this TfL service because iBus operator enrichment is intentionally omitted in this non-production preview; no operator has been inferred.';
+        composed[index] = {
+          ...service,
+          source: { ...(service.source ?? {}), operatorProvenance: Object.freeze({ provider: 'TfL iBus Static Data', tier: 'intentionally-omitted', state: 'deliberate-preview-omission' }) },
+          sourceWarnings: Object.freeze([...new Set([...(service.sourceWarnings ?? []), qualification])])
+        };
+      }
     }
+    const tflIbusState = tflIbusOperatorAdapter?.resolveOperator ? 'configured' : tflIbusProfile === 'optional-preview' ? 'intentionally-omitted' : 'not-configured';
+    if (tflIbusProfile === 'optional-preview' && tflIbusState === 'intentionally-omitted') warnings.push('TfL iBus operator enrichment was intentionally omitted in this non-production preview. Timetable evidence remains TfL-primary; operator attribution may remain unresolved where no other authoritative source identifies an operator. Review this qualification before formal use.');
     const routeMetadataRequests = routeMetadata && routeMetadata.cache?.status !== 'hit' ? 1 : 0;
     const provenance = {
       source: insideLondon ? 'TfL scheduled timetable authority; BODS/TNDS controlled supplementary evidence' : 'TfL StopPoint authority with national BODS/TNDS evidence',
@@ -793,6 +810,8 @@ export function createAuthoritativeBusTimetableAdapter({ tflAdapter, nationalAda
       nationalTimetableStopIds: nationalStops.map(stopKey),
       tflTimetableRequestIdentities: processedRequests.map(request => requestIdentity(request)),
       nationalTimetableProviders: timetableProviderLabelsFromText(national.provenance?.source),
+      tflIbusProfile,
+      tflIbusSourceState: tflIbusState,
       supplementaryTechnicalDiscrepancyCount: technicalDiscrepancies,
       supplementaryMaterialConflictCount: conflicts,
       realtimeArrivalsUsed: false, anonymousRequest: true, apiKeyEmbedded: false

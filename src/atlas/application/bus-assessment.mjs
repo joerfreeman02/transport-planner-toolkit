@@ -616,7 +616,22 @@ export function createBusAssessment({ stopDiscovery, timetableData, accessRoutin
     const endpointResolution = await resolvePlannerEndpointDecisions(serviceSummaries, referenceData, { forceRefresh });
     const resolvedServiceSummaries = endpointResolution.services;
     onProgress({ phase: 'preparing-assessment' });
-    const plannerServiceSummaries = buildPlannerBusServiceSummaries(resolvedServiceSummaries, selectedStops);
+    const builtPlannerServiceSummaries = buildPlannerBusServiceSummaries(resolvedServiceSummaries, selectedStops);
+    const deliberatelyOmittedOperatorIds = new Set(services
+      .filter(service => service?.source?.operatorProvenance?.tier === 'intentionally-omitted')
+      .flatMap(service => [service.id, ...(service.sourceRecordIds ?? [])])
+      .map(value => String(value ?? '').trim()).filter(Boolean));
+    const plannerServiceSummaries = builtPlannerServiceSummaries.map(row => {
+      const raw = row.rawServiceSummaries ?? [];
+      const rowEvidenceIds = new Set(raw.flatMap(service => [service.id, ...(service.sourceRecordIds ?? [])]).map(value => String(value ?? '').trim()).filter(Boolean));
+      const omittedEvidencePresent = [...rowEvidenceIds].some(id => deliberatelyOmittedOperatorIds.has(id));
+      const omissionOnly = raw.length > 0
+        && omittedEvidencePresent
+        && raw.every(service => [...[service.id, ...(service.sourceRecordIds ?? [])].map(value => String(value ?? '').trim())].some(id => deliberatelyOmittedOperatorIds.has(id)) || String(service.operator ?? '').trim());
+      return omissionOnly && !String(row.operator ?? '').trim()
+        ? Object.freeze({ ...row, operator: 'Operator not supplied in the timetable', operatorAttributionState: 'intentionally-omitted-preview' })
+        : row;
+    });
     // Source diagnostics remain attached to their evidence records, but
     // planner-facing operator/identity warnings are evaluated after public
     // service reconciliation.  This prevents an unresolved national copy

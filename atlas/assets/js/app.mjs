@@ -32,6 +32,13 @@ const $ = id => document.getElementById(id);
 const diagnosticMode = new URLSearchParams(window.location.search).get('diagnostics') === '1';
 if (diagnosticMode && $('developerDiagnostics')) $('developerDiagnostics').hidden = false;
 const declaredTestBuild = String(document.body.dataset.atlasTestBuild || document.documentElement.dataset.atlasTestBuild || '').trim();
+const isLoopbackReview = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const isV2Review = new URL(window.location.href).searchParams.get('review') === 'v2';
+const optionalIbusPreview = isLoopbackReview
+  && isV2Review
+  && new URLSearchParams(window.location.search).get('ibus-preview') === 'optional'
+  && document.body.dataset.atlasIbusProfile === 'optional-preview';
+document.body.dataset.atlasIbusRuntimeProfile = optionalIbusPreview ? 'intentionally-omitted-preview' : 'required';
 document.querySelectorAll('body [data-atlas-test-build]').forEach(element => {
   element.textContent = declaredTestBuild ? `Development/Test build · ${declaredTestBuild}` : 'Development/Test build · not declared';
 });
@@ -40,7 +47,6 @@ const cache = createJsonCache({ storage: localStorage, namespace: 'atlas.alpha13
 const geocoder = createNominatimGeocodingAdapter({ cache });
 const tflRequestScheduler = createTflRequestScheduler({ onEvent: event => taskStatus.update(event) });
 const tfl = createTflBusStopAdapter({ cache, requestScheduler: tflRequestScheduler });
-const isV2Review = new URL(window.location.href).searchParams.get('review') === 'v2';
 const v2DataBaseUrl = isV2Review ? `${window.location.origin}/__atlas-review/v2-data/` : null;
 const atlasData = createAtlasDataSourceResolver(isV2Review ? {
   ...atlasDataSources,
@@ -62,11 +68,17 @@ const preparedBusData = createPreparedBusDataAdapter({
 });
 const referenceData = createAtlasReferenceData({ adapter: preparedBusData });
 const tflTimetable = createTflBusTimetableAdapter({ cache, requestScheduler: tflRequestScheduler });
-const tflIbusOperatorAdapter = createTflIbusOperatorAdapter({
+const tflIbusOperatorAdapter = optionalIbusPreview ? null : createTflIbusOperatorAdapter({
   fetchImpl: globalThis.fetch,
   manifestUrl: new URL('../../data/tfl-ibus/manifest.json', import.meta.url).toString()
 });
-const authoritativeTimetable = createAuthoritativeBusTimetableAdapter({ tflAdapter: tflTimetable, tflIbusOperatorAdapter, nationalAdapter: preparedBusData, londonSupplementAdapter: preparedBusData });
+const authoritativeTimetable = createAuthoritativeBusTimetableAdapter({
+  tflAdapter: tflTimetable,
+  tflIbusOperatorAdapter,
+  tflIbusProfile: optionalIbusPreview ? 'optional-preview' : 'required',
+  nationalAdapter: preparedBusData,
+  londonSupplementAdapter: preparedBusData
+});
 const accessRouting = createOsrmAccessRoutingAdapter();
 const busStops = createBusStopDiscovery({ tflAdapter: tfl, naptanAdapter: preparedBusData, referenceData, crossBoundaryTfL: true });
 const busAssessment = createBusAssessment({ stopDiscovery: busStops, timetableData: authoritativeTimetable, accessRouting, referenceData });

@@ -104,6 +104,27 @@ async function preparedSourceIdentity(rootDir, v2DataRoot, tflIbusDataRoot) {
   let ibusManifest = null;
   try { ibusManifest = JSON.parse(await readFile(path.join(ibus, 'manifest.json'), 'utf8')); } catch {}
   const declaredIndex = ibusManifest?.indexPath && indexFiles.find(index => index.path === String(ibusManifest.indexPath).split(path.sep).join('/'));
+  const today = Date.parse(new Date().toISOString().slice(0, 10));
+  const validFrom = Date.parse(ibusManifest?.validFrom ?? '');
+  const validTo = Date.parse(ibusManifest?.validTo ?? '');
+  const validity = !Number.isFinite(validFrom) || !Number.isFinite(validTo)
+    ? 'validity-invalid-or-unreported'
+    : today < validFrom ? 'not-yet-valid'
+      : today > validTo ? 'expired'
+        : 'date-valid-by-manifest';
+  const manifestShapeValid = ibusManifest?.schema === 'tfl-ibus-operator-index-manifest-v1'
+    && /^\d{8}$/.test(String(ibusManifest?.baseVersion ?? ''))
+    && typeof ibusManifest?.indexPath === 'string' && ibusManifest.indexPath.length > 0
+    && /^[0-9a-f]{64}$/i.test(String(ibusManifest?.indexSha256 ?? ''));
+  const storedSourceState = !ibusManifest
+    ? 'manifest-not-present'
+    : !manifestShapeValid
+      ? 'manifest-invalid'
+    : !declaredIndex
+      ? 'declared-index-not-present'
+      : ibusManifest.indexSha256 && declaredIndex.sha256 !== ibusManifest.indexSha256
+        ? 'manifest-index-integrity-mismatch'
+        : validity;
   return {
     bus: { manifestSha256: await fileSha256(path.join(bus, 'manifest.json')) },
     tnds: { manifestSha256: await fileSha256(path.join(tnds, 'manifest.json')) },
@@ -114,12 +135,15 @@ async function preparedSourceIdentity(rootDir, v2DataRoot, tflIbusDataRoot) {
       declaredIndexMatchesManifest: ibusManifest?.indexPath && ibusManifest?.indexSha256 && declaredIndex
         ? declaredIndex.sha256 === ibusManifest.indexSha256
         : null,
+      storedSourceState,
+      validFrom: ibusManifest?.validFrom ?? null,
+      validTo: ibusManifest?.validTo ?? null,
       operatorIndexes: indexFiles
     }
   };
 }
 
-export async function createRuntimeIdentity(rootDir, v2DataRoot = null, tflIbusDataRoot = null) {
+export async function createRuntimeIdentity(rootDir, v2DataRoot = null, tflIbusDataRoot = null, { tflIbusProfile = 'required' } = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedV2DataRoot = v2DataRoot ? path.resolve(v2DataRoot) : null;
   const resolvedTflIbusDataRoot = tflIbusDataRoot ? path.resolve(tflIbusDataRoot) : null;
@@ -128,6 +152,8 @@ export async function createRuntimeIdentity(rootDir, v2DataRoot = null, tflIbusD
   const tflIbusRootId = resolvedTflIbusDataRoot ? rootIdentifier(resolvedTflIbusDataRoot) : null;
   const git = gitRevisionState(resolvedRoot);
   const code = await applicationCodeDigest(resolvedRoot);
+  const preparedSources = await preparedSourceIdentity(resolvedRoot, resolvedV2DataRoot, resolvedTflIbusDataRoot);
+  preparedSources.tflIbus.runtimeState = tflIbusProfile === 'optional-preview' ? 'intentionally-omitted-from-preview-runtime' : 'required-by-default-runtime';
   const marker = `ATLAS review ${APP_VERSION} · ${git.revision ? `git ${git.revision.slice(0, 7)}` : 'git unknown'} · code ${code.sha256.slice(0, 12)} · worktree ${git.dirty === null ? 'unknown' : git.dirty ? 'dirty' : 'clean'}`;
   return {
     appId: APP_ID,
@@ -139,11 +165,13 @@ export async function createRuntimeIdentity(rootDir, v2DataRoot = null, tflIbusD
     worktreeDirty: git.dirty,
     applicationCodeSha256: code.sha256,
     applicationCodeFileCount: code.fileCount,
+    tflIbusProfile,
+    tflIbusSourceState: tflIbusProfile === 'optional-preview' ? 'intentionally-omitted-from-preview-runtime' : preparedSources.tflIbus.storedSourceState,
     v2DataRoot: resolvedV2DataRoot,
     v2RootId,
     tflIbusDataRoot: resolvedTflIbusDataRoot,
     tflIbusRootId,
-    preparedSources: await preparedSourceIdentity(resolvedRoot, resolvedV2DataRoot, resolvedTflIbusDataRoot)
+    preparedSources
   };
 }
 
@@ -266,7 +294,7 @@ function createRequestHandler({ rootDir, rootId, v2DataRoot = null, v2RootId = n
 
     if (pathname === STATUS_PATH && method === 'GET') {
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      return response.end(JSON.stringify({ appId: APP_ID, version: APP_VERSION, rootId, v2RootId, applicationCodeSha256: identity.applicationCodeSha256, buildMarker: identity.buildMarker }));
+      return response.end(JSON.stringify({ appId: APP_ID, version: APP_VERSION, rootId, v2RootId, tflIbusProfile: identity.tflIbusProfile, tflIbusSourceState: identity.tflIbusSourceState, applicationCodeSha256: identity.applicationCodeSha256, buildMarker: identity.buildMarker }));
     }
     if (pathname === IDENTITY_PATH && method === 'GET') {
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -304,7 +332,7 @@ function createRequestHandler({ rootDir, rootId, v2DataRoot = null, v2RootId = n
     const injectedHtml = testBuildMarker
       ? (await readFile(resolved.file, 'utf8')).replace(
           /<body\b[^>]*>/i,
-          tag => `${tag.slice(0, -1)} data-atlas-test-build="${testBuildMarker}">`,
+          tag => `${tag.slice(0, -1)} data-atlas-test-build="${testBuildMarker}" data-atlas-ibus-profile="${identity.tflIbusProfile}">`,
         )
       : null;
     const contentLength = injectedHtml === null ? resolved.size : Buffer.byteLength(injectedHtml);
@@ -345,22 +373,29 @@ export async function startReviewServer({
   stateFile = reviewStateFile(rootDir),
   v2DataRoot = null,
   tflIbusDataRoot = null,
+  tflIbusProfile = 'required',
   openBrowser = true,
   updaterLauncher = launchBusUpdater
 } = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedV2DataRoot = v2DataRoot ? path.resolve(v2DataRoot) : null;
+  if (!['required', 'optional-preview'].includes(tflIbusProfile)) throw new Error('Review iBus profile must be required or optional-preview.');
+  if (tflIbusProfile === 'optional-preview' && !resolvedV2DataRoot) throw new Error('The optional-iBus profile is available only for a mounted non-production V2 review candidate.');
   if (!existsSync(path.join(resolvedRoot, 'atlas', 'index.html'))) throw new Error('ATLAS application files were not found.');
   const rootId = rootIdentifier(resolvedRoot);
   const v2RootId = resolvedV2DataRoot ? rootIdentifier(resolvedV2DataRoot) : null;
   const resolvedTflIbusDataRoot = tflIbusDataRoot ? path.resolve(tflIbusDataRoot) : null;
   const tflIbusRootId = resolvedTflIbusDataRoot ? rootIdentifier(resolvedTflIbusDataRoot) : null;
-  const identity = await createRuntimeIdentity(resolvedRoot, resolvedV2DataRoot, resolvedTflIbusDataRoot);
+  const identity = await createRuntimeIdentity(resolvedRoot, resolvedV2DataRoot, resolvedTflIbusDataRoot, { tflIbusProfile });
   const existing = await readState(stateFile);
   if (await probeReview(existing, rootId, identity.applicationCodeSha256)
     && (!resolvedV2DataRoot || existing.v2RootId === v2RootId)
-    && (!resolvedTflIbusDataRoot || existing.tflIbusRootId === tflIbusRootId)) {
-    const url = `http://127.0.0.1:${existing.port}/atlas/${resolvedV2DataRoot ? '?review=v2' : ''}#modules`;
+    && (!resolvedTflIbusDataRoot || existing.tflIbusRootId === tflIbusRootId)
+    && (existing.tflIbusProfile ?? 'required') === tflIbusProfile) {
+    const query = new URLSearchParams();
+    if (resolvedV2DataRoot) query.set('review', 'v2');
+    if (tflIbusProfile === 'optional-preview') query.set('ibus-preview', 'optional');
+    const url = `http://127.0.0.1:${existing.port}/atlas/${query.size ? `?${query}` : ''}#modules`;
     if (openBrowser) openDefaultBrowser(url);
     return { reused: true, port: existing.port, url, stateFile, closed: Promise.resolve() };
   }
@@ -373,8 +408,11 @@ export async function startReviewServer({
   const closeServer = () => { if (server?.listening) server.close(); else resolveClosed(); };
   server = createServer(createRequestHandler({ rootDir: resolvedRoot, rootId, v2DataRoot: resolvedV2DataRoot, v2RootId, identity, stopToken, closeServer, updaterLauncher }));
   const port = await listen(server, preferredPort, maximumPort);
-  const url = `http://127.0.0.1:${port}/atlas/${resolvedV2DataRoot ? '?review=v2' : ''}#modules`;
-  await writeState(stateFile, { appId: APP_ID, version: APP_VERSION, rootId, v2RootId, tflIbusRootId, applicationCodeSha256: identity.applicationCodeSha256, port, processId: process.pid, stopToken, startedAt: new Date().toISOString() });
+  const query = new URLSearchParams();
+  if (resolvedV2DataRoot) query.set('review', 'v2');
+  if (tflIbusProfile === 'optional-preview') query.set('ibus-preview', 'optional');
+  const url = `http://127.0.0.1:${port}/atlas/${query.size ? `?${query}` : ''}#modules`;
+  await writeState(stateFile, { appId: APP_ID, version: APP_VERSION, rootId, v2RootId, tflIbusRootId, tflIbusProfile, applicationCodeSha256: identity.applicationCodeSha256, port, processId: process.pid, stopToken, startedAt: new Date().toISOString() });
 
   server.on('close', async () => {
     const current = await readState(stateFile);

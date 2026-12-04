@@ -36,7 +36,7 @@ class ReservationWorkflowContractTests(unittest.TestCase):
         self.assertIn("c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f", rehearsal)
         self.assertIn("unzip -tq", rehearsal)
         self.assertIn("c4-replacement-reservation.json", rehearsal)
-        self.assertIn("attempt -lt 4", rehearsal)
+        self.assertIn('"$attempt" -lt 4', rehearsal)
         self.assertNotIn("actions: write", rehearsal)
         self.assertNotIn("upload-artifact@v4", rehearsal)
 

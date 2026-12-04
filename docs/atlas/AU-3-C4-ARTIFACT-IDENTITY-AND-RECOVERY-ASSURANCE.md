@@ -152,3 +152,59 @@ Updated IET/UK-SPEC discussion questions: **A** distinguish successful archive f
 The latest scheduled main workflow reviewed here is run `46472117100` on frozen main `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. Its build/preflight job failed before source acquisition because production publication preflight requires exactly three TNDS Bank B roots, while the configured Bank B map has five roots; deployment was skipped. The deterministic ATLAS test job also failed because the runner could not import `playwright`, and deployment was skipped there as well. No production data publication or deployment occurred.
 
 Shortest safe engineering path: correct the root-count/preflight schema and its map/allocator/capacity tests on a non-production branch; install the already locked Playwright/browser dependencies in the relevant CI job and prove the currently failing deterministic suite; validate application-only release checks without a publication secret; then exercise candidate creation, capacity, failure recovery, rollback and inactive configuration using deterministic fixtures. Only after those gates pass should a separate authorized production acquisition and candidate review be considered. Fixing these production blockers is not part of this AU-3-C4 correction.
+
+## Friday delivery recovery — REST admission and single-use execution (4 December 2026)
+
+The previous C4 outcome is preserved: run 47301404851 uploaded reservation artifact 15825491457 and passed API metadata identity, but actions/download-artifact@v4 immediately returned Not Found; replay and restore were skipped. The Technical Director independently retrieved the actual 696-byte ZIP, verified SHA-256 c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f, and checked its reservation JSON. No definitive cause for the immediate action-download error is established.
+
+The smallest correction tests retrieval of that same historical artifact, without creating another reservation archive. Non-consuming exact-head run 47308670419, commit a71b7a640e6c56e16eb76dbbc7202083e57d2f9c, passed:
+
+- Frozen Run #75 manifest hashes and full deterministic ATLAS suite.
+- 365 Bus-data/publication Python tests and 15 review/source-integration tests.
+- Read-only storage preflight and exact pinned primary/TNDS/NPTG identity checks.
+- B0/B rehearsal and separate-runner checkpoint recovery.
+- REST metadata identity, supported artifact REST download, ZIP integrity, exact SHA-256 and reservation-content verification.
+
+The REST job used at most four read-only retrieval attempts for transient transport/408/429/5xx responses, always against artifact ID 15825491457. Identity, permission, expiry, content and digest failures stop without retry. It retrieved the exact 696-byte archive; unzip reported no compressed-data errors. The archived JSON matched the closed single-use authorization, run, commit, attempt, integration run, prior-attempt lineage, and source artifact IDs/digests. This run was non-consuming: national replay and restore were skipped.
+
+Metadata verification and actual archive retrieval prove different things. API metadata binds an artifact ID, producer run, commit, branch, expiry and declared digest; it does not demonstrate that the archive endpoint currently serves bytes. A separate successful retrieval verifies the response bytes against that digest and validates the ZIP and payload. A transient read failure can therefore be an availability or timing problem rather than evidence that the already-finalized archive is corrupt. The observed cause remains unconfirmed, and non-transient identity, permission, integrity or expiry failures are not retried.
+
+The new authorization is separately recorded in AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json as AU-3-C4-REST-REPLACEMENT-2026-12-04-02, bound to direct parent and rehearsal commit a71b7a640e6c56e16eb76dbbc7202083e57d2f9c and successful rehearsal run 47308670419. It retains the exact primary artifact 15189771956 / sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c and TNDS artifact 15191935225 / sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d from run 45980750752. The one direct-child workflow is bounded to branch, exact parent/event, attempt 1, the new approval markers, existing free infrastructure, and closed prior attempts. Its durable consumption record is the committed single-use manifest plus the exact workflow run and validation summary; it does not depend on uploading and immediately re-downloading another reservation. No further national execution or rerun is authorized.
+
+At the time of this handover update, the one newly authorized national historical preparation is being launched from the exact direct child of the successful rehearsal commit. Its final outcome, checkpoints, independent restores and capacity measurements will be appended after GitHub completes the run. No new source acquisition is included.
+
+### AU-1 production integration reconciliation
+
+The AU-1 implementation is present on this engineering branch: publication preflight accepts 3–8 TNDS roots per bank with explicit IDs/region coverage and active-bank parity, and the refresh workflow installs locked dependencies plus Chromium before candidate tests. Frozen main remains 8f1d8ae50405ec4acf38dd66d6c8f60896a5649e and still has the exactly-three-root validator and no Playwright installation step. These AU-1 corrections are completed engineering on the candidate branch, but are not yet integrated into main; do not recreate them in this C4 work.
+
+Release-critical blockers remain:
+
+- Main needs a reviewed integration of the completed AU-1 root-topology and Playwright corrections before the five-root production topology can pass the refresh gate.
+- Current release identity remains ATLAS-2.0.0-beta.1-20261025, not a released Beta.2 build. No version/build change is made here.
+- The retained 20 October data snapshot is diagnostic-only and not production eligible; its static iBus pair expired 5 November 2026, and retained configuration has no NPTG dataset. Historical preparation and a successful checkpoint run do not make it production eligible.
+- iBus Service 166 / pattern 5329 / sequence 52 / stop 25963 remains an unresolved source-contract limitation. ADR-018 is proposed only; do not invent a mapping or silently delete a pattern.
+- A fresh, independently approved eligible snapshot, integrated NPTG evidence, valid iBus evidence, rollback validation and separate Product Owner release authorization remain prerequisites to production updater operation or Beta.2 release.
+
+ADR-017 remains approved and preserves application/data release independence. Main, PR #56, production, active Bank B, national routing, published data and deployment were not changed in this work.
+
+### IET handover and UK-SPEC A–E opportunities
+
+The REST check distinguishes artifact identity metadata from successful byte retrieval, preserves the archive's exact digest/content, and treats retries as a bounded same-ID read operation. It does not treat a failed request as proof that underlying bytes are invalid, nor does it infer the cause of the earlier failure.
+
+Comprehension questions:
+
+1. What does GitHub artifact metadata prove, and what additional fact does a successful REST archive retrieval prove?
+2. Why can an isolated transient read failure coexist with a valid, finalized artifact, and which failures must stop without retry?
+3. How does the exact rehearsal commit/run bind the new one-use authorization to a single direct-child workflow?
+4. Which evidence is necessary before a completed B0 or B checkpoint is treated as recoverable national state?
+5. Why do passing Run #75 and historical source checks not establish current production-data eligibility?
+
+UK-SPEC evidence opportunities:
+
+- A: explain artifact digests, producer identities, event lineage, and the difference between metadata and content verification.
+- B: design a bounded same-ID retry policy and a fail-closed one-use admission path.
+- C: preserve closed approvals, checkpoints, branch protections and the no-repeat boundary while coordinating conditional gates.
+- D: report exact run/commit/artifact/test evidence and separate verified facts from unresolved cause and production limitations.
+- E: maintain the $0 boundary, protect frozen production assets, and avoid claiming eligibility from historical or diagnostic data.
+
+These are learning prompts only, not a claim about the Product Owner's personal competence or CPD. GitHub tooling review remains: Dependabot retained; Codecov, OpenSSF Scorecard and Sentry deferred; Renovate deferred in favour of Dependabot. No tooling was installed or configured.

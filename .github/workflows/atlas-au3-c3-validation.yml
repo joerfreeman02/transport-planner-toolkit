@@ -17,6 +17,7 @@ on:
       - docs/atlas/AU-3-C4-ARTIFACT-IDENTITY-AND-RECOVERY-ASSURANCE.md
       - docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json
       - docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json
+      - docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json
 
 permissions:
   actions: read
@@ -174,7 +175,7 @@ jobs:
           retention-days: 90
 
   pinned-historical-source-integrity:
-    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') }}
+    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -415,6 +416,108 @@ jobs:
           print(json.dumps({'restoredReservationContent':'verified','nationalReplayAuthorized':False,'consumesAuthorization':False},sort_keys=True))
           PY
 
+  c4-rest-admission-rehearsal:
+    needs: [provisioned-storage-preflight, exact-sha-regression, pinned-historical-source-integrity]
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-ADMISSION-REHEARSAL]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify retained reservation artifact metadata by exact ID
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15825491457" > "$RUNNER_TEMP/c4-historical-artifact.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47301404851" > "$RUNNER_TEMP/c4-historical-run.json"
+          PYTHONPATH=tools/atlas-bus-data python - <<'PY'
+          import json,os
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-historical-artifact.json').read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-historical-run.json').read_text())
+          print(json.dumps(verify_artifact_identity(artifact,run,expected_id='15825491457',
+            expected_name='atlas-au3-c4-replacement-reservation-47301404851',
+            expected_digest='sha256:c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f',
+            expected_run_id='47301404851',expected_commit_sha='a2af14e3a3fe4ba107ebf3edbc405710fab52c01',
+            expected_branch='codex/atlas-auto-updater-au3-c3-20261130',expected_repository=os.environ['GITHUB_REPOSITORY'],
+            expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],expected_attempt='1'),sort_keys=True))
+          PY
+      - name: Retrieve the same retained artifact through the REST download endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api_url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15825491457/zip"
+          zip_path="$RUNNER_TEMP/c4-historical-reservation.zip"
+          headers="$RUNNER_TEMP/c4-historical-reservation.headers"
+          downloaded=false
+          for attempt in 1 2 3 4; do
+            rm -f "$zip_path" "$headers"
+            set +e
+            status=$(curl --silent --show-error --dump-header "$headers" --output "$zip_path" --write-out '%{http_code}' \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' "$api_url" 2>"$RUNNER_TEMP/c4-curl-error.txt")
+            curl_status=$?
+            set -e
+            retry=false
+            if [ "$curl_status" -ne 0 ]; then
+              retry=true
+              echo "Read-only artifact request had a transient transport error (attempt $attempt/4)."
+            elif [ "$status" = '301' ] || [ "$status" = '302' ] || [ "$status" = '303' ] || [ "$status" = '307' ] || [ "$status" = '308' ]; then
+              location=$(awk 'tolower($1)=="location:" { $1=""; sub(/^ /,""); sub(/\r$/,""); print; exit }' "$headers")
+              if [ -z "$location" ]; then echo 'Artifact REST response omitted its download location.'; exit 1; fi
+              set +e
+              final_status=$(curl --silent --show-error --output "$zip_path" --write-out '%{http_code}' "$location" 2>"$RUNNER_TEMP/c4-curl-error.txt")
+              curl_status=$?
+              set -e
+              if [ "$curl_status" -eq 0 ] && [ "$final_status" = '200' ]; then downloaded=true; break; fi
+              if [ "$curl_status" -ne 0 ]; then retry=true; else status="$final_status"; fi
+            elif [ "$status" = '200' ]; then
+              downloaded=true
+              break
+            fi
+            if [ "$retry" = true ] || [ "$status" = '408' ] || [ "$status" = '429' ] || [ "$status" = '500' ] || [ "$status" = '502' ] || [ "$status" = '503' ] || [ "$status" = '504' ]; then
+              if [ "$attempt" -lt 4 ]; then sleep "$attempt"; continue; fi
+              echo 'Artifact REST retrieval exhausted four bounded attempts.'
+              exit 1
+            fi
+            echo "Artifact REST retrieval stopped on non-transient HTTP status $status."
+            exit 1
+          done
+          test "$downloaded" = true
+          actual_sha=$(sha256sum "$zip_path" | cut -d' ' -f1)
+          test "$actual_sha" = 'c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f'
+          unzip -tq "$zip_path"
+          test "$(unzip -Z1 "$zip_path")" = 'c4-replacement-reservation.json'
+          unzip -p "$zip_path" c4-replacement-reservation.json > "$RUNNER_TEMP/c4-historical-reservation.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          value=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-historical-reservation.json').read_text())
+          expected={
+            'authorizationId':'AU-3-C4-REPLACEMENT-2026-12-04-01','state':'CONSUMED_SINGLE_USE',
+            'replacementRunId':'47301404851','replacementAttempt':'1',
+            'replacementCommitSha':'a2af14e3a3fe4ba107ebf3edbc405710fab52c01',
+            'expectedParentSha':'0c81a9cb194840dafbc0e6f61cd9516513c70f6b',
+            'integrationRunId':'47299884265','integrationCommitSha':'0c81a9cb194840dafbc0e6f61cd9516513c70f6b',
+            'originalReservationArtifactId':'15491061602','originalRunId':'46652126883',
+            'previousC4AuthorizationId':'AU-3-C4-REPLACEMENT-2026-12-01-01','previousC4RunId':'46676153059',
+            'sourceWorkflowRunId':'45980750752','primaryArtifactId':'15189771956',
+            'primaryArtifactDigest':'sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c',
+            'tndsArtifactId':'15191935225','tndsArtifactDigest':'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d',
+            'nationalReplayAuthorized':True}
+          for key,expected_value in expected.items():
+            if value.get(key)!=expected_value: raise SystemExit(f'Retained reservation content mismatch: {key}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+            out.write('## C4 historical reservation REST rehearsal\n\nPASS — exact artifact ID `15825491457`, SHA-256 `c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f`, archive entry and closed single-use reservation content verified. This review-only job did not authorize or start national preparation.\n')
+          PY
+
   c3-national-replay-reservation:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity]
     if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C3-CONTROLLED-REPLAY]') && contains(github.event.head_commit.message, '[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]')
@@ -634,108 +737,57 @@ jobs:
 
   c4-replacement-reservation:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
       group: atlas-au3-c4-single-replacement-reservation
       cancel-in-progress: false
     permissions:
-      actions: write
+      actions: read
       contents: read
-    outputs:
-      reservation_id: ${{ steps.reservation.outputs.artifact-id }}
-      reservation_digest: ${{ steps.reservation.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - name: Fetch closed-attempt and exact integration evidence
+      - name: Fetch closed-attempt, recovered artifact, and REST rehearsal evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json
+          test -f docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15491061602" > "$RUNNER_TEMP/c4-original-reservation.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46652126883" > "$RUNNER_TEMP/c4-original-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46652126883/jobs?per_page=100" > "$RUNNER_TEMP/c4-original-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676153059" > "$RUNNER_TEMP/c4-previous-c4-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676153059/jobs?per_page=100" > "$RUNNER_TEMP/c4-previous-c4-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676153059/artifacts?per_page=100" > "$RUNNER_TEMP/c4-previous-c4-artifacts.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47301404851" > "$RUNNER_TEMP/c4-recovered-attempt-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47301404851/jobs?per_page=100" > "$RUNNER_TEMP/c4-recovered-attempt-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15825491457" > "$RUNNER_TEMP/c4-recovered-attempt-artifact.json"
           python - <<'PY'
           import json
           from pathlib import Path
-          manifest=json.loads(Path('docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json').read_text())
-          run_id=manifest.get('integrationRunId')
-          if not isinstance(run_id,str) or not run_id.isdigit(): raise SystemExit('C4 manifest integration run identity is invalid.')
-          Path('integration-run-id.txt').write_text(run_id)
+          manifest=json.loads(Path('docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json').read_text())
+          run_id=manifest.get('rehearsalRunId')
+          if not isinstance(run_id,str) or not run_id.isdigit(): raise SystemExit('C4 REST rehearsal run identity is invalid.')
+          Path('rest-rehearsal-run-id.txt').write_text(run_id)
           PY
-          integration_run=$(cat integration-run-id.txt)
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$integration_run" > "$RUNNER_TEMP/c4-integration-run.json"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$integration_run/jobs?per_page=100" > "$RUNNER_TEMP/c4-integration-jobs.json"
-      - name: Create immutable replacement reservation bound to this workflow run
+          rehearsal_run=$(cat rest-rehearsal-run-id.txt)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rehearsal_run" > "$RUNNER_TEMP/c4-rest-rehearsal-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rehearsal_run/jobs?per_page=100" > "$RUNNER_TEMP/c4-rest-rehearsal-jobs.json"
+      - name: Validate and consume one exact REST-admission authorization
+        id: admission
         env:
           EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
-          python tools/atlas-bus-data/create_au3_c4_reservation.py --mode national --manifest docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json --evidence-root "$RUNNER_TEMP" --output c4-replacement-reservation.json
-      - uses: actions/upload-artifact@v4
-        id: reservation
-        with:
-          name: atlas-au3-c4-replacement-reservation-${{ github.run_id }}
-          path: c4-replacement-reservation.json
-          if-no-files-found: error
-          overwrite: false
-          retention-days: 90
-      - name: Verify replacement reservation archive and API identity
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESERVATION_ID: ${{ steps.reservation.outputs.artifact-id }}
-          RESERVATION_DIGEST: ${{ steps.reservation.outputs.artifact-digest }}
-          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RESERVATION_ID" > "$RUNNER_TEMP/c4-reservation-api.json"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/c4-reservation-run.json"
-          PYTHONPATH=tools/atlas-bus-data python - <<'PY'
-          import json,os
-          from pathlib import Path
-          from artifact_identity import verify_artifact_identity
-          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-reservation-api.json').read_text())
-          run=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-reservation-run.json').read_text())
-          print(json.dumps(verify_artifact_identity(artifact,run,expected_id=os.environ['RESERVATION_ID'],
-            expected_name='atlas-au3-c4-replacement-reservation-'+os.environ['GITHUB_RUN_ID'],expected_digest=os.environ['RESERVATION_DIGEST'],
-            expected_run_id=os.environ['GITHUB_RUN_ID'],expected_commit_sha=os.environ['GITHUB_SHA'],expected_branch=os.environ['GITHUB_REF_NAME'],
-            expected_repository=os.environ['GITHUB_REPOSITORY'],expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],
-            expected_attempt=os.environ['GITHUB_RUN_ATTEMPT']),sort_keys=True))
-          PY
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ steps.reservation.outputs.artifact-id }}
-          run-id: ${{ github.run_id }}
-          repository: ${{ github.repository }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/c4-durable-reservation
-      - name: Verify restored single-use reservation content before replay
-        env:
-          RESERVATION_ROOT: ${{ runner.temp }}/c4-durable-reservation
-          AUTHORIZATION_ID: AU-3-C4-REPLACEMENT-2026-12-04-01
-        run: |
-          RESERVATION_FILE="$(find "$RESERVATION_ROOT" -type f -name c4-replacement-reservation.json -print -quit)"
-          test -n "$RESERVATION_FILE"
-          export RESERVATION_FILE
-          python - <<'PY'
-          import json,os
-          from pathlib import Path
-          value=json.loads(Path(os.environ['RESERVATION_FILE']).read_text())
-          expected={'authorizationId':os.environ['AUTHORIZATION_ID'],'state':'CONSUMED_SINGLE_USE',
-            'replacementRunId':os.environ['GITHUB_RUN_ID'],'replacementAttempt':os.environ['GITHUB_RUN_ATTEMPT'],
-            'replacementCommitSha':os.environ['GITHUB_SHA'],'nationalReplayAuthorized':True}
-          if any(value.get(key)!=item for key,item in expected.items()):
-              raise SystemExit('Durably restored reservation does not bind this exact single-use run.')
-          PY
+          python tools/atlas-bus-data/create_au3_c4_reservation.py --mode national --manifest docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json --evidence-root "$RUNNER_TEMP" --output "$RUNNER_TEMP/c4-admission-consumption.json"
+          cat "$RUNNER_TEMP/c4-admission-consumption.json" >> "$GITHUB_STEP_SUMMARY"
+          echo 'No new reservation artifact is required or downloaded; the committed consumed-single-use manifest and this exact workflow run are the durable admission record.' >> "$GITHUB_STEP_SUMMARY"
 
   c4-national-historical-replay:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, c4-replacement-reservation]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
     uses: ./.github/workflows/atlas-bus-beta-candidate.yml
     with:
       mode: compose
@@ -750,7 +802,7 @@ jobs:
 
   c4-national-independent-restore:
     needs: [c4-replacement-reservation, c4-national-historical-replay]
-    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]') && needs.c4-national-historical-replay.result != 'skipped'
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]') && needs.c4-national-historical-replay.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -763,15 +815,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Locate exact C4 reservation and national checkpoint artifacts
+      - name: Locate exact national checkpoint artifacts
         id: artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
-          RESERVATION_ID: ${{ needs.c4-replacement-reservation.outputs.reservation_id }}
-          RESERVATION_DIGEST: ${{ needs.c4-replacement-reservation.outputs.reservation_digest }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RESERVATION_ID" > "$RUNNER_TEMP/c4-reservation-api.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/c4-producer-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/c4-national-artifacts.json"
           python - <<'PY'
@@ -780,10 +829,6 @@ jobs:
           sys.path.insert(0,'tools/atlas-bus-data')
           from artifact_identity import verify_artifact_identity
           run_id=os.environ['GITHUB_RUN_ID']; run=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-producer-run.json').read_text())
-          reservation=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-reservation-api.json').read_text())
-          verify_artifact_identity(reservation,run,expected_id=os.environ['RESERVATION_ID'],expected_name='atlas-au3-c4-replacement-reservation-'+run_id,
-            expected_digest=os.environ['RESERVATION_DIGEST'],expected_run_id=run_id,expected_commit_sha=os.environ['GITHUB_SHA'],expected_branch=os.environ['GITHUB_REF_NAME'],
-            expected_repository=os.environ['GITHUB_REPOSITORY'],expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],expected_attempt=os.environ['GITHUB_RUN_ATTEMPT'])
           rows=json.loads(Path(os.environ['RUNNER_TEMP'],'c4-national-artifacts.json').read_text()).get('artifacts',[])
           expected={'b0':f'atlas-au3-c3-b0-national-{run_id}','b':f'atlas-au3-c1-national-prepared-{run_id}'}
           found={key:[row for row in rows if row.get('name')==name] for key,name in expected.items()}
@@ -800,44 +845,24 @@ jobs:
           PY
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.c4-replacement-reservation.outputs.reservation_id }}
-          run-id: ${{ github.run_id }}
-          repository: ${{ github.repository }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/restored-c4-reservation
-      - uses: actions/download-artifact@v4
-        with:
           artifact-ids: ${{ steps.artifacts.outputs.b0_id }}
           run-id: ${{ github.run_id }}
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/restored-c4-b0
-      - name: Verify independently restored reservation and B0 content
+      - name: Verify independently restored national checkpoints
         env:
-          RESERVATION_ROOT: ${{ runner.temp }}/restored-c4-reservation
-          RESERVATION_ID: ${{ needs.c4-replacement-reservation.outputs.reservation_id }}
           B0_ARTIFACT_ROOT: ${{ runner.temp }}/restored-c4-b0
           B0_ID: ${{ steps.artifacts.outputs.b0_id }}
           B0_DIGEST: ${{ steps.artifacts.outputs.b0_digest }}
         run: |
-          RESERVATION_FILE="$(find "$RESERVATION_ROOT" -type f -name c4-replacement-reservation.json -print -quit)"
-          test -n "$RESERVATION_FILE"
-          export RESERVATION_FILE
           B0_MANIFEST="$(find "$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest.json -print -quit)"
           test -n "$B0_MANIFEST"
           B0_ROOT="$(dirname "$B0_MANIFEST")/content"
           test -d "$B0_ROOT"
           python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B0_ROOT" --manifest "$B0_MANIFEST" --stage B0_PRE_NPTG --expected-run-id "$GITHUB_RUN_ID" --expected-commit-sha "$GITHUB_SHA"
-          python - <<'PY'
-          import json,os
-          from pathlib import Path
-          reservation=json.loads(Path(os.environ['RESERVATION_FILE']).read_text())
-          if (reservation.get('state')!='CONSUMED_SINGLE_USE' or reservation.get('nationalReplayAuthorized') is not True
-              or reservation.get('replacementRunId')!=os.environ['GITHUB_RUN_ID'] or reservation.get('replacementCommitSha')!=os.environ['GITHUB_SHA']):
-              raise SystemExit('Independently restored C4 reservation does not bind this one replacement attempt.')
-          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
-              out.write(f"## C4 replacement checkpoint recovery\n\nPASS — consumed reservation `{os.environ['RESERVATION_ID']}` independently restored; B0 artifact `{os.environ['B0_ID']}` archive `{os.environ['B0_DIGEST']}` restored and full checkpoint content verified for run `{os.environ['GITHUB_RUN_ID']}`, attempt `{os.environ['GITHUB_RUN_ATTEMPT']}`, commit `{os.environ['GITHUB_SHA']}`.\n")
-          PY
+          echo "## C4 replacement checkpoint recovery" >> "$GITHUB_STEP_SUMMARY"
+          echo "PASS — B0 artifact \`${{ steps.artifacts.outputs.b0_id }}\` archive \`${{ steps.artifacts.outputs.b0_digest }}\` restored and full checkpoint content verified for run \`$GITHUB_RUN_ID\`, attempt \`$GITHUB_RUN_ATTEMPT\`, commit \`$GITHUB_SHA\`. The consumed single-use admission record is the commit-bound manifest and this workflow run's durable validation summary." >> "$GITHUB_STEP_SUMMARY"
       - name: Restore and verify B checkpoint when retained
         if: steps.artifacts.outputs.b_id != ''
         uses: actions/download-artifact@v4

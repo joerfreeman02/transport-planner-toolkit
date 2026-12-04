@@ -21,6 +21,13 @@ PREVIOUS_C4_RUN_ID = "46676153059"
 PREVIOUS_C4_COMMIT_SHA = "8e658bf1bae227c9e41443d01002e09173f44425"
 REPLACEMENT_MARKER = "[AU-3-C4-FRIDAY-REPLAY-APPROVED]"
 REPLAY_MARKER = "[AU-3-C4-CONTROLLED-REPLAY]"
+REST_REHEARSAL_MARKER = "[AU-3-C4-REST-ADMISSION-REHEARSAL]"
+REST_REPLACEMENT_MARKER = "[AU-3-C4-REST-REPLAY-APPROVED]"
+REST_AUTHORIZATION_ID = "AU-3-C4-REST-REPLACEMENT-2026-12-04-02"
+REST_REHEARSAL_ARTIFACT_ID = "15825491457"
+REST_REHEARSAL_ARTIFACT_DIGEST = "sha256:c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f"
+FAILED_AUTHORIZED_ATTEMPT_RUN_ID = "47301404851"
+FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA = "a2af14e3a3fe4ba107ebf3edbc405710fab52c01"
 
 _REQUIRED_INTEGRATION_JOBS = {
     "exact-sha-regression", "provisioned-storage-preflight", "pinned-historical-source-integrity",
@@ -182,4 +189,142 @@ def validate_replacement_authorization(
         "originalRunId": ORIGINAL_RUN_ID,
         "previousC4AuthorizationId": PREVIOUS_C4_AUTHORIZATION_ID,
         "previousC4RunId": PREVIOUS_C4_RUN_ID,
+    }
+
+
+def validate_rest_admission_authorization(
+    manifest: Mapping[str, object], *, commit_message: str, current_branch: str,
+    current_commit_sha: str, commit_parent_sha: str, event_before_sha: str,
+    run_attempt: object, repository_id: object, rehearsal_run: Mapping[str, object],
+    rehearsal_jobs: Sequence[Mapping[str, object]], original_run: Mapping[str, object],
+    original_jobs: Sequence[Mapping[str, object]], original_reservation_artifact: Mapping[str, object],
+    previous_c4_run: Mapping[str, object], previous_c4_jobs: Sequence[Mapping[str, object]],
+    previous_c4_artifacts: Mapping[str, object], recovered_attempt_run: Mapping[str, object],
+    recovered_attempt_jobs: Sequence[Mapping[str, object]], recovered_attempt_artifact: Mapping[str, object],
+) -> dict[str, object]:
+    """Admit one new run from a REST-verified historical artifact and fresh approval."""
+    required = {
+        "schema", "authorizationId", "state", "branch", "expectedParentSha", "rehearsalRunId",
+        "rehearsalCommitSha", "recoveredArtifactId", "recoveredArtifactDigest", "recoveredArtifactRunId",
+        "recoveredArtifactCommitSha", "priorAuthorizationId", "priorAttemptRunId", "priorAttemptCommitSha",
+        "priorAttemptOutcome", "originalRunId", "originalCommitSha", "originalReservationArtifactId",
+        "originalReservationDigest", "sourceWorkflowRunId", "primaryArtifactId", "primaryArtifactDigest",
+        "tndsArtifactId", "tndsArtifactDigest", "approval", "admissionDecision",
+    }
+    if not isinstance(manifest, Mapping) or set(manifest) != required:
+        raise ValueError("REST C4 authorization manifest has missing or unexpected fields.")
+    if (manifest.get("schema") != "atlas-au3-c4-rest-admission-authorization-v1"
+            or manifest.get("authorizationId") != REST_AUTHORIZATION_ID
+            or manifest.get("state") != "CONSUMED_SINGLE_USE"
+            or manifest.get("approval") != "Technical Director and Product Owner Friday delivery recovery instruction dated 2026-12-04"):
+        raise ValueError("New REST-admission approval identity is missing or unexpected.")
+    if manifest.get("admissionDecision") != "one exact national historical execution; existing free infrastructure only; no rerun or further attempt authorized":
+        raise ValueError("REST C4 admission decision overstates or changes the approved risk.")
+    fixed = {
+        "branch": BRANCH,
+        "priorAuthorizationId": "AU-3-C4-REPLACEMENT-2026-12-04-01",
+        "priorAttemptRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
+        "priorAttemptCommitSha": FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
+        "priorAttemptOutcome": "reservation uploaded and API-verified; immediate actions/download-artifact restore returned Not Found; replay skipped",
+        "originalRunId": ORIGINAL_RUN_ID,
+        "originalCommitSha": ORIGINAL_COMMIT_SHA,
+        "originalReservationArtifactId": ORIGINAL_RESERVATION_ID,
+        "originalReservationDigest": ORIGINAL_RESERVATION_DIGEST,
+        "sourceWorkflowRunId": "45980750752",
+        "primaryArtifactId": PRIMARY_SOURCE_ID,
+        "primaryArtifactDigest": PRIMARY_SOURCE_DIGEST,
+        "tndsArtifactId": TNDS_SOURCE_ID,
+        "tndsArtifactDigest": TNDS_SOURCE_DIGEST,
+        "recoveredArtifactId": REST_REHEARSAL_ARTIFACT_ID,
+        "recoveredArtifactDigest": REST_REHEARSAL_ARTIFACT_DIGEST,
+        "recoveredArtifactRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
+        "recoveredArtifactCommitSha": FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
+    }
+    for key, expected in fixed.items():
+        if manifest.get(key) != expected:
+            raise ValueError(f"REST C4 manifest has incorrect preserved lineage: {key}.")
+    for key in ("recoveredArtifactDigest", "originalReservationDigest", "primaryArtifactDigest", "tndsArtifactDigest"):
+        normalize_sha256(manifest.get(key), field=key)
+
+    if current_branch != BRANCH or manifest.get("branch") != BRANCH:
+        raise ValueError("REST C4 execution is outside the approved branch.")
+    if str(run_attempt) != "1":
+        raise ValueError("REST C4 execution is restricted to workflow attempt 1.")
+    parent = str(manifest.get("expectedParentSha") or "")
+    if (not parent or parent != commit_parent_sha or parent != event_before_sha
+            or manifest.get("rehearsalCommitSha") != parent):
+        raise ValueError("REST C4 single-use parent does not match the review rehearsal and pushed event.")
+    if not current_commit_sha or current_commit_sha == parent:
+        raise ValueError("REST C4 execution commit identity is invalid.")
+    if REST_REPLACEMENT_MARKER not in commit_message or REPLAY_MARKER not in commit_message:
+        raise ValueError("New REST-specific Product Owner approval markers are missing.")
+    forbidden = (REPLACEMENT_MARKER, REST_REHEARSAL_MARKER,
+                 "[AU-3-C3-CONTROLLED-REPLAY]", "[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]")
+    if any(marker in commit_message for marker in forbidden):
+        raise ValueError("A closed or rehearsal marker cannot authorize the national execution.")
+
+    repo_id = str(repository_id)
+    rehearsal_run_id = str(manifest.get("rehearsalRunId") or "")
+    if not rehearsal_run_id or not _successful_run(
+        rehearsal_run, run_id=rehearsal_run_id, sha=parent, branch=BRANCH,
+        repo=REPOSITORY, repo_id=repo_id, attempt="1",
+    ):
+        raise ValueError("The exact-head REST artifact rehearsal run did not succeed on the single-use parent.")
+    required_jobs = {"exact-sha-regression", "provisioned-storage-preflight",
+                     "pinned-historical-source-integrity", "c4-rest-admission-rehearsal"}
+    if any(_job_conclusions(rehearsal_jobs).get(name) != "success" for name in required_jobs):
+        raise ValueError("REST artifact rehearsal or required source/regression gates did not pass.")
+
+    def check_run(run: Mapping[str, object], *, run_id: str, sha: str, conclusion: str, label: str) -> None:
+        repo = run.get("repository")
+        if (str(run.get("id")) != run_id or run.get("head_sha") != sha or run.get("head_branch") != BRANCH
+                or run.get("status") != "completed" or run.get("conclusion") != conclusion
+                or str(run.get("run_attempt")) != "1" or not isinstance(repo, Mapping)
+                or repo.get("full_name") != REPOSITORY or str(repo.get("id")) != repo_id):
+            raise ValueError(f"{label} workflow identity or terminal outcome is not confirmed.")
+
+    check_run(original_run, run_id=ORIGINAL_RUN_ID, sha=ORIGINAL_COMMIT_SHA, conclusion="failure", label="Original C3")
+    original_outcomes = _job_conclusions(original_jobs)
+    if (original_outcomes.get("c3-national-replay-reservation") != "failure"
+            or original_outcomes.get("c3-national-historical-replay") != "skipped"
+            or original_outcomes.get("c3-national-independent-restore") != "skipped"):
+        raise ValueError("Original C3 attempt is not confirmed closed before national preparation.")
+    verify_artifact_identity(original_reservation_artifact, original_run,
+        expected_id=ORIGINAL_RESERVATION_ID, expected_name=ORIGINAL_RESERVATION_NAME,
+        expected_digest=ORIGINAL_RESERVATION_DIGEST, expected_run_id=ORIGINAL_RUN_ID,
+        expected_commit_sha=ORIGINAL_COMMIT_SHA, expected_branch=BRANCH,
+        expected_repository=REPOSITORY, expected_repository_id=repo_id, expected_attempt="1")
+
+    check_run(previous_c4_run, run_id=PREVIOUS_C4_RUN_ID, sha=PREVIOUS_C4_COMMIT_SHA,
+        conclusion="failure", label="1 December C4")
+    previous_outcomes = _job_conclusions(previous_c4_jobs)
+    if (previous_outcomes.get("c4-replacement-reservation") != "failure"
+            or previous_outcomes.get("c4-national-historical-replay") != "skipped"
+            or previous_outcomes.get("c4-national-independent-restore") != "skipped"):
+        raise ValueError("1 December C4 authorization is not confirmed closed.")
+    prior_artifacts = previous_c4_artifacts.get("artifacts")
+    if not isinstance(prior_artifacts, list) or any(
+        isinstance(item, Mapping) and str(item.get("name", "")).startswith("atlas-au3-c4-replacement-reservation-")
+        for item in prior_artifacts
+    ):
+        raise ValueError("1 December C4 attempt unexpectedly has a replacement reservation artifact.")
+
+    check_run(recovered_attempt_run, run_id=FAILED_AUTHORIZED_ATTEMPT_RUN_ID, sha=FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
+        conclusion="failure", label="Closed 4 December C4 attempt")
+    failed_outcomes = _job_conclusions(recovered_attempt_jobs)
+    if (failed_outcomes.get("c4-replacement-reservation") != "failure"
+            or failed_outcomes.get("c4-national-historical-replay") != "skipped"
+            or failed_outcomes.get("c4-national-independent-restore") != "skipped"):
+        raise ValueError("Closed 4 December C4 attempt is not confirmed without replay.")
+    verify_artifact_identity(recovered_attempt_artifact, recovered_attempt_run,
+        expected_id=REST_REHEARSAL_ARTIFACT_ID,
+        expected_name="atlas-au3-c4-replacement-reservation-" + FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
+        expected_digest=REST_REHEARSAL_ARTIFACT_DIGEST,
+        expected_run_id=FAILED_AUTHORIZED_ATTEMPT_RUN_ID, expected_commit_sha=FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
+        expected_branch=BRANCH, expected_repository=REPOSITORY,
+        expected_repository_id=repo_id, expected_attempt="1")
+    return {
+        "authorizationId": REST_AUTHORIZATION_ID, "singleUseParentSha": parent,
+        "rehearsalRunId": rehearsal_run_id, "historicalArtifactId": REST_REHEARSAL_ARTIFACT_ID,
+        "closedAttemptRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID, "nationalReplayAuthorized": True,
     }

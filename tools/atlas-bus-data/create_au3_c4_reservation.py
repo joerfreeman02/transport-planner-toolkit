@@ -9,10 +9,14 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
-from au3_c4_replacement import BRANCH, REPLAY_MARKER, REPLACEMENT_MARKER, REPOSITORY, validate_replacement_authorization
+from au3_c4_replacement import (
+    BRANCH, REPLAY_MARKER, REPLACEMENT_MARKER, REPOSITORY,
+    validate_replacement_authorization, validate_rest_admission_authorization,
+)
 
 INTEGRATION_MARKER = "[AU-3-C4-RESERVATION-INTEGRATION]"
 AUTHORIZATION_PATH = "docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json"
+REST_AUTHORIZATION_PATH = "docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json"
 
 
 def _workflow_context(environ: Mapping[str, str]) -> tuple[dict[str, object], str, str, str]:
@@ -69,6 +73,43 @@ def create_reservation(mode: str, *, environ: Mapping[str, str], evidence_root: 
     evidence = lambda name: json.loads((evidence_root / name).read_text(encoding="utf-8"))
     jobs = lambda name: evidence(name).get("jobs", [])
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("schema") == "atlas-au3-c4-rest-admission-authorization-v1":
+        result = validate_rest_admission_authorization(
+            manifest,
+            commit_message=message,
+            current_branch=branch,
+            current_commit_sha=current_sha,
+            commit_parent_sha=parent,
+            event_before_sha=before,
+            run_attempt=attempt,
+            repository_id=environ["EXPECTED_REPOSITORY_ID"],
+            rehearsal_run=evidence("c4-rest-rehearsal-run.json"),
+            rehearsal_jobs=jobs("c4-rest-rehearsal-jobs.json"),
+            original_run=evidence("c4-original-run.json"),
+            original_jobs=jobs("c4-original-jobs.json"),
+            original_reservation_artifact=evidence("c4-original-reservation.json"),
+            previous_c4_run=evidence("c4-previous-c4-run.json"),
+            previous_c4_jobs=jobs("c4-previous-c4-jobs.json"),
+            previous_c4_artifacts=evidence("c4-previous-c4-artifacts.json"),
+            recovered_attempt_run=evidence("c4-recovered-attempt-run.json"),
+            recovered_attempt_jobs=jobs("c4-recovered-attempt-jobs.json"),
+            recovered_attempt_artifact=evidence("c4-recovered-attempt-artifact.json"),
+        )
+        return {
+            "schema": "atlas-au3-c4-rest-admission-consumption-v1",
+            "authorizationId": result["authorizationId"],
+            "state": "CONSUMED_SINGLE_USE",
+            "branch": branch,
+            "executionRunId": run_id,
+            "executionAttempt": attempt,
+            "executionCommitSha": current_sha,
+            "expectedParentSha": before,
+            "restAdmissionRunId": result["rehearsalRunId"],
+            "historicalArtifactId": result["historicalArtifactId"],
+            "historicalArtifactDigest": manifest["recoveredArtifactDigest"],
+            "nationalReplayAuthorized": True,
+            "noRetryAuthorized": True,
+        }
     result = validate_replacement_authorization(
         manifest,
         commit_message=message,
@@ -116,11 +157,12 @@ def main() -> int:
     parser.add_argument("--mode", choices=("rehearsal", "national"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--evidence-root", type=Path, default=Path(os.environ.get("RUNNER_TEMP", ".")))
-    parser.add_argument("--manifest", type=Path, default=Path(AUTHORIZATION_PATH))
+    parser.add_argument("--manifest", type=Path, default=None)
     args = parser.parse_args()
     try:
+        manifest_path = args.manifest or Path(REST_AUTHORIZATION_PATH if args.mode == "national" else AUTHORIZATION_PATH)
         payload = create_reservation(args.mode, environ=os.environ, evidence_root=args.evidence_root,
-                                     manifest_path=args.manifest)
+                                     manifest_path=manifest_path)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         print(json.dumps({"reservation": payload, "output": str(args.output)}, sort_keys=True))

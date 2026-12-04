@@ -264,7 +264,6 @@ jobs:
       - name: Execute immutable Run 75, candidate source qualification, Browser Word map, and source tests
         env:
           ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
-          ATLAS_TEST_TFL_IBUS_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/tfl-ibus
           PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
         run: |
           INDEX_RELATIVE=$(python -c "import json; from pathlib import Path; print(json.loads(Path('candidate-site/atlas/data/tfl-ibus/manifest.json').read_text())['indexPath'])")

@@ -311,3 +311,31 @@ UK-SPEC opportunities: **A** explain Python module resolution, digest normalizat
 - **Renovate:** deferred in favour of Dependabot.
 
 No tooling was installed or configured.
+
+## Independent Technical Director evidence and checkpoint continuation authorization — 4 December 2026
+
+The Technical Director independently retrieved and verified the partial capacity report for artifact `15837813216` from national run `47318198836`, archive SHA-256 `sha256:850cc3b30ed89c7d73054a949c516c49f436bc3bf4669984ad7d682c43881090`. Its measured historical pre-iBus values are:
+
+| Measurement | Verified bytes |
+|---|---:|
+| Prepared Bus | 254,871,118 |
+| Independent NPTG | 1,301,242 |
+| Combined Bus/NPTG | 256,172,360 |
+| Prepared TNDS | 3,467,567,444 |
+| Largest Bus payload | 23,699,514 |
+| Largest TNDS file | 13,401,289 |
+| Runner available disk at measurement | 73,513,553,920 |
+
+Proposed inactive Bank A projected footprints were A1 `813,161,061`, A2 `773,795,665`, A3 `707,619,811`, A4 `482,795,374`, and A5 `748,800,689` bytes. Each is below the 900,000,000-byte root limit. These are partial pre-iBus historical results and do not replace the full candidate capacity gate.
+
+The exact protected PR #56 head is `12b2c1425cdf61ba997e9206ce6ffb078f3859a9`; older handover references to another head are stale. PR #56 remains open, draft and unmerged, and frozen `main` remains `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`.
+
+The Technical Director inspected the actual failed candidate job `144992015350` and confirmed the exact error: `iBus operator-index build failed: Pattern 5329 references Stop_Point_Idx '25963' without a NaPTAN mapping.` This establishes the cause as the known optional-field source limitation for Service 166 / pattern 5329 / sequence 52 / “Hail & Ride Rose Bushes” / LBSL HC880 / SMS 48035. The official source permits NaPTAN to be absent. No mapping may be inferred from the name, LBSL, SMS or coordinates. This supersedes the previous uncertainty about the cause of the 4 December build failure.
+
+The Product Owner authorized a new bounded continuation from the verified B checkpoint. This is not a replay reservation or a national preparation retry. Restore B artifact `15839250365` from run `47318198836`, verify GitHub artifact identity plus the full checkpoint inventory and pinned source lineage, keep B unchanged, derive a review candidate at the corrective application descendant, and retrieve only bounded official TfL iBus sources if needed. Do not reacquire BODS/TNDS or rematerialize NPTG. Do not change Bank B, routing, publication or production eligibility.
+
+## ADR-018 isolated implementation handover — 4 December 2026
+
+ADR-018 records the generic review-candidate implementation and retains pending production acceptance. The builder preserves full ordered source stop references, scopes missing optional NaPTAN mappings to individual patterns, records completeness counts and hashes, and continues to reject missing rows, corrupt sequence structure, conflicting mappings and invalid archives. Runtime qualification withholds an iBus-derived operator/complete-identity conclusion for a matched incomplete pattern, retains independently complete evidence, and surfaces the exact source/service/pattern/direction/stop limitation. The existing exact BODS/TNDS fallback contract is unchanged.
+
+The derived candidate must bind the unchanged B checkpoint producer separately from the new application commit/run, capture the fresh iBus version/validity/acquisition outcomes/object hashes, measure complete Bus+NPTG+iBus and five-root capacity, and remain explicitly ineligible for planner, publication and production. Full candidate capacity and runtime/browser/Word/map audit outcomes are recorded only after the authorized continuation completes.

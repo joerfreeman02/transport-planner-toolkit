@@ -56,6 +56,29 @@ class IbusSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no Contract_Line_No"):
             builder.collect_line_records(xml, "20261127", set(), all_service_lines=True)
 
+    def test_pattern_reference_inventory_preserves_order_and_optional_missing_naptan(self):
+        records = [
+            ET.fromstring('<Stop_In_Pattern aStop_Point_Idx="IDX-C"><Sequence_No>3</Sequence_No></Stop_In_Pattern>'),
+            ET.fromstring('<Stop_In_Pattern aStop_Point_Idx="IDX-B"><Sequence_No>2</Sequence_No></Stop_In_Pattern>'),
+            ET.fromstring('<Stop_In_Pattern aStop_Point_Idx="IDX-A"><Sequence_No>1</Sequence_No></Stop_In_Pattern>'),
+        ]
+        references = builder.ordered_pattern_references("5329", records, {"IDX-A": "NAP-A", "IDX-B": None, "IDX-C": None})
+        self.assertEqual([item["sequenceNo"] for item in references], [1, 2, 3])
+        self.assertEqual([item["stopPointIdx"] for item in references], ["IDX-A", "IDX-B", "IDX-C"])
+        self.assertEqual([item["mappingStatus"] for item in references], ["resolved", "missing-naptan-code", "missing-naptan-code"])
+        self.assertEqual([item["naptanCode"] for item in references], ["NAP-A", None, None])
+
+    def test_pattern_reference_inventory_rejects_missing_stop_records_and_corrupt_order(self):
+        missing_record = [ET.fromstring('<Stop_In_Pattern aStop_Point_Idx="NO-ROW"><Sequence_No>1</Sequence_No></Stop_In_Pattern>')]
+        with self.assertRaisesRegex(ValueError, "references missing Stop_Point_Idx"):
+            builder.ordered_pattern_references("p1", missing_record, {})
+        duplicate_sequence = [
+            ET.fromstring('<Stop_In_Pattern aStop_Point_Idx="A"><Sequence_No>1</Sequence_No></Stop_In_Pattern>'),
+            ET.fromstring('<Stop_In_Pattern aStop_Point_Idx="B"><Sequence_No>1</Sequence_No></Stop_In_Pattern>'),
+        ]
+        with self.assertRaisesRegex(ValueError, "invalid or duplicate Sequence_No"):
+            builder.ordered_pattern_references("p1", duplicate_sequence, {"A": "NAP-A", "B": "NAP-B"})
+
     def test_candidate_selection_requires_a_bound_snapshot_and_unique_lines(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "selection.json"

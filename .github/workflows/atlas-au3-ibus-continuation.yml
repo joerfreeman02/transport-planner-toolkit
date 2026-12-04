@@ -1,0 +1,300 @@
+name: ATLAS AU-3 iBus checkpoint continuation
+
+on:
+  push:
+    branches:
+      - codex/atlas-auto-updater-au3-c3-20261130
+    paths:
+      - .github/workflows/atlas-au3-ibus-continuation.yml
+      - src/atlas/adapters/authoritative-bus-timetable-adapter.mjs
+      - src/atlas/adapters/tfl-ibus-operator-adapter.mjs
+      - tools/atlas-review/build-tfl-ibus-operator-index.py
+      - tools/atlas-review/test_tfl_ibus_source.py
+      - tests/atlas/**
+      - docs/adr/ADR-018-tfl-ibus-partial-pattern-evidence-proposal.md
+      - docs/atlas/AU-3-C3-NPTG-CONTRACT-RECOVERY-HANDOVER.md
+      - docs/atlas/AU-3-C4-ARTIFACT-IDENTITY-AND-RECOVERY-ASSURANCE.md
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  continue-from-verified-b:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && contains(github.event.head_commit.message, '[AU-3-C4-B-CHECKPOINT-CONTINUATION]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      PYTHONPATH: ${{ github.workspace }}/tools/atlas-bus-data
+    steps:
+      - name: Check out the exact review-candidate application descendant
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install locked Browser and export audit dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install headless Chromium for candidate Browser verification
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Verify exact B artifact and national producer identities before restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_REPOSITORY_ID: ${{ github.repository_id }}
+          GH_TOKEN_REPOSITORY: ${{ github.repository }}
+          GH_EXPECTED_ARTIFACT_ID: '15839250365'
+          GH_EXPECTED_ARTIFACT_DIGEST: 'sha256:d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25'
+          GH_EXPECTED_RUN_ID: '47318198836'
+          GH_EXPECTED_COMMIT: '03ed509328466c222c9b48330ad5fe948b45ac32'
+          GH_EXPECTED_BRANCH: 'codex/atlas-auto-updater-au3-c3-20261130'
+          GH_EXPECTED_ATTEMPT: '1'
+        run: |
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/$GH_EXPECTED_ARTIFACT_ID" > "$RUNNER_TEMP/b-artifact.json"
+          gh api "repos/$GH_REPOSITORY/actions/runs/$GH_EXPECTED_RUN_ID" > "$RUNNER_TEMP/b-producer-run.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'b-artifact.json').read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'b-producer-run.json').read_text())
+          verified=verify_artifact_identity(artifact,run,
+            expected_id=os.environ['GH_EXPECTED_ARTIFACT_ID'],
+            expected_name='atlas-au3-c1-national-prepared-'+os.environ['GH_EXPECTED_RUN_ID'],
+            expected_digest=os.environ['GH_EXPECTED_ARTIFACT_DIGEST'],
+            expected_run_id=os.environ['GH_EXPECTED_RUN_ID'],
+            expected_commit_sha=os.environ['GH_EXPECTED_COMMIT'],
+            expected_branch=os.environ['GH_EXPECTED_BRANCH'],
+            expected_repository=os.environ['GH_REPOSITORY'],
+            expected_repository_id=os.environ['GH_REPOSITORY_ID'],
+            expected_attempt=os.environ['GH_EXPECTED_ATTEMPT'])
+          if run.get('conclusion') != 'failure' or run.get('run_attempt') != 1:
+              raise SystemExit('Expected the closed one-attempt historical producer run; refusing a different run state.')
+          print(json.dumps(verified,sort_keys=True))
+          PY
+
+      - name: Restore the unchanged national B checkpoint artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-c1-national-prepared-47318198836
+          run-id: 47318198836
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/restored-national-b
+      - name: Verify B manifest, complete inventory, hashes, source lineage and ineligible state
+        run: >-
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify
+          --content-root "$RUNNER_TEMP/restored-national-b/content"
+          --manifest "$RUNNER_TEMP/restored-national-b/checkpoint-manifest.json"
+          --stage B_NATIONAL_PREPARED
+          --expected-run-id 47318198836
+          --expected-commit-sha 03ed509328466c222c9b48330ad5fe948b45ac32
+
+      - name: Restore the existing read-only five-root and active-B preflight
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-au3-readonly-preflight-47318198836
+          run-id: 47318198836
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/au3-preflight
+      - name: Recheck active B and exact proposed five-root A without changing routing
+        env:
+          PREFLIGHT: ${{ runner.temp }}/au3-preflight/atlas-au3-readonly-preflight.json
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          evidence=json.loads(Path(os.environ['PREFLIGHT']).read_text())
+          expected={'A1':['SW'],'A2':['SE'],'A3':['EA','NW'],'A4':['NE','WM'],'A5':['EM','Y']}
+          banks=evidence.get('proposedBanks') or []
+          bank_a=next((bank for bank in banks if bank.get('id')=='A'),None)
+          actual={root.get('id'):sorted(root.get('regions',[])) for root in bank_a.get('roots',[])} if bank_a else {}
+          if evidence.get('ok') is not True or evidence.get('activeBank')!='B' or {key:sorted(value) for key,value in expected.items()} != actual:
+              raise SystemExit('Existing preflight does not prove active Bank B and the approved inactive five-root Bank A topology.')
+          Path(os.environ['RUNNER_TEMP'],'atlas-au3-active-bank.json').write_text(json.dumps({'datasets':{'tnds':{'activeBank':'B'}}}))
+          Path(os.environ['RUNNER_TEMP'],'atlas-au3-banks.json').write_text(json.dumps(banks))
+          print(json.dumps({'activeBank':evidence['activeBank'],'proposedBankA':actual},sort_keys=True))
+          PY
+
+      - name: Seed isolated candidate from current app and unchanged B data
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          mkdir -p candidate-site
+          cp -a atlas candidate-site/atlas
+          rm -rf candidate-site/atlas/data
+          mkdir -p candidate-site/atlas/data
+          cp -a "$RUNNER_TEMP/restored-national-b/content/atlas/data/." candidate-site/atlas/data/
+          cmp atlas/config/atlas-release.json "$RUNNER_TEMP/restored-national-b/content/atlas/config/atlas-release.json"
+      - name: Record checkpoint producer and derived application identities without rewriting history
+        env:
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_APPLICATION_SHA: ${{ github.sha }}
+          GH_CANDIDATE_RUN: ${{ github.run_id }}
+          GH_BRANCH: ${{ github.ref_name }}
+          GH_B_ARTIFACT_ID: '15839250365'
+          GH_B_ARTIFACT_DIGEST: 'sha256:d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25'
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          restored=Path(os.environ['RUNNER_TEMP'],'restored-national-b')
+          checkpoint=json.loads((restored/'checkpoint-manifest.json').read_text())
+          status=json.loads(Path('candidate-site/atlas/data/status/manifest.json').read_text())
+          release=json.loads(Path('candidate-site/atlas/config/atlas-release.json').read_text())
+          lineage={
+            'schema':'atlas-au3-b-checkpoint-derived-review-candidate-v1',
+            'checkpointArtifact':{'artifactId':os.environ['GH_B_ARTIFACT_ID'],'artifactDigest':os.environ['GH_B_ARTIFACT_DIGEST'],'artifactName':'atlas-au3-c1-national-prepared-47318198836','producerRunId':'47318198836','producerCommitSha':'03ed509328466c222c9b48330ad5fe948b45ac32','checkpointFingerprintSha256':checkpoint['fingerprintSha256']},
+            'checkpointProducer':checkpoint['producer'],
+            'historicalDataStatusIdentity':{'repositoryCommit':status.get('repositoryCommit'),'workflowRun':str(status.get('workflowRun')),'candidateGeneratedAt':status.get('candidateGeneratedAt')},
+            'derivedApplication':{'repository':os.environ['GH_REPOSITORY'],'branch':os.environ['GH_BRANCH'],'commitSha':os.environ['GH_APPLICATION_SHA'],'workflowRunId':os.environ['GH_CANDIDATE_RUN'],'version':release.get('version'),'build':release.get('build')},
+            'derivation':{'mode':'checkpoint-continuation','originalCheckpointModified':False,'bods':'restored from B; not reacquired','tnds':'restored from B; not reacquired','nptg':'restored from B; not rematerialized','bankRoutingChanged':False,'productionEligible':False}
+          }
+          if checkpoint.get('stage')!='B_NATIONAL_PREPARED' or status.get('repositoryCommit')!=checkpoint['producer']['commitSha'] or str(status.get('workflowRun'))!=str(checkpoint['producer']['runId']):
+              raise SystemExit('Checkpoint lineage and retained data status no longer agree.')
+          Path('candidate-site/atlas/data/status/review-candidate-lineage.json').write_text(json.dumps(lineage,sort_keys=True,indent=2)+'\n')
+          sources=status.get('sources') or {}
+          primary=sources.get('sourceSnapshot') or {}
+          tnds=(sources.get('tnds') or {}).get('sourceSnapshot') or {}
+          inputs={item.get('name'):item for item in checkpoint.get('inputs',[])}
+          p=inputs.get('primary-source'); t=inputs.get('tnds-source')
+          if not p or not t or not primary.get('snapshotId') or not tnds.get('snapshotId'):
+              raise SystemExit('Restored B does not bind both historical raw source artifacts and snapshots.')
+          provenance={'repository':os.environ['GH_REPOSITORY'],'workflow':'ATLAS AU-3 iBus checkpoint continuation',
+            'primary':{'snapshotId':primary['snapshotId'],'producerRunId':str(primary.get('producer',{}).get('runId') or p['producerRunId']),'producerWorkflow':primary.get('producer',{}).get('workflow'),'producerCommitSha':primary.get('producer',{}).get('repositoryCommitSha'),'producerRef':primary.get('producer',{}).get('ref'),'artifactId':p['artifactId'],'artifactDigest':p['artifactDigest'],'artifactName':p['name']},
+            'tnds':{'snapshotId':tnds['snapshotId'],'producerRunId':str(tnds.get('producer',{}).get('runId') or t['producerRunId']),'producerWorkflow':tnds.get('producer',{}).get('workflow'),'producerCommitSha':tnds.get('producer',{}).get('repositoryCommitSha'),'producerRef':tnds.get('producer',{}).get('ref'),'artifactId':t['artifactId'],'artifactDigest':t['artifactDigest'],'artifactName':t['name']}}
+          Path('candidate-site/atlas/data/status/review-source-provenance.json').write_text(json.dumps(provenance,sort_keys=True,indent=2)+'\n')
+          PY
+
+      - name: Build the complete current official TfL iBus index from bounded iBus-only sources
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/atlas-ibus-cache"
+          IBUS_DATE=$(date -u +%F)
+          python tools/atlas-review/build-tfl-ibus-operator-index.py \
+            --assessment-date "$IBUS_DATE" --all-service-lines \
+            --cache-dir "$RUNNER_TEMP/atlas-ibus-cache" \
+            --output "candidate-site/atlas/data/tfl-ibus/$IBUS_DATE/operator-index.json" \
+            --manifest-output candidate-site/atlas/data/tfl-ibus/manifest.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('candidate-site/atlas/data/tfl-ibus')
+          manifest=json.loads((root/'manifest.json').read_text())
+          index=json.loads((root/manifest['indexPath']).read_text())
+          if manifest.get('baseVersion')!=index.get('baseVersion') or manifest.get('validFrom')!=index.get('validFrom') or manifest.get('validTo')!=index.get('validTo'):
+              raise SystemExit('TfL iBus index and current manifest metadata disagree.')
+          if not index.get('serviceLines') or index.get('source',{}).get('serviceLineSelection',{}).get('selectionMode')!='all-official-Service_Line_No':
+              raise SystemExit('The candidate does not prove complete official TfL Service_Line_No coverage.')
+          if not index.get('source',{}).get('scheduleArchiveCount') or not index.get('patterns'):
+              raise SystemExit('Official iBus inventory has no schedule archives or productive patterns.')
+          completeness=index.get('patternCompleteness') or {}
+          if completeness.get('patternCount')!=len(index['patterns']) or completeness.get('completePatternCount')+completeness.get('incompletePatternCount')!=len(index['patterns']):
+              raise SystemExit('Official iBus completeness statistics do not reconcile to all productive patterns.')
+          for row in index['patterns']:
+              refs=row.get('orderedStopReferences')
+              if not isinstance(refs,list) or not refs:
+                  raise SystemExit(f"Productive pattern {row.get('patternIdx')} lost its full ordered source references.")
+              if row.get('completeness')=='incomplete':
+                  if row.get('orderedStopPointIds') or not row.get('unresolvedStopReferences'):
+                      raise SystemExit('Incomplete iBus evidence was shortened or its missing references were hidden.')
+              elif row.get('completeness')!='complete' or [ref.get('naptanCode') for ref in refs]!=row.get('orderedStopPointIds'):
+                  raise SystemExit('A non-partial iBus pattern is malformed or incomplete.')
+          lineage_path=Path('candidate-site/atlas/data/status/review-candidate-lineage.json')
+          lineage=json.loads(lineage_path.read_text())
+          lineage['iBus']={'baseVersion':index['baseVersion'],'validFrom':index['validFrom'],'validTo':index['validTo'],'assessmentDate':index['assessmentDate'],'indexPath':manifest['indexPath'],'indexSha256':manifest['indexSha256'],'patternCompleteness':completeness,'acquisition':index['source'].get('acquisition'),'sourceObjects':index['source'].get('objects'),'cachePolicy':'fresh ephemeral GitHub runner cache; BODS/TNDS/NPTG untouched'}
+          lineage_path.write_text(json.dumps(lineage,sort_keys=True,indent=2)+'\n')
+          PY
+
+      - name: Measure the full candidate against inactive five-root Bank A
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          node tools/atlas-data-publication/measure-candidate.mjs \
+            --candidate-site candidate-site \
+            --output candidate-site/atlas/config/atlas-candidate-measurement.json \
+            --config "$RUNNER_TEMP/atlas-au3-active-bank.json" \
+            --banks-json "$(cat "$RUNNER_TEMP/atlas-au3-banks.json")"
+          cp candidate-site/atlas/config/atlas-candidate-measurement.json "$RUNNER_TEMP/full-candidate-capacity.json"
+          { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; du -sb candidate-site; } | tee "$RUNNER_TEMP/candidate-runner-capacity.txt"
+      - name: Structurally validate restored national data and complete iBus source inventory
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          python tools/atlas-bus-data/validate_candidate.py --site-root candidate-site --report "$RUNNER_TEMP/candidate-validation.json"
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path('candidate-site/atlas/data')
+          index_root=root/'tfl-ibus'
+          manifest=json.loads((index_root/'manifest.json').read_text())
+          index_path=index_root/manifest['indexPath']
+          if hashlib.sha256(index_path.read_bytes()).hexdigest()!=manifest.get('indexSha256'):
+              raise SystemExit('Candidate iBus index integrity does not match its manifest.')
+          status=json.loads((root/'status/manifest.json').read_text())
+          if any(status.get(key) is not False for key in ('productionEligible','publicationEligible','plannerEligible')) or status.get('reviewOnly') is not True:
+              raise SystemExit('Derived checkpoint candidate is not explicitly review-only and ineligible.')
+          capacity=json.loads(Path(os.environ['RUNNER_TEMP'],'full-candidate-capacity.json').read_text())
+          lineage=json.loads((root/'status/review-candidate-lineage.json').read_text())
+          lineage['validation']={'structuralReportSha256':hashlib.sha256(Path(os.environ['RUNNER_TEMP'],'candidate-validation.json').read_bytes()).hexdigest(),'fullCapacityReportSha256':hashlib.sha256(Path(os.environ['RUNNER_TEMP'],'full-candidate-capacity.json').read_bytes()).hexdigest(),'fullCapacity':capacity,'runnerCapacityFile':str(Path(os.environ['RUNNER_TEMP'],'candidate-runner-capacity.txt'))}
+          (root/'status/review-candidate-lineage.json').write_text(json.dumps(lineage,sort_keys=True,indent=2)+'\n')
+          PY
+
+      - name: Run complete deterministic suite against immutable Run 75
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-bus-beta-review-candidate-39430415441
+          run-id: 39430415441
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/atlas-run75
+      - name: Execute immutable Run 75, candidate source qualification, Browser Word map, and source tests
+        env:
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
+          ATLAS_TEST_TFL_IBUS_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/tfl-ibus
+          ATLAS_TEST_TFL_IBUS_INDEX_PATH: ${{ github.workspace }}/candidate-site/atlas/data/tfl-ibus/manifest.json
+          PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
+        run: |
+          node tests/atlas/run-all.mjs
+          node tests/atlas/tfl-ibus-partial-pattern-candidate.test.mjs
+          python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py'
+          python -m unittest discover -s tools/atlas-review -p 'test_*.py'
+      - name: Audit actual B-derived candidate runtime, Browser and Word parity
+        run: node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/candidate-browser-word-audit.json"
+      - name: Create immutable review-only candidate checkpoint with separate data and app lineage
+        run: >-
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs create
+          --candidate-root candidate-site --checkpoint-root review-checkpoint
+          --provenance candidate-site/atlas/data/status/review-source-provenance.json
+          --commit-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}"
+      - name: Collect capacity, source-validation, Browser and Word evidence
+        run: |
+          mkdir -p candidate-audit
+          cp "$RUNNER_TEMP/candidate-validation.json" candidate-audit/
+          cp "$RUNNER_TEMP/full-candidate-capacity.json" candidate-audit/
+          cp "$RUNNER_TEMP/candidate-runner-capacity.txt" candidate-audit/
+          cp "$RUNNER_TEMP/candidate-browser-word-audit.json" candidate-audit/
+      - name: Upload derived review candidate and audit evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-bus-beta-review-candidate-${{ github.run_id }}
+          path: |
+            candidate-site
+            review-checkpoint
+            candidate-audit
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90

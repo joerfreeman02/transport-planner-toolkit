@@ -255,6 +255,29 @@ def collect_line_records(root: ET.Element, version: str, selected_lines: set[str
     return records, selected
 
 
+def ordered_pattern_references(pattern_id: str, stop_records: list[ET.Element], stop_points: dict[str, str | None]) -> list[dict]:
+    """Retain all official references; only absent optional NaPTAN is partial."""
+    try:
+        sequences = [(int(child_text(item, "Sequence_No") or ""), item) for item in stop_records]
+    except ValueError as error:
+        raise ValueError(f"Productive Pattern {pattern_id} has a missing or invalid Sequence_No.") from error
+    if any(sequence < 0 for sequence, _ in sequences) or len({sequence for sequence, _ in sequences}) != len(sequences):
+        raise ValueError(f"Productive Pattern {pattern_id} has an invalid or duplicate Sequence_No.")
+    references = []
+    for sequence, stop_record in sorted(sequences, key=lambda pair: pair[0]):
+        stop_idx = stop_record.get("aStop_Point_Idx")
+        if not stop_idx:
+            raise ValueError(f"Productive Pattern {pattern_id} has a Stop_In_Pattern without Stop_Point_Idx.")
+        if stop_idx not in stop_points:
+            raise ValueError(f"Pattern {pattern_id} references missing Stop_Point_Idx {stop_idx!r}; this is not an optional-NaPTAN partial pattern.")
+        naptan = stop_points[stop_idx]
+        references.append({"sequenceNo": sequence, "stopPointIdx": stop_idx, "naptanCode": naptan,
+                           "mappingStatus": "resolved" if naptan else "missing-naptan-code"})
+    if not references:
+        raise ValueError(f"Productive Pattern {pattern_id} has no ordered Stop_In_Pattern records.")
+    return references
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assessment-date", required=True, help="Service date in YYYY-MM-DD format.")
@@ -347,8 +370,11 @@ def main() -> int:
             if local_name(record.tag) == "Stop_Point":
                 stop_id = record.get("aStop_Point_Idx")
                 naptan = child_text(record, "NaPTAN_Code")
-                if stop_id and naptan:
-                    stop_points[stop_id] = naptan
+                if not stop_id:
+                    raise ValueError("TfL Stop_Point record is missing Stop_Point_Idx.")
+                if stop_id in stop_points and stop_points[stop_id] != naptan:
+                    raise ValueError(f"Conflicting TfL NaPTAN mappings for Stop_Point_Idx {stop_id}.")
+                stop_points[stop_id] = naptan
 
     patterns: dict[str, dict] = {}
     for contract_line in contract_lines:
@@ -367,17 +393,9 @@ def main() -> int:
                 pattern_id = record.get("aPattern_Idx")
                 if not pattern_id:
                     raise ValueError("Productive Pattern is missing Pattern_Idx.")
-                ordered = []
                 stop_records = [item for item in stop_root.iter() if local_name(item.tag) == "Stop_In_Pattern" and item.get("aPattern_Idx") == pattern_id]
-                stop_records.sort(key=lambda item: int(child_text(item, "Sequence_No") or "0"))
-                for stop_record in stop_records:
-                    stop_idx = stop_record.get("aStop_Point_Idx")
-                    naptan = stop_points.get(stop_idx or "")
-                    if not naptan:
-                        raise ValueError(f"Pattern {pattern_id} references Stop_Point_Idx {stop_idx!r} without a NaPTAN mapping.")
-                    ordered.append(naptan)
-                if not ordered:
-                    raise ValueError(f"Productive Pattern {pattern_id} has no ordered Stop_In_Pattern records.")
+                references = ordered_pattern_references(pattern_id, stop_records, stop_points)
+                complete = all(item["naptanCode"] for item in references)
                 if pattern_id in patterns:
                     raise ValueError(f"Duplicate Pattern_Idx {pattern_id} across selected contracts.")
                 patterns[pattern_id] = {
@@ -386,7 +404,13 @@ def main() -> int:
                     "contractLineNo": contract_line,
                     "direction": child_text(record, "Direction"),
                     "patternType": 1,
-                    "orderedStopPointIds": ordered,
+                    # An incomplete list must never masquerade as a shortened
+                    # productive sequence. Keep the complete ordered source
+                    # references and leave the legacy all-NaPTAN list empty.
+                    "orderedStopPointIds": [item["naptanCode"] for item in references] if complete else [],
+                    "orderedStopReferences": references,
+                    "completeness": "complete" if complete else "incomplete",
+                    "unresolvedStopReferences": [item for item in references if item["mappingStatus"] != "resolved"],
                     "journeys": [],
                     "baseVersion": version,
                 }
@@ -470,6 +494,12 @@ def main() -> int:
     for pattern_id, record in patterns.items():
         record["journeys"] = sorted(journeys_by_pattern.get(pattern_id, []), key=lambda item: (item["journeyIdx"], item["blockIdx"]))
 
+    pattern_completeness = {
+        "patternCount": len(patterns),
+        "completePatternCount": sum(row["completeness"] == "complete" for row in patterns.values()),
+        "incompletePatternCount": sum(row["completeness"] == "incomplete" for row in patterns.values()),
+        "unresolvedStopReferenceCount": sum(len(row["unresolvedStopReferences"]) for row in patterns.values()),
+    }
     source_record = {
         "provider": "TfL iBus Static Data",
         "bucket": BUCKET,
@@ -477,12 +507,21 @@ def main() -> int:
         "metadataUrl": PUBLIC_ROOT + "Base_Version.xml",
         "listingUrl": S3_ROOT,
         "retrievedAt": retrieved_at,
+        "acquisition": {
+            "baseVersionMetadataOutcome": "refreshed" if not metadata_cache_hit else "cache-hit",
+            "listingRequestCount": source.listing_requests,
+            "downloadedObjectCount": len(source.downloaded_objects),
+            "downloadedObjectKeys": sorted(item["key"] for item in source.downloaded_objects),
+            "cacheHitObjectCount": len(source.cache_hits),
+            "cacheHitObjectKeys": sorted(item["key"] for item in source.cache_hits),
+        },
         "anonymousListing": True,
         "objects": source_objects,
         "listingObjectCount": len(listed_objects),
         "scheduleArchiveCount": len(schedule_objects),
         "archiveCount": len([key for key in source_objects if key.endswith(".zip")]),
         "entityRecordsInspected": {"journey": journey_count, "block": block_count, "blockCalendarDay": calendar_count},
+        "patternCompleteness": pattern_completeness,
         "assessmentDate": assessment_date.isoformat(),
         "serviceLineSelection": {"schema": SELECTION_SCHEMA if args.service_line_selection else None, "sourceSnapshotSha256": selection_hash, "selectedServiceLines": sorted(set(service_lines), key=lambda value: (value.casefold(), value)), "completeSelectionManifestSupplied": bool(args.service_line_selection) or args.all_service_lines, "selectionMode": "all-official-Service_Line_No" if args.all_service_lines else ("candidate-derived-manifest" if args.service_line_selection else "explicit-lines")},
     }
@@ -494,6 +533,7 @@ def main() -> int:
         "assessmentDate": assessment_date.isoformat(),
         "serviceLines": sorted(line_records, key=lambda row: (row["serviceLineNo"], row["contractLineNo"])),
         "patterns": sorted(patterns.values(), key=lambda row: (row["serviceLineNo"], row["contractLineNo"], row["patternIdx"])),
+        "patternCompleteness": pattern_completeness,
         "source": source_record,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

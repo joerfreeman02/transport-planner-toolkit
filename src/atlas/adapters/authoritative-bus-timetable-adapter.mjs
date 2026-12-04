@@ -430,6 +430,7 @@ function supplement(tfl, bods) {
 function withIbusOperatorEvidence(service, evidence, directTfLOperator = '') {
   const source = { ...(service.source ?? {}), tflIbusOperatorEvidence: evidence };
   const diagnostics = [...(service.sourceAuthorityDiagnostics ?? [])];
+  const sourceWarnings = [...(service.sourceWarnings ?? [])];
   const addDiagnostic = diagnostic => {
     if (!diagnostics.some(item => JSON.stringify(item) === JSON.stringify(diagnostic))) diagnostics.push(Object.freeze(diagnostic));
   };
@@ -440,6 +441,24 @@ function withIbusOperatorEvidence(service, evidence, directTfLOperator = '') {
     tier: 'tfl-timetable',
     operator: text(directTfLOperator) || null
   };
+
+  if (evidence.status === 'incomplete-pattern-evidence') {
+    for (const pattern of evidence.patterns.filter(item => item.completeness === 'incomplete')) for (const unresolved of (pattern.orderedStopReferences ?? []).filter(reference => reference.mappingStatus !== 'resolved')) {
+      const qualification = `TfL iBus ${evidence.baseVersion} Service_Line_No ${evidence.serviceLineNo}, productive pattern ${pattern.patternIdx} (direction code ${pattern.direction ?? 'unreported'}) is incomplete at source Stop_Point_Idx ${unresolved.stopPointIdx}, sequence ${unresolved.sequenceNo}: the official stop record has no NaPTAN mapping. This assessment retains the affected pattern evidence but does not infer its operator or complete route identity from it. No service-absence conclusion is supported.`;
+      if (!sourceWarnings.includes(qualification)) sourceWarnings.push(qualification);
+    }
+    source.operatorProvenance = Object.freeze({
+      provider: 'TfL iBus Static Data', tier: 'incomplete-pattern', baseVersion: evidence.baseVersion,
+      assessmentDate: evidence.assessmentDate, unresolvedStopReferenceCount: evidence.unresolvedStopReferences?.length ?? 0
+    });
+    addDiagnostic({
+      provider: 'TfL iBus Static Data', type: 'incomplete-pattern-evidence', fields: ['operator', 'route identity'],
+      classification: 'technical-review-required', authoritativeProvider: 'TfL iBus Static Data',
+      baseVersion: evidence.baseVersion, assessmentDate: evidence.assessmentDate,
+      patternIds: evidence.patterns.filter(item => item.completeness === 'incomplete').map(item => item.patternIdx)
+    });
+    return { ...service, operator: directTfLOperator || service.operator, source, sourceAuthorityDiagnostics: Object.freeze(diagnostics), sourceWarnings: Object.freeze(sourceWarnings) };
+  }
 
   if (text(directTfLOperator)) {
     if (evidence.status === 'resolved' && normal(directTfLOperator) !== normal(evidence.operator?.name)) {
@@ -491,7 +510,7 @@ function withIbusOperatorEvidence(service, evidence, directTfLOperator = '') {
       operator: 'Operator unresolved (TfL iBus ambiguity)',
       source,
       sourceAuthorityDiagnostics: Object.freeze(diagnostics),
-      sourceWarnings: Object.freeze([...new Set([...(service.sourceWarnings ?? []), ambiguityNote])])
+      sourceWarnings: Object.freeze([...new Set([...sourceWarnings, ambiguityNote])])
     };
   }
 

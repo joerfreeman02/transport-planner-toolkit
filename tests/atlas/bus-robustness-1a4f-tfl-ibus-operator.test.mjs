@@ -187,6 +187,68 @@ assert.equal(activeEvidence.timetableDirectionMappedMechanically, false);
 // 18. A wrong ordered stop sequence is not accepted.
 assert.equal(resolveTflIbusOperatorEvidence(makeService({ routePatternStopIds: ['A', 'C', 'B'] }), makeIndex(), assessmentDate).status, 'no-structured-pattern-match');
 
+// Partial official patterns retain every source reference and never yield an operator or complete-route conclusion.
+const partialPatternIndex = makeIndex();
+partialPatternIndex.patterns[0] = {
+  ...partialPatternIndex.patterns[0],
+  orderedStopPointIds: [],
+  completeness: 'incomplete',
+  orderedStopReferences: [
+    { sequenceNo: 1, stopPointIdx: 'IDX-A', naptanCode: 'A', mappingStatus: 'resolved' },
+    { sequenceNo: 2, stopPointIdx: '25963', naptanCode: null, mappingStatus: 'missing-naptan-code' },
+    { sequenceNo: 3, stopPointIdx: 'IDX-C', naptanCode: 'C', mappingStatus: 'resolved' },
+    { sequenceNo: 4, stopPointIdx: 'IDX-D', naptanCode: 'D', mappingStatus: 'resolved' }
+  ],
+  unresolvedStopReferences: [{ sequenceNo: 2, stopPointIdx: '25963', naptanCode: null, mappingStatus: 'missing-naptan-code' }]
+};
+const partialService = makeService({
+  routePatternStopIds: ['A', 'UNKNOWN-TFL-STOP', 'C', 'D'],
+  destinationStopPointId: 'D',
+  stopSchedules: { C: { monday: [420] } }
+});
+validateTflIbusOperatorIndex(partialPatternIndex);
+const partialEvidence = resolveTflIbusOperatorEvidence(partialService, partialPatternIndex, assessmentDate);
+assert.equal(partialEvidence.status, 'incomplete-pattern-evidence');
+assert.equal(partialEvidence.operator, null);
+assert.equal(partialEvidence.incompletePatternCount, 1);
+assert.deepEqual(partialEvidence.patterns[0].orderedStopReferences.map(reference => reference.stopPointIdx), ['IDX-A', '25963', 'IDX-C', 'IDX-D']);
+assert.deepEqual(partialEvidence.unresolvedStopReferences.map(reference => [reference.patternIdx, reference.direction, reference.sequenceNo, reference.stopPointIdx]), [['p1', '1', 2, '25963']]);
+
+const multipleUnresolved = makeIndex();
+multipleUnresolved.patterns[0] = {
+  ...partialPatternIndex.patterns[0],
+  orderedStopReferences: [
+    { sequenceNo: 1, stopPointIdx: 'IDX-A', naptanCode: 'A', mappingStatus: 'resolved' },
+    { sequenceNo: 2, stopPointIdx: 'UNRESOLVED-1', naptanCode: null, mappingStatus: 'missing-naptan-code' },
+    { sequenceNo: 3, stopPointIdx: 'UNRESOLVED-2', naptanCode: null, mappingStatus: 'missing-naptan-code' },
+    { sequenceNo: 4, stopPointIdx: 'IDX-D', naptanCode: 'D', mappingStatus: 'resolved' },
+    { sequenceNo: 5, stopPointIdx: 'IDX-E', naptanCode: 'E', mappingStatus: 'resolved' }
+  ],
+  unresolvedStopReferences: [
+    { sequenceNo: 2, stopPointIdx: 'UNRESOLVED-1', naptanCode: null, mappingStatus: 'missing-naptan-code' },
+    { sequenceNo: 3, stopPointIdx: 'UNRESOLVED-2', naptanCode: null, mappingStatus: 'missing-naptan-code' }
+  ]
+};
+const multipleUnresolvedEvidence = resolveTflIbusOperatorEvidence(makeService({
+  routePatternStopIds: ['A', 'UNRESOLVED-1', 'UNRESOLVED-2', 'D', 'E'],
+  destinationStopPointId: 'E', stopSchedules: { D: { monday: [420] } }
+}), multipleUnresolved, assessmentDate);
+assert.equal(multipleUnresolvedEvidence.status, 'incomplete-pattern-evidence');
+assert.equal(multipleUnresolvedEvidence.unresolvedStopReferences.length, 2);
+
+const corruptPartial = makeIndex();
+corruptPartial.patterns[0] = { ...partialPatternIndex.patterns[0], orderedStopReferences: [] };
+assert.throws(() => validateTflIbusOperatorIndex(corruptPartial), /cannot expose a shortened NaPTAN sequence/);
+
+const partialWithUnaffected = { ...partialPatternIndex, patterns: [...partialPatternIndex.patterns, {
+  ...makeIndex().patterns[0], patternIdx: 'p2', direction: '2', orderedStopPointIds: ['D', 'E'],
+  journeys: [{ ...makeIndex().patterns[0].journeys[0], journeyIdx: 'j2' }]
+}] };
+assert.equal(resolveTflIbusOperatorEvidence(makeService({
+  origin: 'Delta', destination: 'Echo', originStopPointId: 'D', destinationStopPointId: 'E',
+  routePatternStopIds: ['D', 'E'], stopSchedules: { E: { monday: [430] } }
+}), partialWithUnaffected, assessmentDate).status, 'resolved', 'an independently complete pattern remains usable');
+
 // 19. A wrong contract line does not match, even when route number text is the same.
 const wrongContract = makeIndex();
 wrongContract.patterns[0].contractLineNo = 'C99';
@@ -221,6 +283,50 @@ assert.deepEqual(resolvedService.routePatternStopIds, makeService().routePattern
 assert.deepEqual(resolvedService.frequencyEvidence, makeService().frequencyEvidence);
 assert.deepEqual(resolvedService.operatingPeriodEvidence, makeService().operatingPeriodEvidence);
 assert.deepEqual(resolvedService.calendarEvidence, makeService().calendarEvidence);
+
+const partialTfl = {
+  servicesForStop: async () => ({ ok: true, data: [partialService], warnings: [], provenance: { source: 'TfL', timetableConclusion: 'MATCHED' } }),
+  routeSequencesForLineDirections: async requests => ({ ok: true, data: requests.map(request => ({ ...request, sequences: [] })), warnings: [], provenance: {} })
+};
+const partialNational = {
+  servicesForStops: async () => ({ ok: true, data: [{
+    id: 'bods:X1:partial', routeNumber: 'X1', operator: 'Supplementary Operator', direction: 'outbound',
+    stopSchedules: { C: { monday: [425] } }
+  }], warnings: [], provenance: { source: 'BODS' } })
+};
+const partialAuthority = createAuthoritativeBusTimetableAdapter({
+  tflAdapter: partialTfl, nationalAdapter: partialNational, londonSupplementAdapter: partialNational,
+  tflIbusOperatorAdapter: createTflIbusOperatorAdapter({ index: partialPatternIndex, clock: () => new Date(`${assessmentDate}T12:00:00`) }),
+  londonCoverage: () => true
+});
+const partialResult = await partialAuthority.servicesForStops([{ id: 'C', routes: ['X1'], timetableAuthority: 'tfl' }], { assessmentDate });
+const partialComposed = partialResult.data.find(service => service.id === partialService.id);
+assert.equal(partialComposed.source.tflIbusOperatorEvidence.status, 'incomplete-pattern-evidence');
+assert.notEqual(partialComposed.operator, 'Operator One', 'an incomplete iBus pattern cannot supply its operator');
+assert.equal(partialComposed.source.operatorProvenance.tier, 'incomplete-pattern');
+assert.ok(partialComposed.sourceWarnings.some(warning => /Service_Line_No X1, productive pattern p1.*Stop_Point_Idx 25963, sequence 2/.test(warning)), 'the limitation is scoped to service, pattern and exact source stop');
+assert.ok(partialComposed.sourceWarnings.some(warning => /No service-absence conclusion is supported/.test(warning)));
+
+const unresolvedTfl = {
+  servicesForStop: async () => ({ ok: true, data: [], warnings: [], provenance: { source: 'TfL', timetableConclusion: 'UNRESOLVED' } }),
+  routeSequencesForLineDirections: async requests => ({ ok: true, data: requests.map(request => ({ ...request, sequences: [] })), warnings: [], provenance: {} })
+};
+const fallbackAuthority = createAuthoritativeBusTimetableAdapter({
+  tflAdapter: unresolvedTfl, nationalAdapter: partialNational, londonSupplementAdapter: partialNational,
+  tflIbusOperatorAdapter: createTflIbusOperatorAdapter({ index: partialPatternIndex, clock: () => new Date(`${assessmentDate}T12:00:00`) }),
+  londonCoverage: () => true
+});
+const validFallback = await fallbackAuthority.servicesForStops([{ id: 'C', routes: ['X1'], timetableAuthority: 'tfl' }], { assessmentDate });
+assert.equal(validFallback.data[0]?.source?.provider, 'BODS', 'the existing exact unresolved-TfL fallback remains labelled by its actual BODS source');
+assert.match(validFallback.data[0]?.timetableSource ?? '', /^BODS fallback after TfL unresolved$/);
+const noFallbackAuthority = createAuthoritativeBusTimetableAdapter({
+  tflAdapter: unresolvedTfl,
+  nationalAdapter: { servicesForStops: async () => ({ ok: true, data: [], warnings: [], provenance: { source: 'BODS', nationalSourceAvailable: true } }) },
+  londonCoverage: () => true
+});
+const invalidFallback = await noFallbackAuthority.servicesForStops([{ id: 'C', routes: ['X1'], timetableAuthority: 'tfl' }], { assessmentDate });
+assert.equal(invalidFallback.ok, false, 'an unresolved TfL request without exact BODS support remains an unavailable source result');
+assert.equal(invalidFallback.provenance.timetableConclusion, 'UNRESOLVED', 'lack of an exact fallback is not converted to a service-absence conclusion');
 
 const direct = await compose({ directOperator: 'TfL Direct Operator', bodsOperator: 'Different BODS Operator' });
 assert.equal(direct.data[0].operator, 'TfL Direct Operator', 'explicit TfL timetable operator is never overwritten');

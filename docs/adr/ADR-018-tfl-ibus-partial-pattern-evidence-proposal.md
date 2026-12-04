@@ -1,8 +1,8 @@
 # ADR-018: TfL iBus Partial Pattern Evidence
 
-**Status:** Proposed — Technical Director approval required
-**Date:** 30 November 2026
-**Scope:** Future ATLAS bus assessment runtime behaviour when an official TfL iBus pattern contains one or more stop references without a unique NaPTAN mapping.
+**Status:** Implemented for isolated review candidates — production acceptance pending
+**Date:** 30 November 2026; implementation evidence appended 4 December 2026
+**Scope:** ATLAS bus assessment review-candidate behaviour when an official TfL iBus pattern contains one or more stop references without a unique NaPTAN mapping. Production serving remains fail-closed pending Product Owner acceptance.
 
 ## Context
 
@@ -12,7 +12,7 @@ AU-3-C1 adds a review-only diagnostic that preserves every source pattern and or
 
 ## Proposed decision
 
-Keep the existing production index builder fail-closed until the Technical Director approves a separate implementation and the Product Owner accepts its assessment presentation. A future partial-evidence implementation should satisfy all of these constraints:
+The Technical Director has authorized an isolated review-candidate implementation. The Product Owner has authorized this bounded continuation from the verified B checkpoint. The implementation must satisfy all of these constraints; production acceptance remains a separate decision:
 
 1. Preserve the full official pattern and sequence, including unresolved entries. Never fabricate a stop ID, silently shorten a pattern, or state that an affected route or direction is absent.
 2. Scope any qualification to the exact source, service line, pattern, direction and affected stop reference. Preserve unaffected complete patterns separately and do not extrapolate them to an affected pattern.
@@ -31,4 +31,16 @@ Keep the existing production index builder fail-closed until the Technical Direc
 
 ## Consequences and approval
 
-This proposal deliberately changes no serving semantics. It requires Technical Director approval before a production implementation, plus exact-head regression and Product Owner acceptance of the user-facing warnings and fallback authority. Until that approval, the existing fail-closed builder and source hierarchy remain authoritative.
+The implementation changes review-candidate index and assessment behaviour only. It does not change production data routing, bank activation, publication, planner eligibility, application version/build, or the source authority hierarchy. The candidate remains non-production until the Product Owner accepts its presentation and the Technical Director accepts the production implementation gate.
+
+## Isolated review implementation — 4 December 2026
+
+The generic builder now retains every ordered `Stop_In_Pattern` reference with its sequence number, `Stop_Point_Idx`, optional `NaPTAN_Code`, and an explicit mapping status. A productive pattern with one or more source-present records whose optional `NaPTAN_Code` is absent is marked `incomplete`; its legacy complete-only `orderedStopPointIds` list is empty, so consumers cannot mistake a shortened sequence for a complete pattern. The index and source provenance record total, complete and incomplete pattern counts and unresolved-reference counts, alongside the official version, validity, retrieval outcome, object URLs, sizes and SHA-256 values.
+
+The builder still fails on missing `Stop_Point` records, missing pattern references, malformed/duplicate sequence numbers, conflicting mappings, invalid archives, mixed versions and other structural defects. The assessment adapter accepts an incomplete pattern only when its exact route-line/contract, known ordered stop references, endpoints, assessed stop and active dated journey evidence form a bounded partial match. It retains unresolved reference identity and returns `incomplete-pattern-evidence` without deriving an operator or complete route identity from that pattern. The affected source, service line, pattern, direction code, source stop index and sequence are included in an actionable service warning. Existing exact BODS/TNDS fallback logic and authority hierarchy are unchanged.
+
+An isolated continuation workflow restores B artifact `15839250365` from producer run `47318198836`, verifies the GitHub artifact identity and full `B_NATIONAL_PREPARED` checkpoint inventory, then derives the candidate without changing the historical checkpoint or its source manifests. Only the official TfL iBus source is newly retrieved. The derived candidate records separate checkpoint producer and application commit/run identities, measures full five-root candidate capacity, and remains `plannerEligible=false`, `publicationEligible=false`, and `productionEligible=false`.
+
+The unresolved Service 166 / pattern 5329 / sequence 52 / `Stop_Point_Idx=25963` “Hail & Ride Rose Bushes” remains a source-contract limitation. No NaPTAN is inferred from its name, LBSL code or SMS code. User-facing Sources & Checks and Word qualification remain required for the affected assessment. The reported 4 December failure was confirmed by the Technical Director’s job-log inspection as this missing optional mapping; it is not treated as a missing source row or fabricated code defect.
+
+This implementation evidence does not authorize production activation. Final acceptance requires the exact candidate audit results, full capacity and source-eligibility review, plus separate Product Owner acceptance and Technical Director approval of production use.

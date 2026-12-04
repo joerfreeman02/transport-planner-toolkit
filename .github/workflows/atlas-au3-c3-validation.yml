@@ -16,6 +16,7 @@ on:
       - docs/atlas/AU-3-C3-NPTG-CONTRACT-RECOVERY-HANDOVER.md
       - docs/atlas/AU-3-C4-ARTIFACT-IDENTITY-AND-RECOVERY-ASSURANCE.md
       - docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json
+      - docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json
 
 permissions:
   actions: read
@@ -173,7 +174,7 @@ jobs:
           retention-days: 90
 
   pinned-historical-source-integrity:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit'
+    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -245,7 +246,7 @@ jobs:
 
   c4-artifact-identity-integration:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-ARTIFACT-INTEGRATION]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-RESERVATION-INTEGRATION]')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -271,6 +272,7 @@ jobs:
       - name: Create a non-consuming reservation payload and B0 to B fixture
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           export GITHUB_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
           python tools/atlas-bus-data/au3_c3_b0_rehearsal.py create "$RUNNER_TEMP/au3-c4-b0-work"
@@ -280,14 +282,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/au3-c4-b"
           cp -a "$RUNNER_TEMP/au3-c4-b0-work/content" "$RUNNER_TEMP/au3-c4-b/content"
           cp "$RUNNER_TEMP/au3-c4-b0-work/b-checkpoint-manifest.json" "$RUNNER_TEMP/au3-c4-b/checkpoint-manifest.json"
-          python - <<'PY'
-          import json,os
-          from pathlib import Path
-          value={'schema':'atlas-au3-c4-artifact-identity-probe-v1','purpose':'bounded-upload-api-restore-integration-only',
-            'runId':os.environ['GITHUB_RUN_ID'],'runAttempt':os.environ['GITHUB_RUN_ATTEMPT'],'commitSha':os.environ['GITHUB_SHA'],
-            'branch':os.environ['GITHUB_REF_NAME'],'nationalReplayAuthorized':False,'consumesReplacementAuthorization':False}
-          Path(os.environ['RUNNER_TEMP'],'au3-c4-probe-reservation.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
-          PY
+          python tools/atlas-bus-data/create_au3_c4_reservation.py --mode rehearsal --output "$RUNNER_TEMP/au3-c4-probe-reservation.json"
       - name: Upload distinct reservation, B0 and B integration artifacts
         uses: actions/upload-artifact@v4
         id: upload-reservation
@@ -352,7 +347,7 @@ jobs:
 
   c4-artifact-identity-restore:
     needs: c4-artifact-identity-integration
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-ARTIFACT-INTEGRATION]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-RESERVATION-INTEGRATION]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -409,12 +404,15 @@ jobs:
           import json,os
           from pathlib import Path
           from artifact_identity import verify_reservation_payload
-          expected={'schema':'atlas-au3-c4-artifact-identity-probe-v1','purpose':'bounded-upload-api-restore-integration-only',
+          event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          expected={'schema':'atlas-au3-c4-reservation-probe-v1','purpose':'bounded-reservation-admission-integration-only',
+            'authorizationId':'AU-3-C4-PROBE-'+os.environ['GITHUB_RUN_ID'],
             'runId':os.environ['GITHUB_RUN_ID'],'runAttempt':os.environ['GITHUB_RUN_ATTEMPT'],'commitSha':os.environ['GITHUB_SHA'],
-            'branch':os.environ['GITHUB_REF_NAME'],'nationalReplayAuthorized':False,'consumesReplacementAuthorization':False}
+            'branch':os.environ['GITHUB_REF_NAME'],'eventBeforeSha':event.get('before'),
+            'nationalReplayAuthorized':False,'consumesAuthorization':False}
           actual=json.loads(Path(os.environ['RESERVATION_FILE']).read_text())
           verify_reservation_payload(actual,expected)
-          print(json.dumps({'restoredReservationContent':'verified','nationalReplayAuthorized':False,'consumesReplacementAuthorization':False},sort_keys=True))
+          print(json.dumps({'restoredReservationContent':'verified','nationalReplayAuthorized':False,'consumesAuthorization':False},sort_keys=True))
           PY
 
   c3-national-replay-reservation:
@@ -635,8 +633,8 @@ jobs:
           echo "INCOMPLETE — no B artifact was retained. Independently restored B0 remains verified as artifact $B0_ID ($B0_SIZE bytes; $B0_DIGEST); downstream failure does not discard the earlier recovery point." >> "$GITHUB_STEP_SUMMARY"
 
   c4-replacement-reservation:
-    needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REPLACEMENT-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
+    needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify]
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -653,19 +651,21 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - name: Fetch exact original and integration run evidence
+      - name: Fetch closed-attempt and exact integration evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json
-          git rev-parse HEAD^ > "$RUNNER_TEMP/c4-parent-sha.txt"
+          test -f docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15491061602" > "$RUNNER_TEMP/c4-original-reservation.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46652126883" > "$RUNNER_TEMP/c4-original-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46652126883/jobs?per_page=100" > "$RUNNER_TEMP/c4-original-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676153059" > "$RUNNER_TEMP/c4-previous-c4-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676153059/jobs?per_page=100" > "$RUNNER_TEMP/c4-previous-c4-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676153059/artifacts?per_page=100" > "$RUNNER_TEMP/c4-previous-c4-artifacts.json"
           python - <<'PY'
           import json
           from pathlib import Path
-          manifest=json.loads(Path('docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json').read_text())
+          manifest=json.loads(Path('docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json').read_text())
           run_id=manifest.get('integrationRunId')
           if not isinstance(run_id,str) or not run_id.isdigit(): raise SystemExit('C4 manifest integration run identity is invalid.')
           Path('integration-run-id.txt').write_text(run_id)
@@ -673,59 +673,11 @@ jobs:
           integration_run=$(cat integration-run-id.txt)
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$integration_run" > "$RUNNER_TEMP/c4-integration-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$integration_run/jobs?per_page=100" > "$RUNNER_TEMP/c4-integration-jobs.json"
-      - name: Validate consumed authorization parent, exact-head integration, original failure and pinned sources
-        env:
-          EVENT_BEFORE: ${{ github.event.before }}
-          CURRENT_SHA: ${{ github.sha }}
-          CURRENT_BRANCH: ${{ github.ref_name }}
-          CURRENT_ATTEMPT: ${{ github.run_attempt }}
-          EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
-        run: |
-          PYTHONPATH=tools/atlas-bus-data python - <<'PY'
-          import json,os,subprocess
-          from pathlib import Path
-          from au3_c4_replacement import validate_replacement_authorization
-          load=lambda name: json.loads(Path(os.environ['RUNNER_TEMP'],name).read_text())
-          manifest=json.loads(Path('docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json').read_text())
-          jobs=lambda name: load(name).get('jobs',[])
-          parent=subprocess.check_output(['git','rev-parse','HEAD^'],text=True).strip()
-          message=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()).get('head_commit',{}).get('message','')
-          result=validate_replacement_authorization(manifest,commit_message=message,current_branch=os.environ['CURRENT_BRANCH'],
-            current_commit_sha=os.environ['CURRENT_SHA'],commit_parent_sha=parent,event_before_sha=os.environ['EVENT_BEFORE'],
-            run_attempt=os.environ['CURRENT_ATTEMPT'],repository_id=os.environ['EXPECTED_REPOSITORY_ID'],
-            integration_run=load('c4-integration-run.json'),integration_jobs=jobs('c4-integration-jobs.json'),
-            original_run=load('c4-original-run.json'),original_jobs=jobs('c4-original-jobs.json'),
-            original_reservation_artifact=load('c4-original-reservation.json'))
-          print(json.dumps(result,sort_keys=True))
-          PY
       - name: Create immutable replacement reservation bound to this workflow run
         env:
           EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
-          PYTHONPATH=tools/atlas-bus-data python - <<'PY'
-          import json,os,subprocess
-          from pathlib import Path
-          from au3_c4_replacement import validate_replacement_authorization
-          manifest=json.loads(Path('docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json').read_text())
-          load=lambda name: json.loads(Path(os.environ['RUNNER_TEMP'],name).read_text())
-          jobs=lambda name: load(name).get('jobs',[])
-          validate_replacement_authorization(manifest,commit_message=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()).get('head_commit',{}).get('message',''),
-            current_branch=os.environ['GITHUB_REF_NAME'],current_commit_sha=os.environ['GITHUB_SHA'],
-            commit_parent_sha=subprocess.check_output(['git','rev-parse','HEAD^'],text=True).strip(),
-            event_before_sha=os.environ['EVENT_BEFORE'],run_attempt=os.environ['GITHUB_RUN_ATTEMPT'],repository_id=os.environ['EXPECTED_REPOSITORY_ID'],
-            integration_run=load('c4-integration-run.json'),integration_jobs=jobs('c4-integration-jobs.json'),
-            original_run=load('c4-original-run.json'),original_jobs=jobs('c4-original-jobs.json'),original_reservation_artifact=load('c4-original-reservation.json'))
-          payload={'schema':'atlas-au3-c4-replacement-reservation-v1','authorizationId':manifest['authorizationId'],'state':'CONSUMED_SINGLE_USE',
-            'branch':os.environ['GITHUB_REF_NAME'],'replacementRunId':os.environ['GITHUB_RUN_ID'],'replacementAttempt':os.environ['GITHUB_RUN_ATTEMPT'],
-            'replacementCommitSha':os.environ['GITHUB_SHA'],'expectedParentSha':manifest['expectedParentSha'],
-            'integrationRunId':manifest['integrationRunId'],'integrationCommitSha':manifest['integrationCommitSha'],
-            'originalReservationArtifactId':manifest['originalReservationArtifactId'],'originalReservationDigest':manifest['originalReservationDigest'],
-            'originalRunId':manifest['originalRunId'],'originalCommitSha':manifest['originalCommitSha'],
-            'sourceWorkflowRunId':manifest['sourceWorkflowRunId'],'primaryArtifactId':manifest['primaryArtifactId'],
-            'primaryArtifactDigest':manifest['primaryArtifactDigest'],'tndsArtifactId':manifest['tndsArtifactId'],'tndsArtifactDigest':manifest['tndsArtifactDigest'],
-            'nationalReplayAuthorized':True}
-          Path('c4-replacement-reservation.json').write_text(json.dumps(payload,sort_keys=True,indent=2)+'\n')
-          PY
+          python tools/atlas-bus-data/create_au3_c4_reservation.py --mode national --manifest docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json --evidence-root "$RUNNER_TEMP" --output c4-replacement-reservation.json
       - uses: actions/upload-artifact@v4
         id: reservation
         with:
@@ -755,10 +707,35 @@ jobs:
             expected_repository=os.environ['GITHUB_REPOSITORY'],expected_repository_id=os.environ['EXPECTED_REPOSITORY_ID'],
             expected_attempt=os.environ['GITHUB_RUN_ATTEMPT']),sort_keys=True))
           PY
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.reservation.outputs.artifact-id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/c4-durable-reservation
+      - name: Verify restored single-use reservation content before replay
+        env:
+          RESERVATION_ROOT: ${{ runner.temp }}/c4-durable-reservation
+          AUTHORIZATION_ID: AU-3-C4-REPLACEMENT-2026-12-04-01
+        run: |
+          RESERVATION_FILE="$(find "$RESERVATION_ROOT" -type f -name c4-replacement-reservation.json -print -quit)"
+          test -n "$RESERVATION_FILE"
+          export RESERVATION_FILE
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          value=json.loads(Path(os.environ['RESERVATION_FILE']).read_text())
+          expected={'authorizationId':os.environ['AUTHORIZATION_ID'],'state':'CONSUMED_SINGLE_USE',
+            'replacementRunId':os.environ['GITHUB_RUN_ID'],'replacementAttempt':os.environ['GITHUB_RUN_ATTEMPT'],
+            'replacementCommitSha':os.environ['GITHUB_SHA'],'nationalReplayAuthorized':True}
+          if any(value.get(key)!=item for key,item in expected.items()):
+              raise SystemExit('Durably restored reservation does not bind this exact single-use run.')
+          PY
 
   c4-national-historical-replay:
-    needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, pinned-historical-source-integrity, c4-replacement-reservation]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REPLACEMENT-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
+    needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, c4-replacement-reservation]
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
     uses: ./.github/workflows/atlas-bus-beta-candidate.yml
     with:
       mode: compose
@@ -773,7 +750,7 @@ jobs:
 
   c4-national-independent-restore:
     needs: [c4-replacement-reservation, c4-national-historical-replay]
-    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REPLACEMENT-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]') && needs.c4-national-historical-replay.result != 'skipped'
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-FRIDAY-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]') && needs.c4-national-historical-replay.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

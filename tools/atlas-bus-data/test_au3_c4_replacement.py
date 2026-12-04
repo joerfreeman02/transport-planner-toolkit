@@ -5,6 +5,7 @@ import unittest
 
 from au3_c4_replacement import (
     BRANCH, ORIGINAL_COMMIT_SHA, ORIGINAL_RESERVATION_DIGEST, ORIGINAL_RESERVATION_ID,
+    PREVIOUS_C4_AUTHORIZATION_ID, PREVIOUS_C4_COMMIT_SHA, PREVIOUS_C4_RUN_ID,
     PRIMARY_SOURCE_DIGEST, REPLAY_MARKER, REPLACEMENT_MARKER, REPOSITORY, TNDS_SOURCE_DIGEST,
     validate_replacement_authorization,
 )
@@ -13,8 +14,8 @@ INTEGRATION_SHA = "b" * 40
 CURRENT_SHA = "c" * 40
 REPO_ID = 6789
 AUTH = {
-    "schema": "atlas-au3-c4-replacement-authorization-v1",
-    "authorizationId": "AU-3-C4-REPLACEMENT-2026-12-01-01",
+    "schema": "atlas-au3-c4-replacement-authorization-v2",
+    "authorizationId": "AU-3-C4-REPLACEMENT-2026-12-04-01",
     "state": "CONSUMED_SINGLE_USE", "branch": BRANCH, "expectedParentSha": INTEGRATION_SHA,
     "integrationRunId": "77777", "integrationCommitSha": INTEGRATION_SHA,
     "originalReservationArtifactId": ORIGINAL_RESERVATION_ID,
@@ -23,8 +24,12 @@ AUTH = {
     "originalRunAttempt": "1", "sourceWorkflowRunId": "45980750752",
     "primaryArtifactId": "15189771956", "primaryArtifactDigest": PRIMARY_SOURCE_DIGEST,
     "tndsArtifactId": "15191935225", "tndsArtifactDigest": TNDS_SOURCE_DIGEST,
-    "approval": "Joint TD and Product Owner instruction dated 2026-12-01",
-    "admissionDecision": "one zero-cost attempt; technical storage admission remains unverified",
+    "previousC4AuthorizationId": PREVIOUS_C4_AUTHORIZATION_ID,
+    "previousC4RunId": PREVIOUS_C4_RUN_ID,
+    "previousC4CommitSha": PREVIOUS_C4_COMMIT_SHA,
+    "previousC4Outcome": "reservation step failed before upload; national jobs skipped",
+    "approval": "Joint TD and Product Owner instruction dated 2026-12-04",
+    "admissionDecision": "one new controlled national historical attempt; free infrastructure only; no further attempt authorized",
 }
 
 
@@ -60,6 +65,18 @@ def original_jobs() -> list[dict]:
             {"name": "c3-national-independent-restore", "conclusion": "skipped"}]
 
 
+def previous_c4_run() -> dict:
+    return {"id": int(PREVIOUS_C4_RUN_ID), "head_sha": PREVIOUS_C4_COMMIT_SHA, "head_branch": BRANCH,
+            "status": "completed", "conclusion": "failure", "run_attempt": 1,
+            "repository": {"full_name": REPOSITORY, "id": REPO_ID}}
+
+
+def previous_c4_jobs() -> list[dict]:
+    return [{"name": "c4-replacement-reservation", "conclusion": "failure"},
+            {"name": "c4-national-historical-replay", "conclusion": "skipped"},
+            {"name": "c4-national-independent-restore", "conclusion": "skipped"}]
+
+
 def validate(**overrides):
     values = {
         "manifest": copy.deepcopy(AUTH),
@@ -70,6 +87,8 @@ def validate(**overrides):
         "integration_run": integration_run(), "integration_jobs": integration_jobs(),
         "original_run": original_run(), "original_jobs": original_jobs(),
         "original_reservation_artifact": original_artifact(),
+        "previous_c4_run": previous_c4_run(), "previous_c4_jobs": previous_c4_jobs(),
+        "previous_c4_artifacts": {"artifacts": [{"name": "atlas-au3-c3-b0-rehearsal-46676153059"}]},
     }
     values.update(overrides)
     return validate_replacement_authorization(**values)
@@ -120,6 +139,19 @@ class ReplacementAuthorizationTests(unittest.TestCase):
         jobs[1]["conclusion"] = "failure"
         with self.assertRaisesRegex(ValueError, "not confirmed"):
             validate(original_jobs=jobs)
+
+    def test_previous_c4_attempt_and_consumed_authorization_must_remain_closed(self):
+        jobs = previous_c4_jobs()
+        jobs[0]["conclusion"] = "success"
+        with self.assertRaisesRegex(ValueError, "Previous C4 reservation failure"):
+            validate(previous_c4_jobs=jobs)
+        artifacts = {"artifacts": [{"name": "atlas-au3-c4-replacement-reservation-46676153059"}]}
+        with self.assertRaisesRegex(ValueError, "without a durable replacement reservation"):
+            validate(previous_c4_artifacts=artifacts)
+        manifest = copy.deepcopy(AUTH)
+        manifest["previousC4AuthorizationId"] = "reused"
+        with self.assertRaisesRegex(ValueError, "closed-attempt lineage"):
+            validate(manifest=manifest)
 
     def test_missing_or_altered_manifest_identity_fails_closed(self):
         manifest = copy.deepcopy(AUTH)

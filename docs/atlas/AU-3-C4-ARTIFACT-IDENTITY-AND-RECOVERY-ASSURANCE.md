@@ -103,3 +103,34 @@ These are potential evidence prompts only. They do not establish an individual�
 Dependabot remains configured. Codecov, OpenSSF Scorecard, and Sentry remain deferred. Renovate remains deferred in favor of Dependabot. No tooling was installed or configured; any future adoption must preserve the zero-cost boundary.
 
 No national data acquisition or refresh, production routing change, Bank B change, release, deployment, merge, tag, or publication is authorized by this record.
+
+## AU-3-C4 correction continuation — 4 December 2026
+
+The Product Owner and Technical Director issued a new joint instruction on 4 December authorizing one fresh, controlled national historical attempt, conditional on a successful exact-head hosted rehearsal and all required preflight gates. This supersedes the earlier stop after the 1 December reservation failure; it does not authorize a second attempt if any gate fails. The 1 December run `46676153059` remains a closed failed attempt at `KeyError: 'EVENT_BEFORE'`: no replacement artifact was uploaded, and national preparation and restore were skipped.
+
+The first incorrect transformation was the workflow's use of an `EVENT_BEFORE` value exported only in a preceding step. GitHub Actions step environments are isolated, so the reservation step could not read it. The correction makes one command derive the push-event `before` SHA and commit identity from GitHub's own `GITHUB_EVENT_PATH`, check that event head equals `GITHUB_SHA`, and for the admitted national path require the checkout's direct parent to equal the event's `before` SHA. No admission authority is inferred from a prior step's environment.
+
+The corrected command has two explicit modes. Hosted integration mode writes a non-consuming reservation probe with replay and authorization consumption both false. A separate job restores that artifact by exact artifact ID, verifies its complete content against the current run and push event, and independently restores B0 and B. National mode is restricted to the Friday approval and controlled-replay markers, attempt 1, the approved branch, exact integration parent/run, closed C3 and C4 evidence, preserved source artifact IDs/digests, successful preflight/regression/B0/B checks, and an immutable consumed-single-use manifest. The admitted job must upload the reservation, verify GitHub API identity, download that exact artifact ID, and verify its content before the national replay job can start. The workflow uses only existing free hosted infrastructure and retained inputs.
+
+The correction is locally verified: workflow YAML parses; shared artifact identity tests passed 13/13; checkpoint tests passed 8/8; and C4 authorization, command, and workflow-contract tests passed 13/13. The broader local Bus-data Python discovery reached 358 tests but had one unrelated error in `test_run_42_three_stop_evidence_per_service_is_bounded_and_reconciles_incrementally`: its fixture pins producer commit `39e142767946aa31ecf0f87544e6d7491ca90297`, which is not an ancestor of this checkout's C3 branch head. The trust workflow-contract suite passed 19/19 on an isolated rerun; its earlier `origin/main` lookup error did not reproduce. The corrected hosted rehearsal and exact-head Run #75 suite remain pending. The new one-attempt admission is not considered consumed or successful until the approved reservation workflow creates and validates its durable record; if any reservation or prerequisite job fails, national jobs must remain skipped and no further attempt is authorized.
+
+### IET handover and UK-SPEC discussion prompts — 4 December
+
+The engineering handover now includes the newly established step-scope root cause, the GitHub-event-derived correction, the different non-consuming and consuming modes, the exact-ID independent restore gate, and the conditional one-attempt boundary. The unresolved iBus evidence, national preparation capacity, source freshness and production activation remain outside what this correction proves.
+
+Updated knowledge questions:
+
+1. Why did a variable declared for one GitHub Actions step fail in a later step, and what authoritative workflow context replaces it?
+2. Which checks bind the admitted reservation to the direct parent, push event, exact integration run, branch, repository and attempt number?
+3. How does the rehearsal prove the reservation producer/consumer boundary without consuming approval or enabling a national replay?
+4. Which exact artifact identity and restored-content checks must succeed before replay can start?
+5. What does a successful Run #75/B0/B gate establish, and which national, iBus, capacity and production claims remain unproven?
+6. What is the required response if the newly authorized single reservation or any prerequisite fails?
+
+UK-SPEC A–E evidence opportunities are extended: **A** explain the event/step environment contract and immutable artifact identities; **B** design the two-mode reservation gate and fail-closed parent binding; **C** preserve closed attempts and coordinate a conditional, single-use approval; **D** explain which hosted evidence is pending, passed or out of scope; **E** honor the no-cost boundary and stop after the one approved attempt. These are reflection prompts, not evidence of the Product Owner's individual competence or CPD.
+
+## Production blocker review — 4 December 2026
+
+The latest scheduled main workflow reviewed here is run `46472117100` on frozen main `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. Its build/preflight job failed before source acquisition because production publication preflight requires exactly three TNDS Bank B roots, while the configured Bank B map has five roots; deployment was skipped. The deterministic ATLAS test job also failed because the runner could not import `playwright`, and deployment was skipped there as well. No production data publication or deployment occurred.
+
+Shortest safe engineering path: correct the root-count/preflight schema and its map/allocator/capacity tests on a non-production branch; install the already locked Playwright/browser dependencies in the relevant CI job and prove the currently failing deterministic suite; validate application-only release checks without a publication secret; then exercise candidate creation, capacity, failure recovery, rollback and inactive configuration using deterministic fixtures. Only after those gates pass should a separate authorized production acquisition and candidate review be considered. Fixing these production blockers is not part of this AU-3-C4 correction.

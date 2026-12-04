@@ -1,4 +1,4 @@
-"""Fail-closed admission checks for the single AU-3-C4 replacement attempt."""
+"""Fail-closed admission checks for the Friday AU-3-C4 replacement attempt."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -16,7 +16,10 @@ PRIMARY_SOURCE_ID = "15189771956"
 PRIMARY_SOURCE_DIGEST = "sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c"
 TNDS_SOURCE_ID = "15191935225"
 TNDS_SOURCE_DIGEST = "sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d"
-REPLACEMENT_MARKER = "[AU-3-C4-REPLACEMENT-APPROVED]"
+PREVIOUS_C4_AUTHORIZATION_ID = "AU-3-C4-REPLACEMENT-2026-12-01-01"
+PREVIOUS_C4_RUN_ID = "46676153059"
+PREVIOUS_C4_COMMIT_SHA = "8e658bf1bae227c9e41443d01002e09173f44425"
+REPLACEMENT_MARKER = "[AU-3-C4-FRIDAY-REPLAY-APPROVED]"
 REPLAY_MARKER = "[AU-3-C4-CONTROLLED-REPLAY]"
 
 _REQUIRED_INTEGRATION_JOBS = {
@@ -52,23 +55,37 @@ def validate_replacement_authorization(
     original_run: Mapping[str, object],
     original_jobs: Sequence[Mapping[str, object]],
     original_reservation_artifact: Mapping[str, object],
+    previous_c4_run: Mapping[str, object],
+    previous_c4_jobs: Sequence[Mapping[str, object]],
+    previous_c4_artifacts: Mapping[str, object],
 ) -> dict[str, object]:
-    """Validate one committed replacement authorization and its full lineage."""
+    """Validate the new Friday authorization and both closed attempts."""
     required = {
         "schema", "authorizationId", "state", "branch", "expectedParentSha", "integrationRunId",
         "integrationCommitSha", "originalReservationArtifactId", "originalReservationDigest",
         "originalRunId", "originalCommitSha", "originalRunAttempt", "sourceWorkflowRunId",
         "primaryArtifactId", "primaryArtifactDigest", "tndsArtifactId", "tndsArtifactDigest",
+        "previousC4AuthorizationId", "previousC4RunId", "previousC4CommitSha", "previousC4Outcome",
         "approval", "admissionDecision",
     }
     if not isinstance(manifest, Mapping) or set(manifest) != required:
         raise ValueError("C4 replacement authorization manifest has missing or unexpected fields.")
-    if manifest.get("schema") != "atlas-au3-c4-replacement-authorization-v1" or manifest.get("state") != "CONSUMED_SINGLE_USE":
-        raise ValueError("C4 replacement authorization is absent or not recorded as consumed.")
-    if not manifest.get("authorizationId") or manifest.get("approval") != "Joint TD and Product Owner instruction dated 2026-12-01":
-        raise ValueError("C4 replacement approval identity is missing or unexpected.")
-    if manifest.get("admissionDecision") != "one zero-cost attempt; technical storage admission remains unverified":
+    if (manifest.get("schema") != "atlas-au3-c4-replacement-authorization-v2"
+            or manifest.get("state") != "CONSUMED_SINGLE_USE"
+            or manifest.get("authorizationId") != "AU-3-C4-REPLACEMENT-2026-12-04-01"
+            or manifest.get("approval") != "Joint TD and Product Owner instruction dated 2026-12-04"):
+        raise ValueError("Friday C4 replacement approval identity is missing or unexpected.")
+    if manifest.get("admissionDecision") != "one new controlled national historical attempt; free infrastructure only; no further attempt authorized":
         raise ValueError("C4 replacement admission decision overstates or changes the approved risk.")
+    previous_fixed = {
+        "previousC4AuthorizationId": PREVIOUS_C4_AUTHORIZATION_ID,
+        "previousC4RunId": PREVIOUS_C4_RUN_ID,
+        "previousC4CommitSha": PREVIOUS_C4_COMMIT_SHA,
+        "previousC4Outcome": "reservation step failed before upload; national jobs skipped",
+    }
+    for key, value in previous_fixed.items():
+        if manifest.get(key) != value:
+            raise ValueError(f"C4 Friday manifest has incorrect closed-attempt lineage: {key}.")
     if manifest.get("branch") != BRANCH or current_branch != BRANCH:
         raise ValueError("C4 replacement branch is not the approved branch.")
     if str(run_attempt) != "1":
@@ -129,6 +146,27 @@ def validate_replacement_authorization(
             or original_conclusions.get("c3-national-independent-restore") != "skipped"):
         raise ValueError("Original C3 reservation failure and skipped national jobs are not confirmed.")
 
+    if (not isinstance(previous_c4_run, Mapping) or str(previous_c4_run.get("id")) != PREVIOUS_C4_RUN_ID
+            or previous_c4_run.get("head_sha") != PREVIOUS_C4_COMMIT_SHA
+            or previous_c4_run.get("status") != "completed" or previous_c4_run.get("conclusion") != "failure"
+            or str(previous_c4_run.get("run_attempt")) != "1" or previous_c4_run.get("head_branch") != BRANCH):
+        raise ValueError("Previous C4 failure run identity or terminal status mismatch.")
+    previous_repository = previous_c4_run.get("repository")
+    if (not isinstance(previous_repository, Mapping) or previous_repository.get("full_name") != REPOSITORY
+            or str(previous_repository.get("id")) != repo_id):
+        raise ValueError("Previous C4 failure repository identity mismatch.")
+    previous_conclusions = _job_conclusions(previous_c4_jobs)
+    if (previous_conclusions.get("c4-replacement-reservation") != "failure"
+            or previous_conclusions.get("c4-national-historical-replay") != "skipped"
+            or previous_conclusions.get("c4-national-independent-restore") != "skipped"):
+        raise ValueError("Previous C4 reservation failure and skipped national jobs are not confirmed.")
+    previous_artifacts = previous_c4_artifacts.get("artifacts")
+    if not isinstance(previous_artifacts, list) or any(
+        isinstance(item, Mapping) and str(item.get("name", "")).startswith("atlas-au3-c4-replacement-reservation-")
+        for item in previous_artifacts
+    ):
+        raise ValueError("Previous C4 attempt must remain recorded without a durable replacement reservation.")
+
     verify_artifact_identity(
         original_reservation_artifact, original_run,
         expected_id=ORIGINAL_RESERVATION_ID, expected_name=ORIGINAL_RESERVATION_NAME,
@@ -142,4 +180,6 @@ def validate_replacement_authorization(
         "integrationRunId": integration_run_id,
         "originalReservationArtifactId": ORIGINAL_RESERVATION_ID,
         "originalRunId": ORIGINAL_RUN_ID,
+        "previousC4AuthorizationId": PREVIOUS_C4_AUTHORIZATION_ID,
+        "previousC4RunId": PREVIOUS_C4_RUN_ID,
     }

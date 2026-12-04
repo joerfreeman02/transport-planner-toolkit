@@ -184,3 +184,9 @@ The initial tests ran with default Windows sandbox temp paths, where filesystem 
 - No source data was refreshed or downloaded, no production workflow was started, and no data was published or deployed.
 - No Computer Use or visible desktop/browser interaction was performed.
 
+## Verified production release blockers — 4 December 2026
+
+The latest scheduled production workflow reviewed for the AU-3-C4 handover is run `46472117100` on frozen main `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. Production publication preflight stopped before acquisition because the checked-in contract requires exactly three TNDS Bank B roots while production's configured bank contains five. The deterministic ATLAS suite also failed to import `playwright`; deployment was skipped. This run made no production data change.
+
+Shortest safe route: correct the topology schema/preflight and test valid five-root and invalid-map cases on an isolated branch; install the locked Playwright/browser dependencies in CI and demonstrate the deterministic suite passes; prove app-only checks do not depend on national publication credentials; exercise candidate, capacity, restore, rollback and configuration-activation boundaries with deterministic fixtures; then request a separate production acquisition and eligibility review. Do not use this AU-3-C4 correction to alter frozen main, production data, or Bank B.
+

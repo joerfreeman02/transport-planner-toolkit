@@ -113,7 +113,7 @@ class CandidateWorkflowRuntimeTests(unittest.TestCase):
             "producer": {"runId": "45980750752", "workflow": "ATLAS TNDS source", "repository": "joerfreeman02/transport-planner-toolkit", "repositoryCommitSha": "c" * 40, "ref": "refs/heads/source"},
         }), encoding="utf-8")
         env = {
-            "PRIMARY_RUN": "45980750752", "PRIMARY_ID": "15189771956", "PRIMARY_DIGEST": "SHA256:" + "0C" * 32,
+            "PRIMARY_RUN": "45980750752", "PRIMARY_ID": "15189771956", "PRIMARY_DIGEST": "sha256:" + "0c" * 32,
             "TNDS_RUN": "45980750752", "TNDS_ID": "15191935225", "TNDS_DIGEST": "sha256:" + "20" * 32,
             "GITHUB_REPOSITORY": "joerfreeman02/transport-planner-toolkit", "GITHUB_WORKFLOW": "ATLAS candidate fixture",
             "RUNNER_TEMP": str(self.root / "runner-temp"),

@@ -265,9 +265,11 @@ jobs:
         env:
           ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
           ATLAS_TEST_TFL_IBUS_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/tfl-ibus
-          ATLAS_TEST_TFL_IBUS_INDEX_PATH: ${{ github.workspace }}/candidate-site/atlas/data/tfl-ibus/manifest.json
           PYTHONPATH: tools/atlas-bus-data:tools/atlas-review
         run: |
+          INDEX_RELATIVE=$(python -c "import json; from pathlib import Path; print(json.loads(Path('candidate-site/atlas/data/tfl-ibus/manifest.json').read_text())['indexPath'])")
+          export ATLAS_TEST_TFL_IBUS_INDEX_PATH="$GITHUB_WORKSPACE/candidate-site/atlas/data/tfl-ibus/$INDEX_RELATIVE"
+          test -f "$ATLAS_TEST_TFL_IBUS_INDEX_PATH"
           node tests/atlas/run-all.mjs
           node tests/atlas/tfl-ibus-partial-pattern-candidate.test.mjs
           python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py'

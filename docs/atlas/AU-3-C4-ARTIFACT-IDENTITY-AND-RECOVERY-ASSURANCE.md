@@ -230,3 +230,84 @@ UK-SPEC evidence opportunities:
 - E: maintain the $0 boundary, protect frozen production assets, and avoid claiming eligibility from historical or diagnostic data.
 
 These are learning prompts only, not a claim about the Product Owner's personal competence or CPD. GitHub tooling review remains: Dependabot retained; Codecov, OpenSSF Scorecard and Sentry deferred; Renovate deferred in favour of Dependabot. No tooling was installed or configured.
+
+## AU-3-C4 corrected workflow path and national completion result — 4 December 2026
+
+### Candidate workflow correction and exact-head rehearsal
+
+The candidate workflow’s inline Python job now declares an absolute repository PYTHONPATH (${{ github.workspace }}/tools/atlas-bus-data), so both the primary snapshot validator and source-provenance generator can import the shared artifact-identity helpers. The first unused import was removed. A new runtime test extracts and executes the actual inline primary validator and provenance generator against bounded representative snapshots and GitHub Actions-like environment values.
+
+Two successive exact-head rehearsals stopped only in that new test’s fixture/assertions: run **47315199560** rejected an uppercase `SHA256:` prefix, and run **47315993198** showed that canonical normalized digests retain the `sha256:` prefix. Those were test-fixture defects, not candidate data or pipeline failures. The corrected test commit `0427a9a6b355c20dce7621e8a7ac49aef5e54749` passed exact-head run **47316613602**:
+
+- Immutable Run #75 verification and the full deterministic ATLAS suite passed.
+- The Bus-data/publication Python suite passed **369/369**.
+- The review/source-integration Python suite passed **15/15**.
+- Read-only storage preflight, pinned historical primary/TNDS/NPTG integrity, synthetic B0/B creation, separate-runner B0/B recovery, and REST retrieval/content validation of the retained reservation all passed.
+- The one-use national workflow jobs were skipped in this rehearsal; no national preparation was attempted in it.
+
+### Sole newly authorized national attempt
+
+The separate authorization `AU-3-C4-REST-REPLACEMENT-2026-12-04-03` was committed and consumed exactly once by run **47318198836**, attempt **1**, commit **03ed509328466c222c9b48330ad5fe948b45ac32**, direct child of the successful rehearsal commit `0427a9a6b355c20dce7621e8a7ac49aef5e54749`. The run’s exact-SHA regression, preflight, synthetic B0/B recovery, and one-use admission validation passed. Primary artifact `15189771956` and TNDS artifact `15191935225` were restored from run `45980750752`; no BODS/TNDS national refresh occurred.
+
+The production Bus/TNDS preparation, identity check and structural validation passed. B0 was created, uploaded and verified before downstream work; isolated NPTG materialization passed; the `B_NATIONAL_PREPARED` checkpoint was created, validated, uploaded and API-identity-verified. The pre-iBus partial capacity step also passed and uploaded its report. The subsequent independent hosted restore downloaded and verified **both B0 and B**, job **145025569716**, conclusion **success**.
+
+The retained artifacts for the national run are:
+
+| Evidence | Artifact ID | GitHub archive size | SHA-256 |
+|---|---:|---:|---|
+| B0, national pre-materialization | `15837683104` | 2,589,676,635 bytes | `sha256:51d6dbe62827ac2ae649e2b47ca9e1c87a3ad36739594c968545cca701df183c` |
+| B, national prepared Bus/TNDS/NPTG | `15839250365` | 2,590,976,838 bytes | `sha256:d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25` |
+| Partial capacity before iBus | `15837813216` | 1,299,594 bytes | `sha256:850cc3b30ed89c7d73054a949c516c49f436bc3bf4669984ad7d682c43881090` |
+| Candidate audit/readiness report | `15837598631` | 1,299,947 bytes | `sha256:e273414b344b456d5390f24ca8627a284454376253efbc3f87f02f54e802bd46` |
+
+The pre-iBus report is `PARTIAL_BEFORE_IBUS`; its job also recorded runner disk and memory (`df`, `free`, and prepared-tree size). The report artifact was retained, but its numeric contents could not be read through the available artifact connector in this session. Therefore the precise per-root payload totals, largest-file figure and runner-disk values are **not reported here**. The subsequent full five-root candidate measurement did not run.
+
+The full official TfL iBus index step failed. Full-candidate capacity, provenance binding, final candidate checkpoint, package audit and restored-candidate deterministic checks were consequently skipped. The run concluded `failure`, but national B0/B and their independent restores passed. The workflow-log connector returned `Transport closed` for the failed composite job, so the exact exception from the iBus step is not established in this handover. Do not claim the new failure was caused by the historically known NaPTAN omission without that log evidence.
+
+The iBus command invoked `build-tfl-ibus-operator-index.py` for all official service lines with a fresh runner cache; the builder refreshes TfL `Base_Version.xml` and fetches source archives when absent from that cache. Thus a live TfL source refresh was attempted as part of the iBus investigation. Its exact downloaded-object outcome is not established from the unavailable job log. This is separate from the retained primary/TNDS artifacts: those national source snapshots were restored, not refreshed. No data was published, no bank was activated, and no production route was changed.
+
+This consumes the authorized national attempt. Do not rerun, retry, or re-authorize national preparation within this assignment.
+
+### iBus source finding and resolution
+
+The retained authoritative TfL evidence remains a source-contract limitation: the `Base_Version_20261127` pair contains a `Stop_Point` row for line 166 / pattern 5329 / sequence 52 / `Stop_Point_Idx=25963`, “Hail & Ride Rose Bushes”, LBSL `HC880`, SMS `48035`, but no `NaPTAN_Code`. The TfL schema makes that field optional. The retained same-source audit found no unique source-backed identifier cross-reference. A stop name, SMS code, LBSL code or coordinate is not a safe substitute for NaPTAN.
+
+The smallest defensible resolution is an authoritative TfL correction or a unique, source-backed NaPTAN mapping from the owner. Preserve the productive pattern and fail-closed production behavior meanwhile. Do not invent an identifier, silently remove the pattern, or apply partial-pattern serving semantics. Any partial-pattern semantics still require Technical Director approval of proposed ADR-018 and Product Owner acceptance of the resulting warnings. The failed 4 December live-index build is a separate observed failure whose exact cause is not recoverable from the available job-log response.
+
+### Release integration readiness
+
+Frozen GitHub `main` remains `8f1d8ae50405ec4acf38dd66d6c8f60896a5649e`. PR #56 remains open, unmerged and draft; its reviewed Beta.2 head remains `ada473174738ae9cc05664dafc0e9fc643a4f328`. The AU-3-C4 work is on the engineering branch, not production. No version/build change, merge, tag, deployment, publication, live routing change, Bank B change, or paid service was used.
+
+Remaining release blockers:
+
+- Integrate the already-implemented AU-1 root-topology and locked Playwright/Chromium CI corrections through a reviewed path; frozen main still has the old three-root preflight.
+- Produce a current, production-eligible national snapshot with NPTG and date-valid, complete iBus source evidence; historical review checkpoints are diagnostic and are not production approval.
+- Resolve the unresolved iBus source contract without fabricated identifiers or unapproved serving semantics.
+- Complete a full five-root candidate-capacity measurement and a production-like rollback rehearsal.
+- Complete weekly updater operation evidence, then obtain Product Owner acceptance of the exact Beta.2 app/data identities and a separate explicit release/deployment approval.
+
+ADR-017’s application/data separation remains the intended release boundary. No production operation occurred.
+
+### IET engineering understanding and UK-SPEC evidence opportunities
+
+This work demonstrates the engineering process performed here: normalize artifact digests in the shared runtime path; execute the actual workflow inline commands in a bounded test; bind authorization to a direct-child exact SHA; create, upload, identity-check and independently restore national checkpoints; and stop candidate promotion when the current iBus index build failed. These statements describe this engineering work, not personal competence or CPD by the Product Owner.
+
+Five comprehension questions:
+
+1. Why did the corrected rehearsal need both a lowercase `sha256:` input prefix and an expected normalized value that retains that prefix?
+2. What does B0 preserve before NPTG materialization, and what additional content does B preserve afterward?
+3. Which exact run, commit and parent bound the one-use national attempt, and what evidence proves B0 and B restored independently?
+4. Why is the TfL Rose Bushes row a source-contract limitation rather than proof that the stop is absent or that another code can substitute for NaPTAN?
+5. Which additional evidence is still needed before the historical preparation can support production updater operation?
+
+UK-SPEC opportunities: **A** explain Python module resolution, digest normalization and TfL identifier contracts; **B** design exact-SHA runtime regression and staged recovery; **C** preserve a one-use gate, immutable checkpoints and independent restore boundaries; **D** separate passed national preparation, failed iBus build, partial capacity and unavailable full-candidate evidence in the handover; **E** retain fail-closed source interpretation, no-cost authorization and production separation. These are evidence opportunities only, not a personal competence claim.
+
+### GitHub tooling adoption review
+
+- **Dependabot:** retain existing configuration.
+- **Codecov:** deferred; no coverage service added.
+- **OpenSSF Scorecard:** deferred; no workflow or permission changes.
+- **Sentry:** deferred pending operational and privacy ownership for location data.
+- **Renovate:** deferred in favour of Dependabot.
+
+No tooling was installed or configured.

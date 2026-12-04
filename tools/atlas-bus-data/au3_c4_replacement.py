@@ -23,11 +23,15 @@ REPLACEMENT_MARKER = "[AU-3-C4-FRIDAY-REPLAY-APPROVED]"
 REPLAY_MARKER = "[AU-3-C4-CONTROLLED-REPLAY]"
 REST_REHEARSAL_MARKER = "[AU-3-C4-REST-ADMISSION-REHEARSAL]"
 REST_REPLACEMENT_MARKER = "[AU-3-C4-REST-REPLAY-APPROVED]"
-REST_AUTHORIZATION_ID = "AU-3-C4-REST-REPLACEMENT-2026-12-04-02"
+REST_AUTHORIZATION_ID = "AU-3-C4-REST-REPLACEMENT-2026-12-04-03"
 REST_REHEARSAL_ARTIFACT_ID = "15825491457"
 REST_REHEARSAL_ARTIFACT_DIGEST = "sha256:c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f"
 FAILED_AUTHORIZED_ATTEMPT_RUN_ID = "47301404851"
 FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA = "a2af14e3a3fe4ba107ebf3edbc405710fab52c01"
+PREVIOUS_REST_AUTHORIZATION_ID = "AU-3-C4-REST-REPLACEMENT-2026-12-04-02"
+PREVIOUS_NATIONAL_ATTEMPT_RUN_ID = "47309800362"
+PREVIOUS_NATIONAL_ATTEMPT_COMMIT_SHA = "445e4db79f6c3243d571e3446b01c3a9f412d379"
+REST_NATIONAL_MARKER = "[AU-3-C4-NATIONAL-COMPLETION-APPROVED]"
 
 _REQUIRED_INTEGRATION_JOBS = {
     "exact-sha-regression", "provisioned-storage-preflight", "pinned-historical-source-integrity",
@@ -201,6 +205,9 @@ def validate_rest_admission_authorization(
     previous_c4_run: Mapping[str, object], previous_c4_jobs: Sequence[Mapping[str, object]],
     previous_c4_artifacts: Mapping[str, object], recovered_attempt_run: Mapping[str, object],
     recovered_attempt_jobs: Sequence[Mapping[str, object]], recovered_attempt_artifact: Mapping[str, object],
+    previous_national_attempt_run: Mapping[str, object],
+    previous_national_attempt_jobs: Sequence[Mapping[str, object]],
+    previous_national_attempt_artifacts: Mapping[str, object],
 ) -> dict[str, object]:
     """Admit one new run from a REST-verified historical artifact and fresh approval."""
     required = {
@@ -209,16 +216,18 @@ def validate_rest_admission_authorization(
         "recoveredArtifactCommitSha", "priorAuthorizationId", "priorAttemptRunId", "priorAttemptCommitSha",
         "priorAttemptOutcome", "originalRunId", "originalCommitSha", "originalReservationArtifactId",
         "originalReservationDigest", "sourceWorkflowRunId", "primaryArtifactId", "primaryArtifactDigest",
-        "tndsArtifactId", "tndsArtifactDigest", "approval", "admissionDecision",
+        "tndsArtifactId", "tndsArtifactDigest", "previousNationalAuthorizationId",
+        "previousNationalAttemptRunId", "previousNationalAttemptCommitSha", "previousNationalAttemptOutcome",
+        "approval", "admissionDecision",
     }
     if not isinstance(manifest, Mapping) or set(manifest) != required:
         raise ValueError("REST C4 authorization manifest has missing or unexpected fields.")
     if (manifest.get("schema") != "atlas-au3-c4-rest-admission-authorization-v1"
             or manifest.get("authorizationId") != REST_AUTHORIZATION_ID
             or manifest.get("state") != "CONSUMED_SINGLE_USE"
-            or manifest.get("approval") != "Technical Director and Product Owner Friday delivery recovery instruction dated 2026-12-04"):
+            or manifest.get("approval") != "Product Owner and Technical Director national pipeline completion instruction dated 2026-12-04"):
         raise ValueError("New REST-admission approval identity is missing or unexpected.")
-    if manifest.get("admissionDecision") != "one exact national historical execution; existing free infrastructure only; no rerun or further attempt authorized":
+    if manifest.get("admissionDecision") != "one exact corrected national historical execution; existing free infrastructure only; no retry authorized":
         raise ValueError("REST C4 admission decision overstates or changes the approved risk.")
     fixed = {
         "branch": BRANCH,
@@ -239,6 +248,10 @@ def validate_rest_admission_authorization(
         "recoveredArtifactDigest": REST_REHEARSAL_ARTIFACT_DIGEST,
         "recoveredArtifactRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
         "recoveredArtifactCommitSha": FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
+        "previousNationalAuthorizationId": PREVIOUS_REST_AUTHORIZATION_ID,
+        "previousNationalAttemptRunId": PREVIOUS_NATIONAL_ATTEMPT_RUN_ID,
+        "previousNationalAttemptCommitSha": PREVIOUS_NATIONAL_ATTEMPT_COMMIT_SHA,
+        "previousNationalAttemptOutcome": "one-use admission passed; pinned primary restored; candidate stopped on missing artifact_identity import; no TNDS preparation or national B0/B; replay and capacity unavailable",
     }
     for key, expected in fixed.items():
         if manifest.get(key) != expected:
@@ -256,9 +269,9 @@ def validate_rest_admission_authorization(
         raise ValueError("REST C4 single-use parent does not match the review rehearsal and pushed event.")
     if not current_commit_sha or current_commit_sha == parent:
         raise ValueError("REST C4 execution commit identity is invalid.")
-    if REST_REPLACEMENT_MARKER not in commit_message or REPLAY_MARKER not in commit_message:
-        raise ValueError("New REST-specific Product Owner approval markers are missing.")
-    forbidden = (REPLACEMENT_MARKER, REST_REHEARSAL_MARKER,
+    if REST_NATIONAL_MARKER not in commit_message or REPLAY_MARKER not in commit_message:
+        raise ValueError("New national-completion Product Owner approval markers are missing.")
+    forbidden = (REST_REPLACEMENT_MARKER, REPLACEMENT_MARKER, REST_REHEARSAL_MARKER,
                  "[AU-3-C3-CONTROLLED-REPLAY]", "[AU-3-C3-ZERO-COST-ATTEMPT-APPROVED]")
     if any(marker in commit_message for marker in forbidden):
         raise ValueError("A closed or rehearsal marker cannot authorize the national execution.")
@@ -323,8 +336,23 @@ def validate_rest_admission_authorization(
         expected_run_id=FAILED_AUTHORIZED_ATTEMPT_RUN_ID, expected_commit_sha=FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
         expected_branch=BRANCH, expected_repository=REPOSITORY,
         expected_repository_id=repo_id, expected_attempt="1")
+    check_run(previous_national_attempt_run, run_id=PREVIOUS_NATIONAL_ATTEMPT_RUN_ID,
+        sha=PREVIOUS_NATIONAL_ATTEMPT_COMMIT_SHA, conclusion="failure", label="Previous one-use national attempt")
+    previous_national_outcomes = _job_conclusions(previous_national_attempt_jobs)
+    if (previous_national_outcomes.get("c4-replacement-reservation") != "success"
+            or previous_national_outcomes.get("c4-national-historical-replay / Compose or restore immutable review candidate") != "failure"
+            or previous_national_outcomes.get("c4-national-independent-restore") != "failure"):
+        raise ValueError("Previous single-use national attempt is not confirmed terminal at the candidate runtime gate.")
+    national_artifacts = previous_national_attempt_artifacts.get("artifacts")
+    national_names = {f"atlas-au3-c3-b0-national-{PREVIOUS_NATIONAL_ATTEMPT_RUN_ID}",
+                      f"atlas-au3-c1-national-prepared-{PREVIOUS_NATIONAL_ATTEMPT_RUN_ID}"}
+    if not isinstance(national_artifacts, list) or any(
+        isinstance(row, Mapping) and row.get("name") in national_names for row in national_artifacts
+    ):
+        raise ValueError("Previous failed attempt unexpectedly retained a national B0 or B checkpoint.")
     return {
         "authorizationId": REST_AUTHORIZATION_ID, "singleUseParentSha": parent,
         "rehearsalRunId": rehearsal_run_id, "historicalArtifactId": REST_REHEARSAL_ARTIFACT_ID,
-        "closedAttemptRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID, "nationalReplayAuthorized": True,
+        "closedAttemptRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
+        "previousNationalAttemptRunId": PREVIOUS_NATIONAL_ATTEMPT_RUN_ID, "nationalReplayAuthorized": True,
     }

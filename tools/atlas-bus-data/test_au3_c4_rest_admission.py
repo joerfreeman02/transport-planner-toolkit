@@ -6,6 +6,8 @@ import unittest
 from au3_c4_replacement import (
     BRANCH, FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA, FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
     ORIGINAL_COMMIT_SHA, ORIGINAL_RESERVATION_DIGEST, ORIGINAL_RESERVATION_ID,
+    PREVIOUS_NATIONAL_ATTEMPT_COMMIT_SHA, PREVIOUS_NATIONAL_ATTEMPT_RUN_ID,
+    PREVIOUS_REST_AUTHORIZATION_ID, REST_NATIONAL_MARKER,
     PRIMARY_SOURCE_DIGEST, REPOSITORY, REST_AUTHORIZATION_ID,
     REST_REHEARSAL_ARTIFACT_DIGEST, REST_REHEARSAL_ARTIFACT_ID, TNDS_SOURCE_DIGEST,
     validate_rest_admission_authorization,
@@ -56,6 +58,10 @@ def fixture() -> dict:
         "priorAttemptRunId": FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
         "priorAttemptCommitSha": FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
         "priorAttemptOutcome": "reservation uploaded and API-verified; immediate actions/download-artifact restore returned Not Found; replay skipped",
+        "previousNationalAuthorizationId": PREVIOUS_REST_AUTHORIZATION_ID,
+        "previousNationalAttemptRunId": PREVIOUS_NATIONAL_ATTEMPT_RUN_ID,
+        "previousNationalAttemptCommitSha": PREVIOUS_NATIONAL_ATTEMPT_COMMIT_SHA,
+        "previousNationalAttemptOutcome": "one-use admission passed; pinned primary restored; candidate stopped on missing artifact_identity import; no TNDS preparation or national B0/B; replay and capacity unavailable",
         "originalRunId": "46652126883",
         "originalCommitSha": ORIGINAL_COMMIT_SHA,
         "originalReservationArtifactId": ORIGINAL_RESERVATION_ID,
@@ -65,12 +71,12 @@ def fixture() -> dict:
         "primaryArtifactDigest": PRIMARY_SOURCE_DIGEST,
         "tndsArtifactId": "15191935225",
         "tndsArtifactDigest": TNDS_SOURCE_DIGEST,
-        "approval": "Technical Director and Product Owner Friday delivery recovery instruction dated 2026-12-04",
-        "admissionDecision": "one exact national historical execution; existing free infrastructure only; no rerun or further attempt authorized",
+        "approval": "Product Owner and Technical Director national pipeline completion instruction dated 2026-12-04",
+        "admissionDecision": "one exact corrected national historical execution; existing free infrastructure only; no retry authorized",
     }
     return {
         "manifest": manifest,
-        "commit_message": "[AU-3-C4-REST-REPLAY-APPROVED] [AU-3-C4-CONTROLLED-REPLAY]",
+        "commit_message": REST_NATIONAL_MARKER + " [AU-3-C4-CONTROLLED-REPLAY]",
         "current_branch": BRANCH, "current_commit_sha": CURRENT, "commit_parent_sha": PARENT,
         "event_before_sha": PARENT, "run_attempt": 1, "repository_id": REPO_ID,
         "rehearsal_run": workflow_run(REHEARSAL_RUN_ID, PARENT, "success"),
@@ -106,6 +112,19 @@ def fixture() -> dict:
             REST_REHEARSAL_ARTIFACT_DIGEST, FAILED_AUTHORIZED_ATTEMPT_RUN_ID,
             FAILED_AUTHORIZED_ATTEMPT_COMMIT_SHA,
         ),
+        "previous_national_attempt_run": workflow_run(
+            PREVIOUS_NATIONAL_ATTEMPT_RUN_ID, PREVIOUS_NATIONAL_ATTEMPT_COMMIT_SHA, "failure",
+        ),
+        "previous_national_attempt_jobs": jobs({
+            "c4-replacement-reservation": "success",
+            "c4-national-historical-replay / Compose or restore immutable review candidate": "failure",
+            "c4-national-independent-restore": "failure",
+        }),
+        "previous_national_attempt_artifacts": {"artifacts": [
+            {"name": "atlas-au3-readonly-preflight-47309800362"},
+            {"name": "atlas-au3-c3-b0-rehearsal-47309800362"},
+            {"name": "atlas-au3-c3-b-rehearsal-47309800362"},
+        ]},
     }
 
 
@@ -156,6 +175,15 @@ class RestAdmissionTests(unittest.TestCase):
         rows[1]["conclusion"] = "success"
         with self.assertRaisesRegex(ValueError, "not confirmed without replay"):
             validate(recovered_attempt_jobs=rows)
+
+    def test_previous_consumed_national_attempt_must_be_terminal_and_without_national_checkpoint(self):
+        rows = fixture()["previous_national_attempt_jobs"]
+        rows[1]["conclusion"] = "success"
+        with self.assertRaisesRegex(ValueError, "candidate runtime gate"):
+            validate(previous_national_attempt_jobs=rows)
+        artifacts = {"artifacts": [{"name": "atlas-au3-c3-b0-national-47309800362"}]}
+        with self.assertRaisesRegex(ValueError, "national B0 or B checkpoint"):
+            validate(previous_national_attempt_artifacts=artifacts)
 
     def test_manifest_rejects_scope_expansion(self):
         manifest = copy.deepcopy(fixture()["manifest"])

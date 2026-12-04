@@ -91,7 +91,8 @@ assert.match(integration, /name: atlas-au3-c4-probe-b0-[\s\S]*?content[\s\S]*?ch
 assert.match(integration, /name: atlas-au3-c4-probe-b-[\s\S]*?content[\s\S]*?checkpoint-manifest\.json/);
 assert.match(c4Reservation, /atlas-au3-c4-single-replacement-reservation/);
 assert.match(c4Reservation, /create_au3_c4_reservation\.py --mode national/);
-assert.match(c4Reservation, /\[AU-3-C4-REST-REPLAY-APPROVED\]/);
+assert.match(c4Reservation, /\[AU-3-C4-NATIONAL-COMPLETION-APPROVED\]/);
+assert.match(c4Reservation, /c4-previous-national-attempt-run\.json/);
 assert.match(c4Reservation, /c4-rest-rehearsal-run\.json/);
 assert.match(c4Reservation, /c4-recovered-attempt-artifact\.json/);
 assert.doesNotMatch(c4Reservation, /actions\/upload-artifact|actions\/download-artifact/,
@@ -105,7 +106,7 @@ assert.match(restAdmission, /-lt 4/);
 assert.match(restAdmission, /national preparation/);
 assert.doesNotMatch(restAdmission, /actions: write|contents: write|upload-artifact@v4/);
 assert.match(c4Replay, /needs: \[.*c4-replacement-reservation\]/);
-assert.match(c4Replay, /\[AU-3-C4-REST-REPLAY-APPROVED\]/);
+assert.match(c4Replay, /\[AU-3-C4-NATIONAL-COMPLETION-APPROVED\]/);
 assert.match(c4Restore, /artifact-ids: \$\{\{ steps\.artifacts\.outputs\.b0_id \}\}/);
 assert.match(c4Restore, /find "\$B0_ARTIFACT_ROOT" -type f -name checkpoint-manifest\.json/);
 assert.doesNotMatch(c4Restore, /RESERVATION_ID|RESERVATION_ROOT|c4-replacement-reservation\.json/);

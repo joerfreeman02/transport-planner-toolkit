@@ -16,7 +16,7 @@ from au3_c4_replacement import (
 
 INTEGRATION_MARKER = "[AU-3-C4-RESERVATION-INTEGRATION]"
 AUTHORIZATION_PATH = "docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json"
-REST_AUTHORIZATION_PATH = "docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json"
+REST_AUTHORIZATION_PATH = "docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04-03.json"
 
 
 def _workflow_context(environ: Mapping[str, str]) -> tuple[dict[str, object], str, str, str]:
@@ -94,6 +94,9 @@ def create_reservation(mode: str, *, environ: Mapping[str, str], evidence_root: 
             recovered_attempt_run=evidence("c4-recovered-attempt-run.json"),
             recovered_attempt_jobs=jobs("c4-recovered-attempt-jobs.json"),
             recovered_attempt_artifact=evidence("c4-recovered-attempt-artifact.json"),
+            previous_national_attempt_run=evidence("c4-previous-national-attempt-run.json"),
+            previous_national_attempt_jobs=jobs("c4-previous-national-attempt-jobs.json"),
+            previous_national_attempt_artifacts=evidence("c4-previous-national-attempt-artifacts.json"),
         )
         return {
             "schema": "atlas-au3-c4-rest-admission-consumption-v1",

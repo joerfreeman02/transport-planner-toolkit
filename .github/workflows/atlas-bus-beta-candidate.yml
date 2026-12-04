@@ -66,6 +66,9 @@ jobs:
     name: Compose or restore immutable review candidate
     if: startsWith(github.ref, 'refs/heads/codex/')
     runs-on: ubuntu-latest
+    env:
+      # Inline candidate validators import the repository-local identity helpers.
+      PYTHONPATH: ${{ github.workspace }}/tools/atlas-bus-data
     timeout-minutes: 360
     steps:
       - name: Check out exact feature commit
@@ -249,7 +252,6 @@ jobs:
           python - <<'PY'
           import json,os
           from pathlib import Path
-          from artifact_identity import normalize_sha256
           manifest=json.loads(Path('source-snapshot/manifest.json').read_text())
           producer=manifest.get('producer') or {}
           expected=os.environ['PRIMARY_RUN']

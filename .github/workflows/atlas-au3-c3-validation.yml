@@ -17,7 +17,7 @@ on:
       - docs/atlas/AU-3-C4-ARTIFACT-IDENTITY-AND-RECOVERY-ASSURANCE.md
       - docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION.json
       - docs/atlas/AU-3-C4-REPLACEMENT-AUTHORIZATION-2026-12-04.json
-      - docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json
+      - docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04-03.json
 
 permissions:
   actions: read
@@ -175,7 +175,7 @@ jobs:
           retention-days: 90
 
   pinned-historical-source-integrity:
-    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') }}
+    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && !contains(github.event.head_commit.message, '[AU-3-C4-NATIONAL-COMPLETION-APPROVED]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -737,7 +737,7 @@ jobs:
 
   c4-replacement-reservation:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-NATIONAL-COMPLETION-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -755,7 +755,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json
+          test -f docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04-03.json
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15491061602" > "$RUNNER_TEMP/c4-original-reservation.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46652126883" > "$RUNNER_TEMP/c4-original-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/46652126883/jobs?per_page=100" > "$RUNNER_TEMP/c4-original-jobs.json"
@@ -765,10 +765,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/47301404851" > "$RUNNER_TEMP/c4-recovered-attempt-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/47301404851/jobs?per_page=100" > "$RUNNER_TEMP/c4-recovered-attempt-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15825491457" > "$RUNNER_TEMP/c4-recovered-attempt-artifact.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47309800362" > "$RUNNER_TEMP/c4-previous-national-attempt-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47309800362/jobs?per_page=100" > "$RUNNER_TEMP/c4-previous-national-attempt-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47309800362/artifacts?per_page=100" > "$RUNNER_TEMP/c4-previous-national-attempt-artifacts.json"
           python - <<'PY'
           import json
           from pathlib import Path
-          manifest=json.loads(Path('docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json').read_text())
+          manifest=json.loads(Path('docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04-03.json').read_text())
           run_id=manifest.get('rehearsalRunId')
           if not isinstance(run_id,str) or not run_id.isdigit(): raise SystemExit('C4 REST rehearsal run identity is invalid.')
           Path('rest-rehearsal-run-id.txt').write_text(run_id)
@@ -781,13 +784,13 @@ jobs:
         env:
           EXPECTED_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
-          python tools/atlas-bus-data/create_au3_c4_reservation.py --mode national --manifest docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json --evidence-root "$RUNNER_TEMP" --output "$RUNNER_TEMP/c4-admission-consumption.json"
+          python tools/atlas-bus-data/create_au3_c4_reservation.py --mode national --manifest docs/atlas/AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04-03.json --evidence-root "$RUNNER_TEMP" --output "$RUNNER_TEMP/c4-admission-consumption.json"
           cat "$RUNNER_TEMP/c4-admission-consumption.json" >> "$GITHUB_STEP_SUMMARY"
           echo 'No new reservation artifact is required or downloaded; the committed consumed-single-use manifest and this exact workflow run are the durable admission record.' >> "$GITHUB_STEP_SUMMARY"
 
   c4-national-historical-replay:
     needs: [provisioned-storage-preflight, exact-sha-regression, b0-create-and-upload, b0-independent-restore-and-b-verify, c4-replacement-reservation]
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-NATIONAL-COMPLETION-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]')
     uses: ./.github/workflows/atlas-bus-beta-candidate.yml
     with:
       mode: compose
@@ -802,7 +805,7 @@ jobs:
 
   c4-national-independent-restore:
     needs: [c4-replacement-reservation, c4-national-historical-replay]
-    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]') && needs.c4-national-historical-replay.result != 'skipped'
+    if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[AU-3-C4-NATIONAL-COMPLETION-APPROVED]') && contains(github.event.head_commit.message, '[AU-3-C4-CONTROLLED-REPLAY]') && needs.c4-national-historical-replay.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

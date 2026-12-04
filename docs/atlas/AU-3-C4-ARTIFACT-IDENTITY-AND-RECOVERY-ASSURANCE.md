@@ -171,7 +171,29 @@ Metadata verification and actual archive retrieval prove different things. API m
 
 The new authorization is separately recorded in AU-3-C4-REST-ADMISSION-AUTHORIZATION-2026-12-04.json as AU-3-C4-REST-REPLACEMENT-2026-12-04-02, bound to direct parent and rehearsal commit a71b7a640e6c56e16eb76dbbc7202083e57d2f9c and successful rehearsal run 47308670419. It retains the exact primary artifact 15189771956 / sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c and TNDS artifact 15191935225 / sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d from run 45980750752. The one direct-child workflow is bounded to branch, exact parent/event, attempt 1, the new approval markers, existing free infrastructure, and closed prior attempts. Its durable consumption record is the committed single-use manifest plus the exact workflow run and validation summary; it does not depend on uploading and immediately re-downloading another reservation. No further national execution or rerun is authorized.
 
-At the time of this handover update, the one newly authorized national historical preparation is being launched from the exact direct child of the successful rehearsal commit. Its final outcome, checkpoints, independent restores and capacity measurements will be appended after GitHub completes the run. No new source acquisition is included.
+The one newly authorized national historical preparation has completed with a workflow failure before national preparation. The authorization is consumed and terminal; there is no retry or second execution.
+
+### Sole national attempt result — 4 December 2026
+
+The one-use authorization was consumed by run `47309800362`, attempt 1, commit `445e4db79f6c3243d571e3446b01c3a9f412d379`, a direct child of the successful non-consuming rehearsal commit `a71b7a640e6c56e16eb76dbbc7202083e57d2f9c`. The run conclusion is `failure`. Its exact-admission validator passed; exact-head Run #75 regression passed (full deterministic ATLAS suite, 365 Bus-data/publication tests and 15 review/source-integration tests); read-only storage preflight passed; and the small synthetic B0/B rehearsal plus separate-runner recovery passed. These are rehearsal and regression results, not national checkpoints.
+
+The national candidate job `144964480904` restored the explicitly pinned primary raw snapshot from run `45980750752` / artifact `15189771956`; no fresh acquisition path was used. It then failed at the inline primary-manifest identity validation with `ModuleNotFoundError: No module named 'artifact_identity'`: the workflow step imported `artifact_identity` without adding `tools/atlas-bus-data` to `PYTHONPATH`. This root cause is directly shown in the job log. TNDS artifact `15191935225` was not restored, and preparation/build did not proceed. The independent national restore job `144965579809` failed to locate national checkpoint artifacts because national B0 was never produced.
+
+There is no national B0 or B checkpoint, no national independent restore, no candidate manifest, no five-root capacity result, no regional-payload or largest-file measurement, and no runner-disk measurement. The only run artifacts are preflight and synthetic rehearsal artifacts: preflight `15828725859` (1,090 bytes, `sha256:8b90dcb0d58198cb92e70c40c4949e23c68f443fa45710e36f01213f218bc569`); rehearsal B0 `15828710872` (6,796 bytes, `sha256:babec25ce7738c0c49631b4957ab2fa09125942f1e3926add2a0d51c7eaeb202`); rehearsal B `15828670946` (1,390 bytes, `sha256:4ca815af9b6f881bb4f2e850dd4b4fcae32777249f6c1ac8989ab5d7608aedb7`). The previously validated historical reservation ZIP and pinned primary/TNDS/NPTG artifacts remain unchanged. The missing module import is a workflow plumbing defect, but this consumed authorization does not permit a corrective rerun; a future national execution requires a new explicit authorization.
+
+The bounded read-only REST verification had already established that artifact `15825491457` was retrievable intact by exact ID, its 696-byte archive SHA-256 was `c27587500dafc935e644895fff713639d88d042a73cb40cecaac9269494d136f`, ZIP integrity passed, and the embedded reservation matched its closed identity. Metadata identity and successful byte retrieval are separate checks; the earlier immediate action-download `Not Found` cause remains unconfirmed. The successful REST read does not change the one-use rule.
+
+No production, main, PR #56, active Bank B, live routing, deployment, paid service or fresh source acquisition was used or changed. No national checkpoint was available to preserve. The `$0` restriction remained in force; actual billed usage for this run was not independently checked through billing telemetry. The authorization is terminal; do not rerun, retry, repair-and-replay, or bypass the gate.
+
+### IET reflection on the failed national attempt
+
+1. Why did a successful exact-ID historical ZIP retrieval satisfy the reservation content gate, while the missing `artifact_identity` import still correctly stopped national preparation?
+2. Which workflow/job/run/commit identifies the one-use attempt, and how is its direct-parent relationship established?
+3. Which source was restored before failure, which pinned source was never restored, and why does that not count as source reacquisition?
+4. Which successful B0/B results were synthetic rehearsals, and what evidence would be required before claiming national recoverability or capacity?
+5. What exact new approval is required before correcting the PYTHONPATH defect and attempting national preparation again?
+
+UK-SPEC opportunities: **A** diagnose the runtime import environment from the hosted step; **B** design robust workflow module paths and regression coverage; **C** preserve single-use authorization and fail-closed recovery; **D** distinguish rehearsal, source restore and national checkpoint evidence; **E** honor no-cost and no-retry boundaries while communicating actual failure. These prompts do not establish personal competence or CPD.
 
 ### AU-1 production integration reconciliation
 

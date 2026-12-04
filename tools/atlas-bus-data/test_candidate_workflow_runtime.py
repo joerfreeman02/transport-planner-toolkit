@@ -123,8 +123,8 @@ class CandidateWorkflowRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         provenance = json.loads((candidate_status / "review-source-provenance.json").read_text(encoding="utf-8"))
-        self.assertEqual(provenance["primary"]["artifactDigest"], "0c" * 32)
-        self.assertEqual(provenance["tnds"]["artifactDigest"], "20" * 32)
+        self.assertEqual(provenance["primary"]["artifactDigest"], "sha256:" + "0c" * 32)
+        self.assertEqual(provenance["tnds"]["artifactDigest"], "sha256:" + "20" * 32)
         self.assertEqual(provenance["primary"]["artifactName"], "atlas-reference-source-snapshot-45980750752")
         self.assertEqual(provenance["tnds"]["artifactName"], "atlas-tnds-quarantined-45980750752")
 

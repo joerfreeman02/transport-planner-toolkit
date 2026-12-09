@@ -14,7 +14,7 @@ The original TNDS snapshot is artifact `15191935225`, from the same producer run
 
 ## Route 230 — Pipers Lane
 
-The original TNDS source **does contain** Route 230 at both public Pipers control stops. The matched TransXChange member is `sources/SE.zip/bed_52-230-_-y08-1.xml` (320,103 bytes; SHA-256 `0e64f1b5c6d13a96350592e4939b60fd1a74a7e6775bb46b954a633bb074f12c`). The corrected repository parser returns service `52-230-_-y08-1`, Centrebus South (`CBBH`), outbound Lyons Community Centre to Caddington Woods, validity 16 November 2026 to 31 July 2027.
+The original TNDS source **does contain** Route 230 at both public Pipers control stops. The authenticated archive scan inspected 3,041 XML members with no oversized members. Two files matched the bounded stop/route text filter; parsing confirmed `bed_51-231-_-y08-1.xml` contains no Route 230 pattern and `bed_52-230-_-y08-1.xml` contains the relevant one. That member is 320,103 bytes and hashes to `0e64f1b5c6d13a96350592e4939b60fd1a74a7e6775bb46b954a633bb074f12c`. The corrected repository parser returns service `52-230-_-y08-1`, Centrebus South (`CBBH`), outbound Lyons Community Centre to Caddington Woods, validity 16 November 2026 to 31 July 2027.
 
 Its ordered pattern includes Hillcrest Park (`021028151`) followed by Manor Road (`021013517`) in Woodside. The source has 15 distinct departures per weekday and Saturday at Hillcrest Park from 06:10 to 20:10 at hourly intervals; Manor Road departures are 06:12 to 20:12, also hourly. There is no Sunday schedule at those stops. TNDS calendar records retain weekday and Saturday profiles, but each is **partial** because `SpecialDaysOperation` is present and is not resolved by the current adapter. Do not treat these as fully adjudicated special-day rules.
 

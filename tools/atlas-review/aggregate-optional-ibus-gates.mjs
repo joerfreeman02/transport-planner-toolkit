@@ -9,7 +9,8 @@ const gateNames = [
   ['candidateRuntime', 'CANDIDATE_RUNTIME'],
   ['busPythonTests', 'BUS_PYTHON_TESTS'],
   ['reviewPythonTests', 'REVIEW_PYTHON_TESTS'],
-  ['checkpointRecovery', 'CHECKPOINT_RECOVERY']
+  ['checkpointRecovery', 'CHECKPOINT_RECOVERY'],
+  ['sourceEvidence', 'SOURCE_EVIDENCE']
 ];
 const outcomePath = process.env.ATLAS_GATE_OUTCOMES_PATH;
 if (!outcomePath) throw new Error('ATLAS_GATE_OUTCOMES_PATH is required.');

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { startReviewServer } from '../../tools/atlas-review/review-server.mjs';
 import { mockAccessRouting, mockMapTiles } from './browser-test-helpers.mjs';
@@ -13,6 +14,12 @@ if (!candidateDataArg) throw new Error('Usage: node tests/atlas/optional-ibus-re
 const rootDir = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const candidateDataRoot = path.resolve(candidateDataArg);
 const temporaryRoot = process.env.ATLAS_TEST_TEMP_ROOT ? path.resolve(process.env.ATLAS_TEST_TEMP_ROOT) : os.tmpdir();
+const browserScenario = ({
+  waltham: { id: 'waltham-cross', address: 'Waltham Cross Bus Station, Hertfordshire', latitude: 51.6857829, longitude: -0.0330001, radius: 700, requireTfLOperatorEvidence: true, requiredRoutes: [] },
+  pipers: { id: 'pipers-lane', address: 'Pipers Lane, Aley Green, Caddington', latitude: 51.852700, longitude: -0.454343, radius: 700, requireTfLOperatorEvidence: false, requiredRoutes: ['230', '231'] },
+  chingford: { id: 'normanshire-drive-chingford', address: 'Normanshire Drive, Chingford', latitude: 51.616596, longitude: -0.0117893, radius: 250, requireTfLOperatorEvidence: false, requiredRoutes: ['657'] },
+})[process.env.ATLAS_OPTIONAL_BROWSER_SCENARIO || 'waltham'];
+if (!browserScenario) throw new Error(`Unknown optional-iBus Browser scenario: ${process.env.ATLAS_OPTIONAL_BROWSER_SCENARIO}`);
 const temporary = await mkdtemp(path.join(temporaryRoot, 'atlas-optional-candidate-browser-'));
 const stateFile = path.join(temporary, 'review-state.json');
 let review;
@@ -26,6 +33,8 @@ let assessedStops = [];
 let sourcesAndChecks = '';
 let renderedRows = [];
 const qualificationFailures = [];
+const tflResponseReads = [];
+const responseBodyLimitBytes = 2 * 1024 * 1024;
 function zipEntry(bytes, entryName) {
   for (let offset = 0; offset + 46 <= bytes.length;) {
     if (bytes.readUInt32LE(offset) !== 0x02014b50) { offset += 1; continue; }
@@ -98,33 +107,87 @@ try {
   const pageErrors = [];
   const ibusRequests = [];
   const tflResponses = [];
-  const tflResponseReads = [];
+  const tflResponseEvidenceDir = reportArg ? path.join(path.dirname(path.resolve(reportArg)), 'tfl-responses') : null;
+  if (tflResponseEvidenceDir) await mkdir(tflResponseEvidenceDir, { recursive: true });
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => { if (/tfl-ibus\/manifest\.json/i.test(request.url())) ibusRequests.push(request.url()); });
   page.on('response', response => {
     const url = new URL(response.url());
     if (url.hostname !== 'api.tfl.gov.uk') return;
-    const entry = { endpoint: url.pathname, status: response.status(), contentType: response.headers()['content-type'] ?? null, recordCount: null, routeNumbers: [], operators: [] };
+    const request = response.request();
+    const headers = response.headers();
+    const safeQueryKeys = new Set(['categories', 'date', 'direction', 'lat', 'lon', 'mode', 'modes', 'naptanId', 'radius', 'returnLines', 'stopPointId', 'stopTypes', 'time', 'timeIs', 'towards', 'useStopPointId']);
+    const entry = {
+      endpoint: url.pathname,
+      safeQuery: [...url.searchParams.entries()].filter(([key]) => safeQueryKeys.has(key)).map(([key, value]) => [key, value]),
+      method: request.method(), status: response.status(),
+      responseHeaders: Object.fromEntries(['content-type', 'date', 'etag', 'last-modified', 'cache-control'].filter(key => headers[key]).map(key => [key, headers[key]])),
+      effectiveAssessmentDate: candidateAssessmentDate, bodySha256: null, bodyBytes: null, bodyFile: null, bodyCapture: 'pending',
+      recordCount: null, routeNumbers: [], operators: [], timetableEvidence: null,
+    };
     tflResponses.push(entry);
     tflResponseReads.push((async () => {
       try {
-        const body = await response.json();
-        const records = Array.isArray(body) ? body : [body];
-        entry.recordCount = records.length;
-        entry.routeNumbers = [...new Set(records.map(row => String(row.lineName ?? row.lineId ?? row.route ?? '')).filter(Boolean))].slice(0, 30);
-        entry.operators = [...new Set(records.map(row => String(row.operatorName ?? row.operator ?? '')).filter(Boolean))].slice(0, 30);
+        const contentLength = Number(headers['content-length'] ?? 0);
+        if (contentLength > responseBodyLimitBytes) {
+          entry.bodyCapture = 'omitted-response-exceeds-2MiB-limit';
+          return;
+        }
+        const bytes = await response.body();
+        entry.bodyBytes = bytes.length;
+        entry.bodySha256 = createHash('sha256').update(bytes).digest('hex');
+        if (bytes.length > responseBodyLimitBytes) {
+          entry.bodyCapture = 'omitted-response-exceeds-2MiB-limit';
+          return;
+        }
+        const bodyText = bytes.toString('utf8');
+        let body;
+        try { body = JSON.parse(bodyText); } catch { body = null; }
+        const records = Array.isArray(body) ? body : [];
+        const timetableRoutes = Array.isArray(body?.timetable?.routes) ? body.timetable.routes : Array.isArray(body?.routes) ? body.routes : [];
+        const stopPoints = Array.isArray(body?.stopPoints) ? body.stopPoints : [];
+        entry.recordCount = records.length || timetableRoutes.length || stopPoints.length;
+        entry.routeNumbers = [...new Set([...records, ...timetableRoutes].map(row => String(row.lineName ?? row.lineId ?? row.route ?? '')).filter(Boolean))].slice(0, 30);
+        entry.operators = [...new Set([...records, ...timetableRoutes].map(row => String(row.operatorName ?? row.operator ?? '')).filter(Boolean))].slice(0, 30);
+        if (/timetable/i.test(url.pathname)) {
+          const patterns = timetableRoutes.flatMap(route => Array.isArray(route?.stationIntervals) ? route.stationIntervals : []);
+          const schedules = timetableRoutes.flatMap(route => Array.isArray(route?.schedules) ? route.schedules : []);
+          const scheduledJourneys = schedules.reduce((count, schedule) => count
+            + (Array.isArray(schedule?.knownJourneys) ? schedule.knownJourneys.length : 0)
+            + Number(Boolean(schedule?.firstJourney)) + Number(Boolean(schedule?.lastJourney)), 0);
+          const operatingPeriods = schedules.reduce((count, schedule) => count + (Array.isArray(schedule?.periods) ? schedule.periods.length : 0), 0);
+          entry.timetableEvidence = { routeCount: timetableRoutes.length, patternCount: patterns.length, scheduleCount: schedules.length, scheduledJourneyCount: scheduledJourneys, operatingPeriodCount: operatingPeriods };
+        }
+        if (tflResponseEvidenceDir) {
+          const bodyFile = `response-${String(tflResponses.indexOf(entry) + 1).padStart(3, '0')}.json`;
+          await writeFile(path.join(tflResponseEvidenceDir, bodyFile), bytes);
+          entry.bodyFile = path.join('tfl-responses', bodyFile).replaceAll('\\', '/');
+          entry.bodyCapture = 'complete';
+          await writeFile(`${path.resolve(reportArg)}.tfl-responses.partial.json`, `${JSON.stringify({ scenario: browserScenario.id, assessmentDate: candidateAssessmentDate, responses: tflResponses }, null, 2)}\n`);
+        } else entry.bodyCapture = 'captured-in-memory';
       } catch (error) { entry.bodyReadError = error.message; }
+      finally {
+        if (tflResponseEvidenceDir) {
+          await writeFile(`${path.resolve(reportArg)}.tfl-responses.partial.json`, `${JSON.stringify({ scenario: browserScenario.id, assessmentDate: candidateAssessmentDate, responses: tflResponses }, null, 2)}\n`);
+        }
+      }
     })());
   });
-  diagnosticContext = { identity, candidateAssessmentDate, tflResponses, pageErrors, ibusRequests };
+  diagnosticContext = { identity, candidateAssessmentDate, scenario: browserScenario, tflResponses, pageErrors, ibusRequests };
   await mockMapTiles(page);
   await mockAccessRouting(page);
   await page.route('https://nominatim.openstreetmap.org/**', route => route.fulfill({
     status: 200, contentType: 'application/json',
-    body: JSON.stringify([{ lat: '51.6858', lon: '-0.0330', display_name: 'Waltham Cross Bus Station, Hertfordshire, England', address: { amenity: 'Waltham Cross Bus Station', town: 'Waltham Cross', county: 'Hertfordshire' } }])
+    body: JSON.stringify([{ lat: String(browserScenario.latitude), lon: String(browserScenario.longitude), display_name: `${browserScenario.address}, England`, address: { amenity: browserScenario.address, town: browserScenario.id, county: 'Hertfordshire' } }])
   }));
   if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE === '1') {
-    await page.route('https://api.tfl.gov.uk/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('https://api.tfl.gov.uk/**', route => {
+      const isStopPointLookup = new URL(route.request().url()).pathname === '/StopPoint';
+      const stopPoints = browserScenario.id === 'normanshire-drive-chingford' && isStopPointLookup
+        ? [{ id: '490008982E', naptanId: '490008982E', commonName: 'Normanshire Drive', lat: browserScenario.latitude, lon: browserScenario.longitude, stopType: 'NaptanOnstreetBusCoachStop', lines: [{ id: '657', name: '657' }] }]
+        : [];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(isStopPointLookup ? { stopPoints } : []) });
+    });
   }
   await page.goto(review.url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.body.dataset.atlasIbusRuntimeProfile === 'intentionally-omitted-preview', null, { timeout: 15000 });
@@ -133,15 +196,15 @@ try {
   if (await modulesView.isVisible()) await modulesView.click();
   await page.locator('.quick-start a[href="#bus"]').click();
   await page.locator('#address').waitFor({ state: 'visible' });
-  await page.locator('#address').fill('Waltham Cross Bus Station, Hertfordshire');
+  await page.locator('#address').fill(browserScenario.address);
   await page.locator('#addressForm button[type="submit"]').click();
   await page.locator('#candidateList button').filter({ hasText: 'Use this result' }).waitFor({ state: 'visible', timeout: 15000 });
   await page.locator('#candidateList button').filter({ hasText: 'Use this result' }).click();
   selectedSite = await page.locator('#siteStageSummary').innerText();
   await page.locator('#confirmAssessmentPoint').click();
-  await page.locator('#radius').fill('700');
+  await page.locator('#radius').fill(String(browserScenario.radius));
   await page.locator('[data-workflow-step="3"]').click();
-  assert.equal(await page.locator('#radius').inputValue(), '700', 'Assessment radius is reached only after normal site selection and confirmation.');
+  assert.equal(await page.locator('#radius').inputValue(), String(browserScenario.radius), 'Assessment radius is reached only after normal site selection and confirmation.');
   await page.locator('[data-workflow-step="4"]').click();
   assert.equal(await page.locator('#findStops').isEnabled(), true, 'Normal workflow must enable assessment only after confirmation.');
   await page.locator('#findStops').click();
@@ -163,15 +226,18 @@ try {
   const missingOperatorQualificationVisible = /TfL iBus operator enrichment was intentionally omitted[\s\S]*?operator attribution may remain unresolved/i.test(sourcesAndChecks);
   await Promise.all(tflResponseReads);
   const tflTimetableResponses = tflResponses.filter(item => /arrivals|timetable/i.test(item.endpoint));
-  const tflTimetableEvidenceObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300 && (item.recordCount ?? 0) > 0);
+  const tflTimetableEvidenceObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300
+    && (item.timetableEvidence?.patternCount ?? 0) > 0
+    && ((item.timetableEvidence?.scheduledJourneyCount ?? 0) > 0 || (item.timetableEvidence?.operatingPeriodCount ?? 0) > 0));
   const tflHttpFailureObserved = tflTimetableResponses.some(item => item.status >= 400);
   const tflEmptyTimetableResponseObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300 && item.recordCount === 0);
   renderedRows = await page.locator('.bus-service-summary tbody tr:not(.service-note)').evaluateAll(rows => rows.map(row => Object.fromEntries([...row.querySelectorAll('td[data-label]')].map(cell => [cell.dataset.label, cell.innerText.replace(/\s+/g, ' ').trim()]))));
   const browserRoutes = [...new Set(renderedRows.map(row => row.Route?.trim()).filter(value => /^[A-Z]*\d+[A-Z]*$/i.test(value ?? '')))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  for (const route of browserScenario.requiredRoutes) if (!browserRoutes.includes(route)) qualificationFailures.push(`Required source-derived route ${route} was absent from the rendered ${browserScenario.id} assessment.`);
   const tflUnavailableQualificationVisible = /TfL[^.;\n]{0,180}(?:unavailable|failed|incomplete|could not be checked)|timetable data unavailable(?:\/incomplete)?/i.test(sourcesAndChecks);
-  diagnosticContext = { identity, candidateAssessmentDate, selectedSite, assessmentPhase, assessedStops, sourcesAndChecks, renderedRows, browserRoutes, tflResponses, tflTimetableEvidenceObserved, tflHttpFailureObserved, tflEmptyTimetableResponseObserved, pageErrors, ibusRequests };
+  diagnosticContext = { identity, candidateAssessmentDate, scenario: browserScenario, selectedSite, assessmentPhase, assessedStops, sourcesAndChecks, renderedRows, browserRoutes, tflResponses, tflTimetableEvidenceObserved, tflHttpFailureObserved, tflEmptyTimetableResponseObserved, pageErrors, ibusRequests };
   const knownOperatorRows = renderedRows.filter(row => String(row.Operator ?? '').trim() && !/unknown|unresolved|not identified/i.test(String(row.Operator)));
-  if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE !== '1') {
+  if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE !== '1' && browserScenario.requireTfLOperatorEvidence) {
     if (!knownOperatorRows.length) qualificationFailures.push('No identified operator was exercised in rendered service rows.');
     if (tflTimetableEvidenceObserved && !missingOperatorQualificationVisible) qualificationFailures.push('TfL timetable evidence was returned but its intentionally omitted iBus operator qualification is absent from Sources & Checks.');
     if (!tflTimetableEvidenceObserved) qualificationFailures.push('No positive live TfL timetable response was observed, so the unresolved-operator case was not exercised.');
@@ -219,10 +285,10 @@ try {
     outcome: qualificationFailures.length ? 'FAIL' : 'PASS', failures: qualificationFailures, profile: identity.tflIbusProfile, sourceState: identity.tflIbusSourceState,
     busSchema: busManifest.schema, tndsSchema: tndsManifest.schema,
     browser: {
-      title: await page.title(), selectedSite, siteConfirmedThroughUi: true, assessmentSettingsReachedThroughUi: true,
+      title: await page.title(), scenario: browserScenario, selectedSite, siteConfirmedThroughUi: true, assessmentSettingsReachedThroughUi: true,
       assessmentDate: candidateAssessmentDate, assessmentPhase, assessedStops, sourcesAndChecksVisible: sourcesAndChecks.length > 0,
       sourcesAndChecks, renderedRows, browserRoutes, knownOperatorRows: knownOperatorRows.length,
-      tflEvidence: { timetableResponseCount: tflTimetableResponses.length, positiveTimetableEvidenceObserved: tflTimetableEvidenceObserved, httpFailureObserved: tflHttpFailureObserved, emptyTimetableResponseObserved: tflEmptyTimetableResponseObserved, unavailableQualificationVisible: tflUnavailableQualificationVisible, responses: tflTimetableResponses },
+      tflEvidence: { responseCount: tflResponses.length, timetableResponseCount: tflTimetableResponses.length, positiveTimetableEvidenceObserved: tflTimetableEvidenceObserved, httpFailureObserved: tflHttpFailureObserved, emptyTimetableResponseObserved: tflEmptyTimetableResponseObserved, unavailableQualificationVisible: tflUnavailableQualificationVisible, responses: tflResponses, timetableResponses: tflTimetableResponses },
       missingOperatorQualificationVisible, acknowledgementRequiredAndCompleted: acknowledged,
       wordExport: { filename: wordDownload.suggestedFilename(), validDocxArchive: true, includesAssessmentMap: true, wordRoutes, serviceRows: wordRows.length, parityFields },
       standaloneMap: { filename: mapDownload.suggestedFilename(), validPdf: true, page: 'A3 landscape' }, interactionScreenshot,
@@ -230,6 +296,7 @@ try {
     }
   };
 } catch (error) {
+  await Promise.allSettled(tflResponseReads);
   if (!report) {
     let diagnosticScreenshot = null;
     if (page && reportArg) {

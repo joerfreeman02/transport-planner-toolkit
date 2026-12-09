@@ -34,6 +34,22 @@ jobs:
       EXPECTED_B_COMMIT: '03ed509328466c222c9b48330ad5fe948b45ac32'
       EXPECTED_B_BRANCH: 'codex/atlas-auto-updater-au3-c3-20261130'
       EXPECTED_B_EXPIRY: '2027-03-04'
+      EXPECTED_PRIMARY_SOURCE_RUN: '45980750752'
+      EXPECTED_PRIMARY_SOURCE_ARTIFACT_ID: '15189771956'
+      EXPECTED_PRIMARY_SOURCE_NAME: 'atlas-reference-source-snapshot-45980750752'
+      EXPECTED_PRIMARY_SOURCE_DIGEST: 'sha256:0ce5d2e363e1ac44786bc5f384a9f71f809940207bd7cb1e91dff8a9c5c1fe5c'
+      EXPECTED_PRIMARY_SOURCE_COMMIT: 'a88a56443e86c4e3ad35fef6d306c7a442181d71'
+      EXPECTED_PRIMARY_SOURCE_BRANCH: 'codex/atlas-auto-updater-au3-20261127'
+      EXPECTED_PRIMARY_SOURCE_EXPIRY: '2027-02-25'
+      EXPECTED_PRIMARY_SOURCE_SIZE: '2305014336'
+      EXPECTED_TNDS_SOURCE_RUN: '45980750752'
+      EXPECTED_TNDS_SOURCE_ARTIFACT_ID: '15191935225'
+      EXPECTED_TNDS_SOURCE_NAME: 'atlas-tnds-quarantined-45980750752'
+      EXPECTED_TNDS_SOURCE_DIGEST: 'sha256:201c2b47e2ee8c817f48ddc21b843528e5d62f76c386659d2d0196b4c09e482d'
+      EXPECTED_TNDS_SOURCE_COMMIT: 'a88a56443e86c4e3ad35fef6d306c7a442181d71'
+      EXPECTED_TNDS_SOURCE_BRANCH: 'codex/atlas-auto-updater-au3-20261127'
+      EXPECTED_TNDS_SOURCE_EXPIRY: '2027-02-25'
+      EXPECTED_TNDS_SOURCE_SIZE: '987536309'
       EXPECTED_RUN75_RUN: '39430415441'
       EXPECTED_RUN75_ARTIFACT_ID: '12275615359'
       EXPECTED_RUN75_DIGEST: 'sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471'
@@ -83,7 +99,7 @@ jobs:
           test "$pipeline_status" -eq 23
           grep -q 'intentional failure propagation control' "$log"
           echo 'PASS failed producer status and output were preserved through tee.'
-          if CANDIDATE_ASSESSMENT_DATE=success CANDIDATE_BROWSER=failure RUN75_PRODUCT_AUDIT=success RUN75_REGRESSION=success CANDIDATE_RUNTIME=success BUS_PYTHON_TESTS=success REVIEW_PYTHON_TESTS=success CHECKPOINT_RECOVERY=success ATLAS_GATE_OUTCOMES_PATH="$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-gate-failure.txt" node tools/atlas-review/aggregate-optional-ibus-gates.mjs; then
+          if CANDIDATE_ASSESSMENT_DATE=success CANDIDATE_BROWSER=failure RUN75_PRODUCT_AUDIT=success RUN75_REGRESSION=success CANDIDATE_RUNTIME=success BUS_PYTHON_TESTS=success REVIEW_PYTHON_TESTS=success CHECKPOINT_RECOVERY=success SOURCE_EVIDENCE=success ATLAS_GATE_OUTCOMES_PATH="$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-gate-failure.txt" node tools/atlas-review/aggregate-optional-ibus-gates.mjs; then
             echo 'The mandatory-gate aggregator accepted an intentional failure.' >&2
             exit 1
           else
@@ -91,6 +107,14 @@ jobs:
           fi
           test "$aggregate_status" -eq 1
           grep -q '^candidateBrowser=failure$' "$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-gate-failure.txt"
+          if CANDIDATE_ASSESSMENT_DATE=success CANDIDATE_BROWSER=success RUN75_PRODUCT_AUDIT=success RUN75_REGRESSION=success CANDIDATE_RUNTIME=success BUS_PYTHON_TESTS=success REVIEW_PYTHON_TESTS=success CHECKPOINT_RECOVERY=success SOURCE_EVIDENCE=failure ATLAS_GATE_OUTCOMES_PATH="$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-source-gate-failure.txt" node tools/atlas-review/aggregate-optional-ibus-gates.mjs; then
+            echo 'The mandatory-gate aggregator accepted a missing original-source evidence gate.' >&2
+            exit 1
+          else
+            source_aggregate_status=$?
+          fi
+          test "$source_aggregate_status" -eq 1
+          grep -q '^sourceEvidence=failure$' "$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-source-gate-failure.txt"
       - name: Rehearse exact candidate browser harness through the normal UI on a mounted representative fixture
         run: |
           set -euo pipefail
@@ -273,12 +297,161 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_ENV,`ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE=${date}\n`);
           console.log(JSON.stringify(record,null,2));
           NODE
+      - name: Authenticate and verify exact original raw-source artifacts
+        id: source_identity
+        continue-on-error: true
+        env:
+          GH_REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          for source in primary tnds; do
+            eval "artifact_id=\$EXPECTED_${source^^}_SOURCE_ARTIFACT_ID"
+            eval "run_id=\$EXPECTED_${source^^}_SOURCE_RUN"
+            gh api "repos/$GH_REPOSITORY/actions/artifacts/$artifact_id" > "$RUNNER_TEMP/${source}-source-artifact-api.json"
+            gh api "repos/$GH_REPOSITORY/actions/runs/$run_id" > "$RUNNER_TEMP/${source}-source-producer-run-api.json"
+            python - "$source" <<'PY'
+          import datetime,json,os,sys
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          source=sys.argv[1]; prefix=f"EXPECTED_{source.upper()}_SOURCE_"
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],f'{source}-source-artifact-api.json').read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],f'{source}-source-producer-run-api.json').read_text())
+          verified=verify_artifact_identity(artifact,run,
+            expected_id=os.environ[prefix+'ARTIFACT_ID'], expected_name=os.environ[prefix+'NAME'],
+            expected_digest=os.environ[prefix+'DIGEST'], expected_run_id=os.environ[prefix+'RUN'],
+            expected_commit_sha=os.environ[prefix+'COMMIT'], expected_branch=os.environ[prefix+'BRANCH'],
+            expected_repository=os.environ['GH_REPOSITORY'], expected_repository_id=os.environ['GH_REPOSITORY_ID'], expected_attempt='1')
+          if run.get('status')!='completed': raise SystemExit(f'{source} artifact producer run is not complete.')
+          if artifact.get('expired') is not False or int(artifact.get('size_in_bytes',0)) != int(os.environ[prefix+'SIZE']):
+              raise SystemExit(f'{source} source artifact is expired or its reviewed archive size changed.')
+          expiry=os.environ[prefix+'EXPIRY']
+          if str(artifact.get('expires_at',''))[:10] != expiry or datetime.date.fromisoformat(expiry) < datetime.datetime.now(datetime.timezone.utc).date():
+              raise SystemExit(f'{source} source artifact expiry differs or has passed.')
+          if run.get('run_attempt') != 1: raise SystemExit(f'{source} source artifact producer attempt is not 1.')
+          verified['producerStatus']=run.get('status'); verified['producerConclusion']=run.get('conclusion')
+          Path(os.environ['RUNNER_TEMP'],f'verified-{source}-source-artifact.json').write_text(json.dumps(verified,sort_keys=True,indent=2)+'\n')
+          print(json.dumps({'source':source,**verified},sort_keys=True))
+          PY
+          done
+      - name: Check capacity before restoring original primary source snapshot
+        id: primary_source_capacity
+        if: steps.source_identity.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          required=$((4 * EXPECTED_PRIMARY_SOURCE_SIZE + 2000000000))
+          printf 'availableBytes=%s\nreviewedArchiveBytes=%s\nconservativeRequiredBytes=%s\n' "$available" "$EXPECTED_PRIMARY_SOURCE_SIZE" "$required" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-primary-source-capacity.txt"
+          if [ "$available" -lt "$required" ]; then echo 'Insufficient capacity for primary source restore plus conservative extraction allowance and 2 GB reserve.' >&2; exit 1; fi
+      - name: Restore exact primary source artifact
+        id: primary_source_restore
+        if: steps.source_identity.outcome == 'success' && steps.primary_source_capacity.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-reference-source-snapshot-45980750752
+          run-id: 45980750752
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/atlas-primary-source-restore
+      - name: Inspect original primary timetable evidence against retained B
+        id: primary_source_extract
+        if: always() && steps.source_identity.outcome == 'success' && steps.primary_source_restore.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          restored=$(du -sb "$RUNNER_TEMP/atlas-primary-source-restore" | cut -f1)
+          printf 'restoredTreeBytes=%s\navailableAfterRestoreBytes=%s\n' "$restored" "$available" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/post-primary-source-capacity.txt"
+          if [ "$available" -lt 2000000000 ]; then echo 'Primary source restoration left less than 2 GB reserve; refusing extraction.' >&2; exit 1; fi
+          python tools/atlas-review/optional_ibus_source_evidence.py --mode primary \
+            --b-content "$RUNNER_TEMP/restored-national-b/content" \
+            --b-manifest "$RUNNER_TEMP/restored-national-b/checkpoint-manifest.json" \
+            --source-root "$RUNNER_TEMP/atlas-primary-source-restore/source-snapshot" \
+            --api-root "$RUNNER_TEMP" --assessment-date "$ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE" \
+            --output-dir "$RUNNER_TEMP/atlas-au3-optional-diagnostics/source-evidence"
+      - name: Remove restored primary source archive after compact evidence capture
+        if: always()
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/atlas-primary-source-restore"
+          case "$target" in "$RUNNER_TEMP/atlas-primary-source-restore") rm -rf -- "$target";; *) exit 1;; esac
+          df -B1 "$RUNNER_TEMP" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/post-primary-source-cleanup-capacity.txt"
+      - name: Check capacity before restoring original TNDS source snapshot
+        id: tnds_source_capacity
+        if: always() && steps.source_identity.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          required=$((4 * EXPECTED_TNDS_SOURCE_SIZE + 2000000000))
+          printf 'availableBytes=%s\nreviewedArchiveBytes=%s\nconservativeRequiredBytes=%s\n' "$available" "$EXPECTED_TNDS_SOURCE_SIZE" "$required" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-tnds-source-capacity.txt"
+          if [ "$available" -lt "$required" ]; then echo 'Insufficient capacity for TNDS source restore plus conservative extraction allowance and 2 GB reserve.' >&2; exit 1; fi
+      - name: Restore exact original TNDS source artifact
+        id: tnds_source_restore
+        if: always() && steps.source_identity.outcome == 'success' && steps.tnds_source_capacity.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-tnds-quarantined-45980750752
+          run-id: 45980750752
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/atlas-tnds-source-restore
+      - name: Inspect original TNDS route 230 evidence against retained B
+        id: tnds_source_extract
+        if: always() && steps.source_identity.outcome == 'success' && steps.tnds_source_restore.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          restored=$(du -sb "$RUNNER_TEMP/atlas-tnds-source-restore" | cut -f1)
+          printf 'restoredTreeBytes=%s\navailableAfterRestoreBytes=%s\n' "$restored" "$available" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/post-tnds-source-capacity.txt"
+          if [ "$available" -lt 2000000000 ]; then echo 'TNDS source restoration left less than 2 GB reserve; refusing extraction.' >&2; exit 1; fi
+          python tools/atlas-review/optional_ibus_source_evidence.py --mode tnds \
+            --b-content "$RUNNER_TEMP/restored-national-b/content" \
+            --b-manifest "$RUNNER_TEMP/restored-national-b/checkpoint-manifest.json" \
+            --source-root "$RUNNER_TEMP/atlas-tnds-source-restore" \
+            --api-root "$RUNNER_TEMP" --assessment-date "$ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE" \
+            --output-dir "$RUNNER_TEMP/atlas-au3-optional-diagnostics/source-evidence"
+      - name: Remove restored TNDS source archive after compact evidence capture
+        if: always()
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/atlas-tnds-source-restore"
+          case "$target" in "$RUNNER_TEMP/atlas-tnds-source-restore") rm -rf -- "$target";; *) exit 1;; esac
+          df -B1 "$RUNNER_TEMP" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/post-tnds-source-cleanup-capacity.txt"
+      - name: Close out exact original-source evidence gate
+        id: source_evidence_gate
+        if: always()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          report=Path(os.environ['RUNNER_TEMP'],'atlas-au3-optional-diagnostics/source-evidence/original-source-evidence.json')
+          if not report.is_file(): raise SystemExit('No retained original-source evidence report was produced.')
+          evidence=json.loads(report.read_text())
+          if evidence.get('state')!='COMPLETE' or not evidence.get('controls',{}).get('bods') or not evidence.get('controls',{}).get('tnds230'):
+              raise SystemExit('Original-source evidence did not complete both authenticated source controls.')
+          print(json.dumps({'state':evidence['state'],'artifacts':sorted(evidence.get('verifiedArtifacts',{})),'tndsMatches':evidence['controls']['tnds230'].get('matchingSourceDocuments')},sort_keys=True))
+          PY
       - name: Load the actual optional-source candidate in headless ATLAS Browser
         id: candidate_browser
         continue-on-error: true
         run: |
           set -euo pipefail
-          node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.log"
+          status=0
+          for scenario in waltham pipers chingford; do
+            if ATLAS_OPTIONAL_BROWSER_SCENARIO="$scenario" node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser-${scenario}.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser-${scenario}.log"; then
+              echo "$scenario=success" | tee -a "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser-outcomes.txt"
+            else
+              echo "$scenario=failure" | tee -a "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser-outcomes.txt"
+              status=1
+            fi
+          done
+          exit "$status"
       - name: Confirm post-derivation disk headroom for exact Run 75 archive restore
         run: |
           set -euo pipefail
@@ -402,6 +575,7 @@ jobs:
           BUS_PYTHON_TESTS: ${{ steps.bus_python_tests.outcome }}
           REVIEW_PYTHON_TESTS: ${{ steps.review_python_tests.outcome }}
           CHECKPOINT_RECOVERY: ${{ steps.checkpoint_recovery.outcome }}
+          SOURCE_EVIDENCE: ${{ steps.source_evidence_gate.outcome }}
           ATLAS_GATE_OUTCOMES_PATH: ${{ runner.temp }}/atlas-au3-optional-diagnostics/mandatory-gate-outcomes.txt
         run: |
           set -euo pipefail
@@ -416,7 +590,7 @@ jobs:
         run: |
           set +e
           mkdir -p "$RUNNER_TEMP/atlas-au3-optional-diagnostics"
-          for file in "$RUNNER_TEMP/b-artifact.json" "$RUNNER_TEMP/b-producer-run.json" "$RUNNER_TEMP/verified-b-artifact.json" "$RUNNER_TEMP/run75-artifact.json" "$RUNNER_TEMP/run75-producer-run.json" "$RUNNER_TEMP/verified-run75-artifact.json" "$RUNNER_TEMP/candidate-validation.json" "$RUNNER_TEMP/full-candidate-capacity.json" "$RUNNER_TEMP/candidate-runner-capacity.txt" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" candidate-site/atlas/data/status/optional-source-profile.json candidate-site/atlas/data/status/review-candidate-identity.json candidate-site/atlas/data/status/review-candidate-lineage.json candidate-site/atlas/data/status/review-source-provenance.json candidate-site/atlas/data/status/manifest.json candidate-site/atlas/data/bus/manifest.json candidate-site/atlas/data/bus-tnds/manifest.json candidate-site/atlas/config/atlas-candidate-measurement.json; do [ ! -f "$file" ] || cp --parents "$file" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/"; done
+          for file in "$RUNNER_TEMP/b-artifact.json" "$RUNNER_TEMP/b-producer-run.json" "$RUNNER_TEMP/verified-b-artifact.json" "$RUNNER_TEMP/run75-artifact.json" "$RUNNER_TEMP/run75-producer-run.json" "$RUNNER_TEMP/verified-run75-artifact.json" "$RUNNER_TEMP/verified-primary-source-artifact.json" "$RUNNER_TEMP/verified-tnds-source-artifact.json" "$RUNNER_TEMP/primary-source-artifact-api.json" "$RUNNER_TEMP/primary-source-producer-run-api.json" "$RUNNER_TEMP/tnds-source-artifact-api.json" "$RUNNER_TEMP/tnds-source-producer-run-api.json" "$RUNNER_TEMP/candidate-validation.json" "$RUNNER_TEMP/full-candidate-capacity.json" "$RUNNER_TEMP/candidate-runner-capacity.txt" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" candidate-site/atlas/data/status/optional-source-profile.json candidate-site/atlas/data/status/review-candidate-identity.json candidate-site/atlas/data/status/review-candidate-lineage.json candidate-site/atlas/data/status/review-source-provenance.json candidate-site/atlas/data/status/manifest.json candidate-site/atlas/data/bus/manifest.json candidate-site/atlas/data/bus-tnds/manifest.json candidate-site/atlas/config/atlas-candidate-measurement.json; do [ ! -f "$file" ] || cp --parents "$file" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/"; done
           find "$RUNNER_TEMP/atlas-au3-optional-diagnostics" -type f -printf '%p %s bytes\n' | sort > "$RUNNER_TEMP/atlas-au3-optional-diagnostics/inventory.txt"
       - name: Upload failure-safe diagnostics
         if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit'

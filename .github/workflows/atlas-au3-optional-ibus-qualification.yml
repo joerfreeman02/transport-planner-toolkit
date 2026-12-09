@@ -34,6 +34,13 @@ jobs:
       EXPECTED_B_COMMIT: '03ed509328466c222c9b48330ad5fe948b45ac32'
       EXPECTED_B_BRANCH: 'codex/atlas-auto-updater-au3-c3-20261130'
       EXPECTED_B_EXPIRY: '2027-03-04'
+      EXPECTED_RUN75_RUN: '39430415441'
+      EXPECTED_RUN75_ARTIFACT_ID: '12275615359'
+      EXPECTED_RUN75_DIGEST: 'sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471'
+      EXPECTED_RUN75_COMMIT: '151199cc914c235870f444d26b03c2309edbd035'
+      EXPECTED_RUN75_NAME: 'atlas-bus-beta-review-candidate-39430415441'
+      EXPECTED_RUN75_BRANCH: 'codex/atlas-bus-beta-s2c-3-oversized-service-closeout'
+      EXPECTED_RUN75_EXPIRY: '2027-01-18'
     steps:
       - name: Check out exact application candidate
         uses: actions/checkout@v4
@@ -62,6 +69,8 @@ jobs:
           version: 10
       - name: Install locked headless browser dependencies
         run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Rehearse optional-source admission against representative pre-iBus checkpoint structure
+        run: node tests/atlas/optional-ibus-pre-ibus-checkpoint-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-ibus-checkpoint-rehearsal.log"
       - name: Authenticate and verify immutable B artifact identity before restore
         env:
           GH_REPOSITORY_ID: ${{ github.repository_id }}
@@ -93,6 +102,13 @@ jobs:
           Path(os.environ['RUNNER_TEMP'],'verified-b-artifact.json').write_text(json.dumps(verified,sort_keys=True,indent=2)+'\n')
           print(json.dumps(verified,sort_keys=True))
           PY
+      - name: Check runner disk again immediately before retained B restore
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          required=$((2590976838 * 4))
+          printf 'availableBeforeBRestoreBytes=%s\nrequiredBeforeBRestoreBytes=%s\n' "$available" "$required" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-b-restore-capacity.txt"
+          if [ "$available" -lt "$required" ]; then echo 'Insufficient runner disk immediately before retained B restore; refusing to restore.' >&2; exit 1; fi
       - name: Restore exact retained B checkpoint without changing the archive
         uses: actions/download-artifact@v4
         with:
@@ -109,14 +125,28 @@ jobs:
           --stage B_NATIONAL_PREPARED
           --expected-run-id 47318198836
           --expected-commit-sha 03ed509328466c222c9b48330ad5fe948b45ac32
-      - name: Retain the iBus partial-pattern control against unmodified checkpoint B
-        env:
-          ATLAS_TEST_TFL_IBUS_ROOT: ${{ runner.temp }}/restored-national-b/content/atlas/data/tfl-ibus
+      - name: Record unavailable historical route 166 evidence and retain synthetic regression coverage
         run: |
           set -euo pipefail
-          index=$(find "$ATLAS_TEST_TFL_IBUS_ROOT" -type f -name operator-index.json -print -quit)
-          if [ -z "$index" ]; then echo 'Checkpoint B has no retained iBus operator index; cannot adjudicate the retained partial-pattern control.' >&2; exit 1; fi
-          ATLAS_TEST_TFL_IBUS_INDEX_PATH="$index" node tests/atlas/tfl-ibus-partial-pattern-candidate.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/tfl-ibus-partial-pattern.log"
+          ibus_root="$RUNNER_TEMP/restored-national-b/content/atlas/data/tfl-ibus"
+          if [ -e "$ibus_root" ] && { [ ! -d "$ibus_root" ] || find "$ibus_root" -type f -print -quit | grep -q .; }; then
+            echo 'Expected pre-iBus B must not contain iBus source files; refusing unexpected content.' >&2
+            exit 1
+          fi
+          node - <<'NODE' | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/route-166-5329-evidence-limit.json"
+          const fs=require('node:fs'); const path=require('node:path');
+          const indexPath=path.join('tests/atlas/fixtures/run75-ibus-20261009/20261009/operator-index.json');
+          const index=JSON.parse(fs.readFileSync(indexPath,'utf8'));
+          const officialControlRetained=index.patterns.some(row=>row.serviceLineNo==='166'&&row.patternIdx==='5329');
+          const result={control:'TfL route 166 / pattern 5329',officialHistoricalEvidenceRetained:officialControlRetained,
+            limitation:officialControlRetained?null:'Neither pre-iBus checkpoint B nor the retained Run #75 iBus index contains the historic official 166/5329 pattern; this control is not adjudicated as official evidence.',
+            syntheticRegression:'tests/atlas/bus-robustness-1a4f-tfl-ibus-operator.test.mjs exercises incomplete pattern mappings and preserves unresolved references; this is synthetic regression coverage, not an official 166/5329 pass.'};
+          console.log(JSON.stringify(result,null,2));
+          NODE
+          if node -e "const i=require('./tests/atlas/fixtures/run75-ibus-20261009/20261009/operator-index.json');process.exit(i.patterns.some(p=>p.serviceLineNo==='166'&&p.patternIdx==='5329')?0:1)"; then
+            ATLAS_TEST_TFL_IBUS_INDEX_PATH="$GITHUB_WORKSPACE/tests/atlas/fixtures/run75-ibus-20261009/20261009/operator-index.json" node tests/atlas/tfl-ibus-partial-pattern-candidate.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/route-166-5329-official-regression.log"
+          fi
+          ATLAS_TEST_TFL_IBUS_ROOT="$GITHUB_WORKSPACE/tests/atlas/fixtures/run75-ibus-20261009" node tests/atlas/bus-robustness-1a4f-tfl-ibus-operator.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/ibus-partial-pattern-synthetic-regression.log"
       - name: Restore and recheck active Bank B and the inactive five-root Bank A plan
         uses: actions/download-artifact@v4
         with:
@@ -200,6 +230,38 @@ jobs:
         run: |
           set -o pipefail
           node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.log"
+      - name: Confirm post-derivation disk headroom for exact Run 75 archive restore
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          required=$((2 * 2549732499 + 2000000000))
+          printf 'availableBytes=%s\nrequiredBytes=%s\n' "$available" "$required" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-run75-restore-capacity.txt"
+          if [ "$available" -lt "$required" ]; then echo 'Insufficient disk for immutable Run 75 download, extraction and 2 GB headroom; refusing to restore.' >&2; exit 1; fi
+      - name: Authenticate and verify exact immutable Run 75 archive identity before restore
+        env:
+          GH_REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/$EXPECTED_RUN75_ARTIFACT_ID" > "$RUNNER_TEMP/run75-artifact.json"
+          gh api "repos/$GH_REPOSITORY/actions/runs/$EXPECTED_RUN75_RUN" > "$RUNNER_TEMP/run75-producer-run.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          artifact=json.loads(Path(os.environ['RUNNER_TEMP'],'run75-artifact.json').read_text())
+          run=json.loads(Path(os.environ['RUNNER_TEMP'],'run75-producer-run.json').read_text())
+          verified=verify_artifact_identity(artifact,run,
+            expected_id=os.environ['EXPECTED_RUN75_ARTIFACT_ID'], expected_name=os.environ['EXPECTED_RUN75_NAME'],
+            expected_digest=os.environ['EXPECTED_RUN75_DIGEST'], expected_run_id=os.environ['EXPECTED_RUN75_RUN'],
+            expected_commit_sha=os.environ['EXPECTED_RUN75_COMMIT'], expected_branch=os.environ['EXPECTED_RUN75_BRANCH'],
+            expected_repository=os.environ['GH_REPOSITORY'], expected_repository_id=os.environ['GH_REPOSITORY_ID'], expected_attempt='1')
+          if artifact.get('expired') is not False or int(artifact.get('size_in_bytes',0)) != 2549732499:
+              raise SystemExit('Immutable Run #75 artifact is expired or its exact reviewed size differs.')
+          if str(artifact.get('expires_at',''))[:10] != os.environ['EXPECTED_RUN75_EXPIRY']:
+              raise SystemExit('Immutable Run #75 artifact expiry differs from the reviewed date.')
+          Path(os.environ['RUNNER_TEMP'],'verified-run75-artifact.json').write_text(json.dumps(verified,sort_keys=True,indent=2)+'\\n')
+          print(json.dumps(verified,sort_keys=True))
+          PY
       - name: Restore immutable Run 75 evidence and run full deterministic checks
         uses: actions/download-artifact@v4
         with:
@@ -208,16 +270,33 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/atlas-run75
-      - name: Execute Run 75 suite and candidate Browser Word map A3 controls
+      - name: Verify restored Run 75 checkpoint and coherent Bus/TNDS manifest identity
         env:
-          ATLAS_TEST_BUS_DATA_ROOT: ${{ github.workspace }}/candidate-site/atlas/data/bus
+          DATA: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data
+        run: |
+          set -euo pipefail
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/atlas-run75/candidate-site" --checkpoint-root "$RUNNER_TEMP/atlas-run75/review-checkpoint" --expected-run-id 39430415441 --expected-commit-sha 151199cc914c235870f444d26b03c2309edbd035
+          test "$(sha256sum "$DATA/bus/manifest.json" | cut -d ' ' -f 1)" = '1195f19b55d476600060d89b4a56517e039032f39f9a917ad49647ffec89df4f'
+          test "$(sha256sum "$DATA/bus-tnds/manifest.json" | cut -d ' ' -f 1)" = '2cc49b4ac5081fd23557024bfaf0b2809d4a207ce07e7de306d2b1e48bde727f'
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          printf 'availableAfterRestoreBytes=%s\n' "$available" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/post-run75-restore-capacity.txt"
+          if [ "$available" -lt 2000000000 ]; then echo 'Runner has less than 2 GB headroom after Run 75 restore; refusing downstream execution.' >&2; exit 1; fi
+      - name: Exercise Run 75 Browser, Sources & Checks, Word and standalone A3 map exports
+        env:
+          ATLAS_AUDIT_APP_ROOT: ${{ github.workspace }}
+          ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
+        run: node tests/atlas/s2e1-manual-product-audit.mjs "$RUNNER_TEMP/atlas-run75/candidate-site" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.log"
+      - name: Run complete Run 75 regression and isolated candidate Browser runtime
+        env:
+          # Immutable Run #75 is one coherent historical evidence lane. Candidate B is tested separately below.
+          ATLAS_TEST_BUS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus
           ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
           ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
           ATLAS_AUDIT_ASSESSMENT_DATE: '2026-10-20'
         run: |
           set -euo pipefail
           node tests/atlas/run-all.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run-all.log"
-          node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.log"
+          ATLAS_TEST_BUS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus" ATLAS_TEST_BUS_TNDS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus-tnds" ATLAS_TEST_TFL_IBUS_ROOT="$GITHUB_WORKSPACE/tests/atlas/fixtures/run75-ibus-20261009" node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.log"
           python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/bus-data-python-tests.log"
           python -m unittest discover -s tools/atlas-review -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/review-python-tests.log"
       - name: Create immutable review-only checkpoint with separated app and data lineage
@@ -227,10 +306,12 @@ jobs:
           --provenance candidate-site/atlas/data/status/review-source-provenance.json
           --commit-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}"
       - name: Verify recovery, deliberate omission and tamper rejection
-        run: >-
-          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify
-          --candidate-root candidate-site --checkpoint-root review-checkpoint
-          --expected-run-id "${GITHUB_RUN_ID}" --expected-commit-sha "${GITHUB_SHA}"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/review-recovery/candidate-site" "$RUNNER_TEMP/review-recovery/review-checkpoint"
+          cp -a candidate-site/. "$RUNNER_TEMP/review-recovery/candidate-site/"
+          cp -a review-checkpoint/. "$RUNNER_TEMP/review-recovery/review-checkpoint/"
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/review-recovery/candidate-site" --checkpoint-root "$RUNNER_TEMP/review-recovery/review-checkpoint" --expected-run-id "${GITHUB_RUN_ID}" --expected-commit-sha "${GITHUB_SHA}" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/recovered-candidate-checkpoint.log"
       - name: Collect candidate evidence
         if: always()
         run: |
@@ -241,7 +322,7 @@ jobs:
         run: |
           set +e
           mkdir -p "$RUNNER_TEMP/atlas-au3-optional-diagnostics"
-          for file in "$RUNNER_TEMP/b-artifact.json" "$RUNNER_TEMP/b-producer-run.json" "$RUNNER_TEMP/verified-b-artifact.json" "$RUNNER_TEMP/candidate-validation.json" "$RUNNER_TEMP/full-candidate-capacity.json" "$RUNNER_TEMP/candidate-runner-capacity.txt" candidate-site/atlas/data/status/optional-source-profile.json candidate-site/atlas/data/status/review-candidate-identity.json candidate-site/atlas/data/status/review-candidate-lineage.json candidate-site/atlas/data/status/review-source-provenance.json candidate-site/atlas/data/status/manifest.json candidate-site/atlas/data/bus/manifest.json candidate-site/atlas/data/bus-tnds/manifest.json candidate-site/atlas/config/atlas-candidate-measurement.json; do [ ! -f "$file" ] || cp --parents "$file" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/"; done
+          for file in "$RUNNER_TEMP/b-artifact.json" "$RUNNER_TEMP/b-producer-run.json" "$RUNNER_TEMP/verified-b-artifact.json" "$RUNNER_TEMP/run75-artifact.json" "$RUNNER_TEMP/run75-producer-run.json" "$RUNNER_TEMP/verified-run75-artifact.json" "$RUNNER_TEMP/candidate-validation.json" "$RUNNER_TEMP/full-candidate-capacity.json" "$RUNNER_TEMP/candidate-runner-capacity.txt" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" candidate-site/atlas/data/status/optional-source-profile.json candidate-site/atlas/data/status/review-candidate-identity.json candidate-site/atlas/data/status/review-candidate-lineage.json candidate-site/atlas/data/status/review-source-provenance.json candidate-site/atlas/data/status/manifest.json candidate-site/atlas/data/bus/manifest.json candidate-site/atlas/data/bus-tnds/manifest.json candidate-site/atlas/config/atlas-candidate-measurement.json; do [ ! -f "$file" ] || cp --parents "$file" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/"; done
           find "$RUNNER_TEMP/atlas-au3-optional-diagnostics" -type f -printf '%p %s bytes\n' | sort > "$RUNNER_TEMP/atlas-au3-optional-diagnostics/inventory.txt"
       - name: Upload failure-safe diagnostics
         if: always() && github.repository == 'joerfreeman02/transport-planner-toolkit'

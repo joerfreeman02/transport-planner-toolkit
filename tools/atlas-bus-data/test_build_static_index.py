@@ -116,11 +116,22 @@ class CircularIdentityTests(unittest.TestCase):
             {"route_id": "r", "trip_id": "trip", "service_id": "weekday", "direction_id": "0", "trip_headsign": "Birchwood High School", "active_days": ["monday"]},
             {"a": {"agency_name": "Fixture operator"}},
             {"r": {"route_short_name": "99", "route_type": "3", "agency_id": "a"}},
-            {"origin": {"stop_name": "Bus Station"}, "school": {"stop_name": "Birchwood High School"}}, {}, {}, stops,
+            {"origin": {"stop_name": "Bus Station"}, "school": {"stop_name": "Birchwood High School"}},
+            {"weekday": {"monday": "1", "tuesday": "1", "wednesday": "1", "thursday": "1", "friday": "1", "saturday": "0", "sunday": "0", "start_date": "20260901", "end_date": "20270831"}},
+            {"weekday": {date(2026, 12, 25): 2, date(2026, 12, 26): 1}}, stops,
             {"atco": {"origin": "ORIGIN", "school": "SCHOOL"}, "naptan": {}}, services
         )
         record = next(iter(services.values()))
         self.assertNotIn("School-day or term-time service identified in the source timetable; check the assessment date before formal use.", record["qualifications"])
+        calendar = record["calendarEvidence"][0]
+        self.assertEqual(calendar["daysOfWeek"], ["monday", "tuesday", "wednesday", "thursday", "friday"])
+        self.assertFalse(calendar.get("schoolDayOnly", False), "a school-named endpoint does not prove school-only operation")
+        self.assertEqual(calendar["validFrom"], "2026-09-01")
+        self.assertEqual(calendar["validTo"], "2027-08-31")
+        self.assertEqual(calendar["dateExceptionDetails"], [
+            {"date": "2026-12-25", "exceptionType": 2},
+            {"date": "2026-12-26", "exceptionType": 1},
+        ])
 
     def test_pipers_bods_prepared_pattern_fixture_is_emitted_by_production_gtfs_builder(self):
         fixture_path = Path(__file__).parents[2] / "tests" / "atlas" / "fixtures" / "pipers-bods-prepared-service.json"

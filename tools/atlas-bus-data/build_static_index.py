@@ -578,6 +578,7 @@ def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, rout
             "validFrom": None,
             "validTo": None,
             "qualifications": set(),
+            "calendarEvidence": [],
             "stopSchedules": {},
             "source": {"region": region, "routeId": clean(trip.get("route_id"))},
             "endpointEvidence": {"origin": {}, "destination": {}},
@@ -600,9 +601,35 @@ def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, rout
         record["validFrom"] = start.isoformat()
     if end and (not record["validTo"] or end.isoformat() > record["validTo"]):
         record["validTo"] = end.isoformat()
-    exception_count = len(exceptions.get(clean(trip.get("service_id")), {}))
+    trip_service_id = clean(trip.get("service_id"))
+    calendar_exceptions = exceptions.get(trip_service_id, {})
+    exception_count = len(calendar_exceptions)
     if exception_count:
         record["qualifications"].add("The source calendar includes date-specific exceptions; check the assessment date before formal use.")
+    # Retain the actual GTFS calendar contract instead of reducing it to the
+    # representative dates used to build schedules. In particular,
+    # calendar_dates can contain important school-holiday and one-off changes
+    # that are not recoverable from the weekday flags alone. A school-named
+    # headsign still does not establish a school-only service.
+    if not any(item.get("serviceId") == trip_service_id for item in record["calendarEvidence"]):
+        days_of_week = [day for day in DAYS if calendar.get(day) == "1"]
+        date_exception_details = [
+            {"date": when.isoformat(), "exceptionType": exception_type}
+            for when, exception_type in sorted(calendar_exceptions.items())
+        ]
+        record["calendarEvidence"].append({
+            "serviceId": trip_service_id or None,
+            "daysOfWeek": days_of_week,
+            "calendarResolved": bool(days_of_week),
+            "calendarProfileId": "ordinary" if days_of_week else "unresolved",
+            "resolutionStatus": "resolved" if days_of_week else ("partial" if date_exception_details else "unresolved"),
+            "validFrom": start.isoformat() if start else None,
+            "validTo": end.isoformat() if end else None,
+            "dateExceptions": [item["date"] for item in date_exception_details],
+            "dateExceptionDetails": date_exception_details,
+            "sourceCalendarLabel": "GTFS calendar.txt and calendar_dates.txt",
+            "provenance": {"provider": "BODS", "format": "GTFS", "serviceId": trip_service_id or None},
+        })
     service_description = " ".join(clean(value) for value in (
         trip.get("service_id"), trip.get("trip_headsign"), trip.get("trip_short_name"),
         route.get("route_long_name"), route.get("route_desc")

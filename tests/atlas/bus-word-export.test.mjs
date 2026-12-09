@@ -8,7 +8,7 @@ const result = {
     { id:'stop-1', mapReference:'A', displayMapReference:'1', name:'Balaam Street', displayDirection:'Stop S (Eastbound)', walking:{status:'routed',distanceMetres:58,durationSeconds:60}, cycling:{status:'routed',distanceMetres:80,durationSeconds:60}, routes:['262','473'] },
     { id:'stop-2', mapReference:'B', displayMapReference:'2', name:'Balaam Street', displayDirection:'Stop T (Westbound)', walking:{status:'routed',distanceMetres:39,durationSeconds:60}, cycling:{status:'routed',distanceMetres:39,durationSeconds:60}, routes:['241','262','325','473','678'] }
   ],
-  reviewItems:[{code:'unresolved-timetable-request',route:'397',message:'Private raw source failure'}],
+  reviewItems:[{code:'unresolved-timetable-request',route:'397',message:'Private raw source failure',actionability:'review',severity:'warning'}],
   plannerServiceSummaries:[{
     routeNumber:'66',operator:'Arriva Herts and Essex',directionPatternText:'Towards Loughton Station',servedAtText:'Bus Station — Stop C [1]*',
     principalLocations:['Waltham Cross Railway Station','Railway Station','St Margaret\'s Hospital','Waltham Abbey','Loughton'],principalLocationsText:'Waltham Cross, Waltham Abbey, Loughton',typicalFrequencyText:'Mon-Fri: Typically every ~30–40 mins',operatingPeriodLines:['Mon-Fri: Approx. 05:29–19:05'],publicRouteFamilyKey:'66',

@@ -223,7 +223,7 @@ try {
   await page.locator('#sourceChecksDetails').waitFor({ state: 'visible' });
   await page.locator('#sourceChecksDetails > summary').click();
   sourcesAndChecks = (await page.locator('#sourceChecksDetails').innerText()).trim();
-  const missingOperatorQualificationVisible = /TfL iBus operator enrichment was intentionally omitted[\s\S]*?operator attribution may remain unresolved/i.test(sourcesAndChecks);
+  const missingOperatorQualificationVisible = /(?:TfL|Transport for London) iBus operator enrichment was intentionally omitted[\s\S]*?operator attribution may remain unresolved/i.test(sourcesAndChecks);
   await Promise.all(tflResponseReads);
   const tflTimetableResponses = tflResponses.filter(item => /arrivals|timetable/i.test(item.endpoint));
   const tflTimetableEvidenceObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300
@@ -234,12 +234,24 @@ try {
   renderedRows = await page.locator('.bus-service-summary tbody tr:not(.service-note)').evaluateAll(rows => rows.map(row => Object.fromEntries([...row.querySelectorAll('td[data-label]')].map(cell => [cell.dataset.label, cell.innerText.replace(/\s+/g, ' ').trim()]))));
   const browserRoutes = [...new Set(renderedRows.map(row => row.Route?.trim()).filter(value => /^[A-Z]*\d+[A-Z]*$/i.test(value ?? '')))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   for (const route of browserScenario.requiredRoutes) if (!browserRoutes.includes(route)) qualificationFailures.push(`Required source-derived route ${route} was absent from the rendered ${browserScenario.id} assessment.`);
-  const tflUnavailableQualificationVisible = /TfL[^.;\n]{0,180}(?:unavailable|failed|incomplete|could not be checked)|timetable data unavailable(?:\/incomplete)?/i.test(sourcesAndChecks);
+  const failedTflRoutes = [...new Set(tflTimetableResponses
+    .filter(item => item.status >= 400)
+    .map(item => item.endpoint.match(/^\/Line\/([^/]+)\/Timetable\//i)?.[1])
+    .filter(Boolean))];
+  const sourceCheckLines = sourcesAndChecks.split(/\r?\n/);
+  const unavailableRouteTopics = sourceCheckLines.flatMap((line, index) => {
+    if (!/Timetable information was not returned for this stop/i.test(line)) return [];
+    return [sourceCheckLines.slice(index + 1, index + 4).join(' ')];
+  });
+  const tflUnavailableQualificationVisible = !tflHttpFailureObserved
+    || /(?:TfL|Transport for London)[^.;\n]{0,220}(?:unavailable|failed|incomplete|could not be checked|could not confirm)/i.test(sourcesAndChecks)
+    || failedTflRoutes.some(route => unavailableRouteTopics.some(topic => (topic.match(/\b[A-Z]*\d+[A-Z]*\b/gi) ?? []).includes(route)));
   diagnosticContext = { identity, candidateAssessmentDate, scenario: browserScenario, selectedSite, assessmentPhase, assessedStops, sourcesAndChecks, renderedRows, browserRoutes, tflResponses, tflTimetableEvidenceObserved, tflHttpFailureObserved, tflEmptyTimetableResponseObserved, pageErrors, ibusRequests };
   const knownOperatorRows = renderedRows.filter(row => String(row.Operator ?? '').trim() && !/unknown|unresolved|not identified/i.test(String(row.Operator)));
+  const unresolvedOperatorRows = renderedRows.filter(row => !String(row.Operator ?? '').trim() || /unknown|unresolved|not identified/i.test(String(row.Operator)));
   if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE !== '1' && browserScenario.requireTfLOperatorEvidence) {
     if (!knownOperatorRows.length) qualificationFailures.push('No identified operator was exercised in rendered service rows.');
-    if (tflTimetableEvidenceObserved && !missingOperatorQualificationVisible) qualificationFailures.push('TfL timetable evidence was returned but its intentionally omitted iBus operator qualification is absent from Sources & Checks.');
+    if (tflTimetableEvidenceObserved && unresolvedOperatorRows.length > 0 && !missingOperatorQualificationVisible) qualificationFailures.push('TfL timetable evidence was returned for an unresolved-operator service but its intentionally omitted iBus qualification is absent from Sources & Checks.');
     if (!tflTimetableEvidenceObserved) qualificationFailures.push('No positive live TfL timetable response was observed, so the unresolved-operator case was not exercised.');
     if (tflHttpFailureObserved && !tflUnavailableQualificationVisible) qualificationFailures.push('A live TfL timetable request failed but its source limitation is absent from Sources & Checks.');
   }

@@ -367,7 +367,7 @@ jobs:
           python tools/atlas-review/optional_ibus_source_evidence.py --mode primary \
             --b-content "$RUNNER_TEMP/restored-national-b/content" \
             --b-manifest "$RUNNER_TEMP/restored-national-b/checkpoint-manifest.json" \
-            --source-root "$RUNNER_TEMP/atlas-primary-source-restore/source-snapshot" \
+            --source-root "$RUNNER_TEMP/atlas-primary-source-restore" \
             --api-root "$RUNNER_TEMP" --assessment-date "$ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE" \
             --output-dir "$RUNNER_TEMP/atlas-au3-optional-diagnostics/source-evidence"
       - name: Remove restored primary source archive after compact evidence capture

@@ -36,7 +36,7 @@ export function buildBusTransportStatement(result, { services = result?.plannerS
   const shownDestinations = destinations.slice(0, 6);
   const connectionText = shownDestinations.length ? `, including connections towards ${shownDestinations.join(', ')}${destinations.length > shownDestinations.length ? ' and other nearby destinations' : ''}` : '';
   const serviceCount = (services ?? []).length;
-  const hasQualifications = (services ?? []).some(service => Boolean(service.serviceNote || Object.values(service.plannerNotes ?? {}).some(Boolean))) || (result?.reviewItems?.length ?? 0) > 0;
+  const hasQualifications = (services ?? []).some(service => Boolean(service.serviceNote || Object.values(service.plannerNotes ?? {}).some(Boolean)));
   const population = nearestGroupName
     ? `in the nearest logical stop group at ${text(nearestGroupName)}`
     : 'within the assessed area';
@@ -150,15 +150,6 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
       else if (plannerFacingServiceNote(service.routeGroupNote)) serviceRows.push(noteRow(`Service note: ${plannerFacingServiceNote(service.routeGroupNote)}`));
     }
   });
-  for (const item of (result.reviewItems ?? []).filter(item => item.actionability === 'review' && item.severity === 'warning')) {
-    const scope = [
-      item.route ? `Route ${text(item.route)}` : null,
-      item.stop ? `stop ${text(item.stop)}` : null,
-      item.source ? `source ${text(item.source)}` : null
-    ].filter(Boolean).join('; ');
-    const message = text(item.message);
-    if (message) serviceRows.push(noteRow(`Planner review required${scope ? ` (${scope})` : ''}: ${message}`, 'evidence-review'));
-  }
   return [
     {
       caption: 'Table 3.2 - Bus Stop Summary',

@@ -142,7 +142,9 @@ def gtfs_route_evidence(inner_zip: Path, route_number: str, stop_ids: set[str], 
         selected_service_ids = {row.get("service_id") for row in selected_trips if row.get("service_id")}
         calendars = [row for row in csv_rows(archive, "calendar.txt") if row.get("service_id") in selected_service_ids]
         exceptions = [row for row in csv_rows(archive, "calendar_dates.txt") if row.get("service_id") in selected_service_ids]
-        agencies = csv_rows(archive, "agency.txt")
+        route_agency_ids = {str(row.get("agency_id", "")) for row in routes if row.get("agency_id")}
+        agencies = [row for row in csv_rows(archive, "agency.txt")
+                    if not route_agency_ids or str(row.get("agency_id", "")) in route_agency_ids]
         stop_rows = csv_select(archive, "stops.txt", lambda row: row.get("stop_id") in stop_ids)
         stop_times = csv_select(archive, "stop_times.txt", lambda row: row.get("trip_id") in selected_trip_ids)
         all_stop_names = {row.get("stop_id"): row.get("stop_name") for row in csv_rows(archive, "stops.txt") if row.get("stop_id")}
@@ -209,6 +211,7 @@ def tnds_route_evidence(tnds_root: Path, manifest: dict, output_dir: Path) -> di
     inner = (tnds_root / entry["path"]).resolve()
     if tnds_root.resolve() not in inner.parents:
         raise ValueError("TNDS archive path escapes its verified root.")
+    output_dir.mkdir(parents=True, exist_ok=True)
     matches, xml_inspected, xml_too_large, parse_errors = [], 0, [], []
     wanted = [value.encode("ascii") for value in sorted(PIPERS_STOPS)]
     raw_dir = output_dir / "tnds-route-230-original-xml"

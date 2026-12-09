@@ -239,7 +239,17 @@ const spuriousWalthamRoutes = ['217', '279', '317', '327', '491', 'N279'];
 check('waltham-no-false-tfl-review-warning', !waltham.reviewItems.some(item => spuriousWalthamRoutes.includes(String(item.route)) && /review|unavailable|incomplete/i.test(String(item.message))), `Waltham still reports materially unproven timetable warnings for ${spuriousWalthamRoutes.filter(route => waltham.reviewItems.some(item => String(item.route) === route && /review|unavailable|incomplete/i.test(String(item.message)))).join(', ')}.`);
 check('waltham-no-false-stop-unavailable-warning', !/timetable data unavailable\/incomplete for 1 assessed stop/i.test(`${waltham.warnings.join(' ')} ${waltham.timetableQualification || ''}`), `Waltham still presents an incomplete timetable warning: ${waltham.timetableQualification || waltham.warnings.join(' ')}`);
 check('chingford-routes', chingfordExpected.every(route => chingfordAvailability[route]), `Missing Chingford routes: ${chingfordExpected.filter(route => !chingfordAvailability[route]).join(', ')}`);
-check('chingford-657-school-day', results['normanshire-drive'].serviceRows.some(row => row.routeNumber === '657' && row.schoolDayOnly), 'Route 657 school-day semantics missing.');
+const chingford657 = results['normanshire-drive'].serviceRows.filter(row => row.routeNumber === '657');
+const chingford657Calendar = chingford657.flatMap(row => row.calendarEvidence ?? []);
+const chingford657WeekdayCalendar = chingford657Calendar.find(calendar => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'].every(day => (calendar.daysOfWeek ?? []).includes(day))
+  && !(calendar.daysOfWeek ?? []).includes('saturday') && !(calendar.daysOfWeek ?? []).includes('sunday'));
+check('chingford-657-source-calendar-retained', Boolean(chingford657WeekdayCalendar)
+  && chingford657WeekdayCalendar.validFrom === '2026-11-27'
+  && chingford657WeekdayCalendar.validTo === '2027-08-27'
+  && chingford657WeekdayCalendar.dateExceptionDetails?.some(item => item.date === '2026-11-30' && item.exceptionType === 2),
+'Route 657 must retain the original weekday GTFS calendar, its validity interval, and the no-service exception for 2026-11-30.');
+check('chingford-657-no-unsupported-school-only-claim', chingford657.length > 0 && chingford657.every(row => !row.schoolDayOnly),
+'Route 657 must not be labelled school-day-only from a school-named headsign alone.');
 check('pe1-call-eligible-stops', pe1CallEligibleStops.length > 0, 'PE1 has no timetable-call-eligible stops.');
 check('pe1-visible-outcome', pe1HasVisibleLocalOutcome, 'PE1 has neither service evidence nor unresolved evidence.');
 const route102Rows = pe1.plannerRows.filter(row => String(row.routeNumber) === '102' || (row.routeNumbers ?? []).some(route => String(route) === '102'));

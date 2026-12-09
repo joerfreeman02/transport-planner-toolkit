@@ -5,6 +5,12 @@ on:
     branches:
       - codex/atlas-bus-beta-s2e-1-c4-final-product-trace
   workflow_dispatch:
+    inputs:
+      authorize_optional_ibus_qualification:
+        description: Run the guarded AU-3 optional-iBus qualification on its exact engineering branch.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -102,3 +108,12 @@ jobs:
           path: candidate-diagnostic/*.json
           if-no-files-found: error
           retention-days: 90
+
+  optional-ibus-qualification-wrapper:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && inputs.authorize_optional_ibus_qualification == true
+    uses: ./.github/workflows/atlas-au3-optional-ibus-qualification.yml
+    with:
+      authorize_optional_ibus_qualification: true
+    permissions:
+      actions: read
+      contents: read

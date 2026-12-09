@@ -8,6 +8,12 @@ on:
         required: true
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      authorize_optional_ibus_qualification:
+        description: Caller must explicitly authorize this non-production qualification.
+        required: true
+        type: boolean
 
 permissions:
   actions: read

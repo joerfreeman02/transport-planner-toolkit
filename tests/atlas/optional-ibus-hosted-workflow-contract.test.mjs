@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const workflow = await readFile(new URL('../../.github/workflows/atlas-au3-optional-ibus-qualification.yml', import.meta.url), 'utf8');
+const dispatchWrapper = await readFile(new URL('../../.github/workflows/atlas-bus-beta-s2e1-c4-push-validation.yml', import.meta.url), 'utf8');
+const pushValidation = await readFile(new URL('../../.github/workflows/atlas-au3-c3-validation.yml', import.meta.url), 'utf8');
 assert.match(workflow, /authorize_optional_ibus_qualification:[\s\S]*?default:\s*false/);
 assert.match(workflow, /refs\/heads\/codex\/atlas-auto-updater-au3-c3-20261130/);
 assert.match(workflow, /EXPECTED_B_RUN:\s*'47318198836'/);
@@ -24,5 +26,11 @@ assert.match(workflow, /ATLAS_TEST_BUS_DATA_ROOT:.*candidate-site\/atlas\/data\/
 assert.match(workflow, /tfl-ibus-partial-pattern-candidate\.test\.mjs/);
 assert.match(workflow, /ATLAS_TEST_TFL_IBUS_ROOT:.*restored-national-b\/content\/atlas\/data\/tfl-ibus/);
 assert.match(workflow, /Run 75 suite and candidate Browser Word map A3 controls/);
+assert.match(workflow, /workflow_call:[\s\S]*?authorize_optional_ibus_qualification:[\s\S]*?required:\s*true[\s\S]*?type:\s*boolean/);
+assert.match(dispatchWrapper, /authorize_optional_ibus_qualification:[\s\S]*?default:\s*false/);
+assert.match(dispatchWrapper, /optional-ibus-qualification-wrapper:[\s\S]*?github\.event_name == 'workflow_dispatch'[\s\S]*?refs\/heads\/codex\/atlas-auto-updater-au3-c3-20261130[\s\S]*?inputs\.authorize_optional_ibus_qualification == true[\s\S]*?uses: \.\/\.github\/workflows\/atlas-au3-optional-ibus-qualification\.yml/);
+assert.match(dispatchWrapper, /branches:\s*\n\s+- codex\/atlas-bus-beta-s2e-1-c4-final-product-trace/);
+assert.match(pushValidation, /\[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY\]/);
+assert.equal((pushValidation.match(/\[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY\]/g) ?? []).length, 3, 'the special push marker skips only the three unconditional AU-3-C3 jobs that would consume hosted compute');
 
 console.log('PASS optional-iBus hosted qualification contract: exact retained B identity, manual non-production guard, no iBus/national acquisition, candidate admission/recovery and failure-safe evidence retention.');

@@ -10,6 +10,7 @@ assert.match(workflow, /EXPECTED_B_RUN:\s*'47318198836'/);
 assert.match(workflow, /EXPECTED_B_ARTIFACT_ID:\s*'15839250365'/);
 assert.match(workflow, /d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25/);
 assert.match(workflow, /EXPECTED_B_COMMIT:\s*'03ed509328466c222c9b48330ad5fe948b45ac32'/);
+assert.doesNotMatch(workflow, /RUNNER_TEMP:\s*\$\{\{\s*runner\.temp\s*\}\}/, 'RUNNER_TEMP is supplied by the GitHub runner; runner context is invalid in job-level env for a reusable workflow');
 assert.match(workflow, /au3_c1_checkpoints\.py verify/);
 assert.match(workflow, /Confirm disk headroom for isolated candidate and immutable Run 75 restore/);
 assert.match(workflow, /optional-ibus-candidate\.mjs prepare/);

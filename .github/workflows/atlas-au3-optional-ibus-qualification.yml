@@ -28,7 +28,6 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/tools/atlas-bus-data
       GH_TOKEN: ${{ github.token }}
       GH_REPOSITORY: ${{ github.repository }}
-      RUNNER_TEMP: ${{ runner.temp }}
       EXPECTED_B_RUN: '47318198836'
       EXPECTED_B_ARTIFACT_ID: '15839250365'
       EXPECTED_B_DIGEST: 'sha256:d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25'

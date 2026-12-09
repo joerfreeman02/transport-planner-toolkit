@@ -17,7 +17,15 @@ const temporary = await mkdtemp(path.join(temporaryRoot, 'atlas-optional-candida
 const stateFile = path.join(temporary, 'review-state.json');
 let review;
 let browser;
+let page;
 let report;
+let diagnosticContext = {};
+let selectedSite = null;
+let assessmentPhase = null;
+let assessedStops = [];
+let sourcesAndChecks = '';
+let renderedRows = [];
+const qualificationFailures = [];
 function zipEntry(bytes, entryName) {
   for (let offset = 0; offset + 46 <= bytes.length;) {
     if (bytes.readUInt32LE(offset) !== 0x02014b50) { offset += 1; continue; }
@@ -56,6 +64,17 @@ function wordRouteNumbers(documentXml) {
   const routeColumn = table[0].indexOf('Route');
   return [...new Set(table.slice(1).map(row => row[routeColumn]?.trim()).filter(value => /^[A-Z]*\d+[A-Z]*$/i.test(value ?? '')))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
+function wordServiceRows(documentXml) {
+  const tables = [...documentXml.matchAll(/<w:tbl(?:\s[^>]*)?>([\s\S]*?)<\/w:tbl>/g)].map(([, table]) =>
+    [...table.matchAll(/<w:tr(?:\s[^>]*)?>([\s\S]*?)<\/w:tr>/g)].map(([, row]) =>
+      [...row.matchAll(/<w:tc(?:\s[^>]*)?>([\s\S]*?)<\/w:tc>/g)].map(([, cell]) => wordCellText(cell))));
+  const table = tables.find(rows => rows[0]?.includes('Direction / main service pattern') && rows[0]?.includes('Typical frequency'));
+  assert.ok(table, 'Word export must include its planner-facing service summary table.');
+  const headers = table[0];
+  return table.slice(1).map(row => Object.fromEntries(headers.map((header, index) => [header, row[index] ?? ''])))
+    .filter(row => /^[A-Z]*\d+[A-Z]*$/i.test(String(row.Route ?? '').trim()));
+}
+function normalizedServiceText(value) { return String(value ?? '').replace(/;/g, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('en-GB'); }
 try {
   review = await startReviewServer({ rootDir, v2DataRoot: candidateDataRoot, tflIbusProfile: 'optional-preview', stateFile, preferredPort: 0, maximumPort: 0, openBrowser: false });
   const identity = await (await fetch(new URL('/__atlas-review/identity', review.url))).json();
@@ -74,12 +93,30 @@ try {
   if (busManifest.representativeDates) assert.ok(Object.values(busManifest.representativeDates).includes(candidateAssessmentDate), 'Candidate assessment date is absent from Bus source representative dates.');
 
   browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage();
+  page = await browser.newPage();
   await page.clock.install({ time: new Date(`${candidateAssessmentDate}T12:00:00Z`) });
   const pageErrors = [];
   const ibusRequests = [];
+  const tflResponses = [];
+  const tflResponseReads = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => { if (/tfl-ibus\/manifest\.json/i.test(request.url())) ibusRequests.push(request.url()); });
+  page.on('response', response => {
+    const url = new URL(response.url());
+    if (url.hostname !== 'api.tfl.gov.uk') return;
+    const entry = { endpoint: url.pathname, status: response.status(), contentType: response.headers()['content-type'] ?? null, recordCount: null, routeNumbers: [], operators: [] };
+    tflResponses.push(entry);
+    tflResponseReads.push((async () => {
+      try {
+        const body = await response.json();
+        const records = Array.isArray(body) ? body : [body];
+        entry.recordCount = records.length;
+        entry.routeNumbers = [...new Set(records.map(row => String(row.lineName ?? row.lineId ?? row.route ?? '')).filter(Boolean))].slice(0, 30);
+        entry.operators = [...new Set(records.map(row => String(row.operatorName ?? row.operator ?? '')).filter(Boolean))].slice(0, 30);
+      } catch (error) { entry.bodyReadError = error.message; }
+    })());
+  });
+  diagnosticContext = { identity, candidateAssessmentDate, tflResponses, pageErrors, ibusRequests };
   await mockMapTiles(page);
   await mockAccessRouting(page);
   await page.route('https://nominatim.openstreetmap.org/**', route => route.fulfill({
@@ -100,7 +137,7 @@ try {
   await page.locator('#addressForm button[type="submit"]').click();
   await page.locator('#candidateList button').filter({ hasText: 'Use this result' }).waitFor({ state: 'visible', timeout: 15000 });
   await page.locator('#candidateList button').filter({ hasText: 'Use this result' }).click();
-  const selectedSite = await page.locator('#siteStageSummary').innerText();
+  selectedSite = await page.locator('#siteStageSummary').innerText();
   await page.locator('#confirmAssessmentPoint').click();
   await page.locator('#radius').fill('700');
   await page.locator('[data-workflow-step="3"]').click();
@@ -116,20 +153,31 @@ try {
   const continueStaged = page.locator('#assessmentScope button').filter({ hasText: 'Continue full assessment' });
   if (await continueStaged.count()) await continueStaged.click();
   await page.waitForFunction(() => ['complete', 'partial', 'unavailable'].includes(document.querySelector('#taskStatus')?.dataset.phase), undefined, { timeout: 180000 });
-  const assessmentPhase = await page.locator('#taskStatus').getAttribute('data-phase');
-  const assessedStops = await page.locator('#evidenceRows tr[data-stop-id]').evaluateAll(rows => rows.map(row => ({ id: row.dataset.stopId, name: row.querySelector('[data-label="Stop name"]')?.innerText.trim() || '' })));
+  assessmentPhase = await page.locator('#taskStatus').getAttribute('data-phase');
+  assessedStops = await page.locator('#evidenceRows tr[data-stop-id]').evaluateAll(rows => rows.map(row => ({ id: row.dataset.stopId, name: row.querySelector('[data-label="Stop name"]')?.innerText.trim() || '' })));
   assert.ok(assessedStops.length > 0, 'The mounted prepared dataset must produce actual assessed stop rows.');
   await page.locator('[data-workflow-step="5"]').click();
   await page.locator('#sourceChecksDetails').waitFor({ state: 'visible' });
   await page.locator('#sourceChecksDetails > summary').click();
-  const sourcesAndChecks = (await page.locator('#sourceChecksDetails').innerText()).trim();
+  sourcesAndChecks = (await page.locator('#sourceChecksDetails').innerText()).trim();
   const missingOperatorQualificationVisible = /TfL iBus operator enrichment was intentionally omitted[\s\S]*?operator attribution may remain unresolved/i.test(sourcesAndChecks);
-  if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE !== '1') {
-    assert.equal(missingOperatorQualificationVisible, true, 'Live TfL timetable evidence without iBus must show its unresolved-operator qualification in Sources & Checks.');
-  }
-  const renderedRows = await page.locator('.bus-service-summary tbody tr:not(.service-note)').evaluateAll(rows => rows.map(row => Object.fromEntries([...row.querySelectorAll('td[data-label]')].map(cell => [cell.dataset.label, cell.innerText.replace(/\s+/g, ' ').trim()]))));
-  assert.ok(renderedRows.length > 0, 'Rendered Browser service summary must contain assessed timetable rows.');
+  await Promise.all(tflResponseReads);
+  const tflTimetableResponses = tflResponses.filter(item => /arrivals|timetable/i.test(item.endpoint));
+  const tflTimetableEvidenceObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300 && (item.recordCount ?? 0) > 0);
+  const tflHttpFailureObserved = tflTimetableResponses.some(item => item.status >= 400);
+  const tflEmptyTimetableResponseObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300 && item.recordCount === 0);
+  renderedRows = await page.locator('.bus-service-summary tbody tr:not(.service-note)').evaluateAll(rows => rows.map(row => Object.fromEntries([...row.querySelectorAll('td[data-label]')].map(cell => [cell.dataset.label, cell.innerText.replace(/\s+/g, ' ').trim()]))));
   const browserRoutes = [...new Set(renderedRows.map(row => row.Route?.trim()).filter(value => /^[A-Z]*\d+[A-Z]*$/i.test(value ?? '')))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const tflUnavailableQualificationVisible = /TfL[^.;\n]{0,180}(?:unavailable|failed|incomplete|could not be checked)|timetable data unavailable(?:\/incomplete)?/i.test(sourcesAndChecks);
+  diagnosticContext = { identity, candidateAssessmentDate, selectedSite, assessmentPhase, assessedStops, sourcesAndChecks, renderedRows, browserRoutes, tflResponses, tflTimetableEvidenceObserved, tflHttpFailureObserved, tflEmptyTimetableResponseObserved, pageErrors, ibusRequests };
+  const knownOperatorRows = renderedRows.filter(row => String(row.Operator ?? '').trim() && !/unknown|unresolved|not identified/i.test(String(row.Operator)));
+  if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE !== '1') {
+    if (!knownOperatorRows.length) qualificationFailures.push('No identified operator was exercised in rendered service rows.');
+    if (tflTimetableEvidenceObserved && !missingOperatorQualificationVisible) qualificationFailures.push('TfL timetable evidence was returned but its intentionally omitted iBus operator qualification is absent from Sources & Checks.');
+    if (!tflTimetableEvidenceObserved) qualificationFailures.push('No positive live TfL timetable response was observed, so the unresolved-operator case was not exercised.');
+    if (tflHttpFailureObserved && !tflUnavailableQualificationVisible) qualificationFailures.push('A live TfL timetable request failed but its source limitation is absent from Sources & Checks.');
+  }
+  assert.ok(renderedRows.length > 0, 'Rendered Browser service summary must contain assessed timetable rows.');
   await page.locator('#goToExportBottom').click();
   const acknowledgement = page.locator('#plannerReviewAcknowledgement');
   let acknowledged = false;
@@ -144,8 +192,14 @@ try {
   const wordBytes = await readFile(wordPath);
   assert.ok(wordBytes.subarray(0, 2).equals(Buffer.from('PK')), 'Word export must be a DOCX archive.');
   assert.ok(wordBytes.includes(Buffer.from('word/media/assessment-map.png')), 'Word export must preserve the default-on assessment map.');
-  const wordRoutes = wordRouteNumbers(zipEntry(wordBytes, 'word/document.xml'));
+  const wordXml = zipEntry(wordBytes, 'word/document.xml');
+  const wordRoutes = wordRouteNumbers(wordXml);
+  const wordRows = wordServiceRows(wordXml);
   assert.deepEqual(wordRoutes, browserRoutes, 'Candidate Browser and Word service route rows must be in parity.');
+  const parityFields = ['Route', 'Operator', 'Direction / main service pattern', 'Served at', 'Principal locations', 'Typical frequency', 'Operating period at stop'];
+  const browserParity = renderedRows.map(row => parityFields.map(field => normalizedServiceText(row[field])));
+  const wordParity = wordRows.map(row => parityFields.map(field => normalizedServiceText(row[field])));
+  assert.deepEqual(browserParity, wordParity, 'Candidate Browser and Word must preserve the same operator, direction, destination/served-at, principal locations, frequency and operating period rows.');
   const mapPromise = page.waitForEvent('download', { timeout: 30000 });
   await page.locator('#exportAssessmentMap').click();
   const mapDownload = await mapPromise;
@@ -153,26 +207,39 @@ try {
   await mapDownload.saveAs(mapPath);
   const mapBytes = await readFile(mapPath);
   assert.equal(mapBytes.subarray(0, 8).toString('ascii'), '%PDF-1.4', 'Standalone assessment map must be a PDF.');
-  const interactionScreenshot = reportArg ? path.join(path.dirname(path.resolve(reportArg)), 'optional-candidate-browser-interaction.png') : null;
+  assert.ok(mapBytes.includes(Buffer.from('/MediaBox [0 0 1190.55 841.89]')), 'Standalone map PDF must use a landscape A3 page.');
+  if (pageErrors.length) qualificationFailures.push(`Browser page errors: ${pageErrors.join('; ')}`);
+  if (ibusRequests.length) qualificationFailures.push(`Unexpected iBus manifest requests: ${ibusRequests.join(', ')}`);
+  const interactionScreenshot = reportArg ? path.join(path.dirname(path.resolve(reportArg)), qualificationFailures.length ? 'optional-candidate-browser-failure.png' : 'optional-candidate-browser-interaction.png') : null;
   if (interactionScreenshot) {
     await mkdir(path.dirname(interactionScreenshot), { recursive: true });
     await page.screenshot({ path: interactionScreenshot, fullPage: true });
   }
-  assert.deepEqual(pageErrors, []);
-  assert.deepEqual(ibusRequests, []);
   report = {
-    outcome: 'PASS', profile: identity.tflIbusProfile, sourceState: identity.tflIbusSourceState,
+    outcome: qualificationFailures.length ? 'FAIL' : 'PASS', failures: qualificationFailures, profile: identity.tflIbusProfile, sourceState: identity.tflIbusSourceState,
     busSchema: busManifest.schema, tndsSchema: tndsManifest.schema,
     browser: {
       title: await page.title(), selectedSite, siteConfirmedThroughUi: true, assessmentSettingsReachedThroughUi: true,
       assessmentDate: candidateAssessmentDate, assessmentPhase, assessedStops, sourcesAndChecksVisible: sourcesAndChecks.length > 0,
-      missingOperatorQualificationVisible,
-      sourcesAndChecks, renderedRows, browserRoutes, acknowledgementRequiredAndCompleted: acknowledged,
-      wordExport: { filename: wordDownload.suggestedFilename(), validDocxArchive: true, includesAssessmentMap: true, wordRoutes },
-      standaloneMap: { filename: mapDownload.suggestedFilename(), validPdf: true }, interactionScreenshot,
+      sourcesAndChecks, renderedRows, browserRoutes, knownOperatorRows: knownOperatorRows.length,
+      tflEvidence: { timetableResponseCount: tflTimetableResponses.length, positiveTimetableEvidenceObserved: tflTimetableEvidenceObserved, httpFailureObserved: tflHttpFailureObserved, emptyTimetableResponseObserved: tflEmptyTimetableResponseObserved, unavailableQualificationVisible: tflUnavailableQualificationVisible, responses: tflTimetableResponses },
+      missingOperatorQualificationVisible, acknowledgementRequiredAndCompleted: acknowledged,
+      wordExport: { filename: wordDownload.suggestedFilename(), validDocxArchive: true, includesAssessmentMap: true, wordRoutes, serviceRows: wordRows.length, parityFields },
+      standaloneMap: { filename: mapDownload.suggestedFilename(), validPdf: true, page: 'A3 landscape' }, interactionScreenshot,
       pageErrors, ibusRequests
     }
   };
+} catch (error) {
+  if (!report) {
+    let diagnosticScreenshot = null;
+    if (page && reportArg) {
+      diagnosticScreenshot = path.join(path.dirname(path.resolve(reportArg)), 'optional-candidate-browser-failure.png');
+      try { await mkdir(path.dirname(diagnosticScreenshot), { recursive: true }); await page.screenshot({ path: diagnosticScreenshot, fullPage: true }); } catch { diagnosticScreenshot = null; }
+    }
+    report = { outcome: 'FAIL', failure: error.message, diagnosticContext, selectedSite, assessmentPhase, assessedStops, sourcesAndChecks, renderedRows, diagnosticScreenshot };
+    if (reportArg) await writeFile(path.resolve(reportArg), `${JSON.stringify(report, null, 2)}\n`);
+  }
+  throw error;
 } finally {
   await browser?.close();
   await review?.close?.();
@@ -180,4 +247,5 @@ try {
   await rm(temporary, { recursive: true, force: true });
 }
 if (reportArg) await writeFile(path.resolve(reportArg), `${JSON.stringify(report, null, 2)}\n`);
+if (report.outcome !== 'PASS') throw new Error(`Candidate browser qualification failed after retaining Browser, source and export evidence: ${JSON.stringify(report.failures ?? report.failure)}`);
 console.log(`PASS real optional-iBus candidate UI interaction, assessment, Sources & Checks, Word and map export; iBus omitted: ${JSON.stringify(report)}`);

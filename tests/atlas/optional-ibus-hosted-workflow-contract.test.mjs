@@ -6,6 +6,7 @@ const dispatchWrapper = await readFile(new URL('../../.github/workflows/atlas-bu
 const pushValidation = await readFile(new URL('../../.github/workflows/atlas-au3-c3-validation.yml', import.meta.url), 'utf8');
 const candidateRuntime = await readFile(new URL('./s2c3-real-candidate-runtime-audit.mjs', import.meta.url), 'utf8');
 const run75ProductAudit = await readFile(new URL('./s2e1-manual-product-audit.mjs', import.meta.url), 'utf8');
+const browserHarness = await readFile(new URL('./optional-ibus-review-candidate-browser.mjs', import.meta.url), 'utf8');
 assert.match(workflow, /authorize_optional_ibus_qualification:[\s\S]*?default:\s*false/);
 assert.match(workflow, /refs\/heads\/codex\/atlas-auto-updater-au3-c3-20261130/);
 assert.match(workflow, /EXPECTED_B_RUN:\s*'47318198836'/);
@@ -49,6 +50,28 @@ assert.match(workflow, /verify_artifact_identity\(artifact,run/);
 assert.match(workflow, /optional-ibus-pre-ibus-checkpoint-rehearsal\.test\.mjs/);
 assert.match(workflow, /review-candidate-checkpoint\.mjs verify --candidate-root "\$RUNNER_TEMP\/review-recovery\/candidate-site"/);
 assert.match(workflow, /s2e1-manual-product-audit\.mjs/);
+assert.match(workflow, /ATLAS_C4_TRACE_OPERATOR_STAGES:\s*'1'/);
+assert.match(workflow, /set -euo pipefail[\s\S]*?s2e1-manual-product-audit\.mjs/);
+assert.match(workflow, /set -euo pipefail[\s\S]*?s2c3-real-candidate-runtime-audit\.mjs/);
+assert.match(workflow, /Prove tee cannot mask a failed qualification command[\s\S]*?process\.exit\(23\)[\s\S]*?aggregate-optional-ibus-gates\.mjs/);
+for (const step of workflow.split(/(?=^      - name:)/m)) {
+  if (/^\s+run:/m.test(step) && /\|\s*tee\b/.test(step)) {
+    assert.match(step, /set -euo pipefail/, `every shell step piping evidence through tee must enable errexit and pipefail: ${step.match(/^      - name: (.*)$/m)?.[1] ?? 'unnamed step'}`);
+  }
+}
+assert.match(workflow, /ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="\$ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE"/);
+assert.match(workflow, /aggregate-optional-ibus-gates\.mjs/);
+const candidateRuntimeStep = workflow.match(/- name: Exercise actual optional-source candidate runtime controls([\s\S]*?)(?=\n      - name:)/)?.[1] ?? '';
+assert.ok(candidateRuntimeStep, 'candidate runtime audit step must be present');
+assert.doesNotMatch(candidateRuntimeStep, /ATLAS_TEST_TFL_IBUS_ROOT/, 'historical Run 75 iBus fixtures must not enter candidate B runtime assessment');
+assert.match(candidateRuntime, /confirmedAt: \$\{JSON\.stringify\(fixedTime\)\}/);
+assert.doesNotMatch(candidateRuntime, /confirmedAt: '2026-10-20T00:00:00Z'/);
+assert.match(browserHarness, /tflResponses/);
+assert.match(browserHarness, /tflTimetableEvidenceObserved[\s\S]*?qualificationFailures.push/);
+assert.match(browserHarness, /parityFields = \['Route', 'Operator',[\s\S]*?landscape A3 page/);
+assert.match(browserHarness, /optional-candidate-browser-failure\.png/);
+assert.match(browserHarness, /qualification is absent from Sources & Checks/);
+assert.match(browserHarness, /catch \(error\)[\s\S]*?outcome: 'FAIL',[\s\S]*?writeFile\(path\.resolve\(reportArg/);
 assert.match(workflow, /ATLAS_TEST_BUS_DATA_ROOT="\$GITHUB_WORKSPACE\/candidate-site\/atlas\/data\/bus"[\s\S]*?ATLAS_TEST_BUS_TNDS_DATA_ROOT="\$GITHUB_WORKSPACE\/candidate-site\/atlas\/data\/bus-tnds"[\s\S]*?s2c3-real-candidate-runtime-audit\.mjs/);
 assert.match(workflow, /ATLAS_TEST_BUS_DATA_ROOT: \$\{\{ runner\.temp \}\}\/atlas-run75\/candidate-site\/atlas\/data\/bus[\s\S]*?ATLAS_TEST_BUS_TNDS_DATA_ROOT: \$\{\{ runner\.temp \}\}\/atlas-run75\/candidate-site\/atlas\/data\/bus-tnds/);
 assert.match(workflow, /Run complete immutable Run 75 regression suite/);

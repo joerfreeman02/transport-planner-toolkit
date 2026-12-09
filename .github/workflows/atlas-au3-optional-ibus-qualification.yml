@@ -49,6 +49,7 @@ jobs:
           fetch-depth: 0
       - name: Initialize durable diagnostics and guard exact dispatch
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/atlas-au3-optional-diagnostics"
           { date -u +%FT%TZ; git rev-parse HEAD; git status --short; df -B1 "$RUNNER_TEMP"; free -b; } | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/runner-start.txt"
           test "$GITHUB_REPOSITORY" = 'joerfreeman02/transport-planner-toolkit'
@@ -69,10 +70,35 @@ jobs:
           version: 10
       - name: Install locked headless browser dependencies
         run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Prove tee cannot mask a failed qualification command
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-pipeline-failure.log"
+          if node -e 'console.log("intentional failure propagation control"); process.exit(23)' 2>&1 | tee "$log"; then
+            echo 'A deliberately failing command was masked by tee.' >&2
+            exit 1
+          else
+            pipeline_status=$?
+          fi
+          test "$pipeline_status" -eq 23
+          grep -q 'intentional failure propagation control' "$log"
+          echo 'PASS failed producer status and output were preserved through tee.'
+          if CANDIDATE_ASSESSMENT_DATE=success CANDIDATE_BROWSER=failure RUN75_PRODUCT_AUDIT=success RUN75_REGRESSION=success CANDIDATE_RUNTIME=success BUS_PYTHON_TESTS=success REVIEW_PYTHON_TESTS=success CHECKPOINT_RECOVERY=success ATLAS_GATE_OUTCOMES_PATH="$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-gate-failure.txt" node tools/atlas-review/aggregate-optional-ibus-gates.mjs; then
+            echo 'The mandatory-gate aggregator accepted an intentional failure.' >&2
+            exit 1
+          else
+            aggregate_status=$?
+          fi
+          test "$aggregate_status" -eq 1
+          grep -q '^candidateBrowser=failure$' "$RUNNER_TEMP/atlas-au3-optional-diagnostics/intentional-gate-failure.txt"
       - name: Rehearse exact candidate browser harness through the normal UI on a mounted representative fixture
-        run: node tests/atlas/optional-ibus-review-candidate-browser-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-browser-rehearsal.log"
+        run: |
+          set -euo pipefail
+          node tests/atlas/optional-ibus-review-candidate-browser-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-browser-rehearsal.log"
       - name: Rehearse optional-source admission against representative pre-iBus checkpoint structure
-        run: node tests/atlas/optional-ibus-pre-ibus-checkpoint-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-ibus-checkpoint-rehearsal.log"
+        run: |
+          set -euo pipefail
+          node tests/atlas/optional-ibus-pre-ibus-checkpoint-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-ibus-checkpoint-rehearsal.log"
       - name: Authenticate and verify immutable B artifact identity before restore
         env:
           GH_REPOSITORY_ID: ${{ github.repository_id }}
@@ -174,6 +200,7 @@ jobs:
           PY
       - name: Confirm disk headroom for isolated candidate and immutable Run 75 restore
         run: |
+          set -euo pipefail
           source_bytes=$(du -sb "$RUNNER_TEMP/restored-national-b/content" | cut -f1)
           available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
           # One separate B-derived candidate copy, a bounded allowance for the retained Run 75 artifact and extraction, plus 2 GB working headroom.
@@ -215,6 +242,7 @@ jobs:
           PY
       - name: Measure complete no-iBus candidate capacity
         run: |
+          set -euo pipefail
           node tools/atlas-data-publication/measure-candidate.mjs --candidate-site candidate-site --output candidate-site/atlas/config/atlas-candidate-measurement.json --config "$RUNNER_TEMP/atlas-au3-active-bank.json" --banks-json "$(cat "$RUNNER_TEMP/atlas-au3-banks.json")"
           cp candidate-site/atlas/config/atlas-candidate-measurement.json "$RUNNER_TEMP/full-candidate-capacity.json"
           { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; du -sb candidate-site; } | tee "$RUNNER_TEMP/candidate-runner-capacity.txt"
@@ -232,6 +260,7 @@ jobs:
         id: candidate_assessment_date
         continue-on-error: true
         run: |
+          set -euo pipefail
           node - <<'NODE' | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-assessment-date.json"
           const fs=require('node:fs');
           const bus=JSON.parse(fs.readFileSync('candidate-site/atlas/data/bus/manifest.json','utf8'));
@@ -248,7 +277,7 @@ jobs:
         id: candidate_browser
         continue-on-error: true
         run: |
-          set -o pipefail
+          set -euo pipefail
           node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.log"
       - name: Confirm post-derivation disk headroom for exact Run 75 archive restore
         run: |
@@ -307,7 +336,10 @@ jobs:
         env:
           ATLAS_AUDIT_APP_ROOT: ${{ github.workspace }}
           ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
-        run: node tests/atlas/s2e1-manual-product-audit.mjs "$RUNNER_TEMP/atlas-run75/candidate-site" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.log"
+          ATLAS_C4_TRACE_OPERATOR_STAGES: '1'
+        run: |
+          set -euo pipefail
+          node tests/atlas/s2e1-manual-product-audit.mjs "$RUNNER_TEMP/atlas-run75/candidate-site" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.log"
       - name: Run complete immutable Run 75 regression suite
         id: run75_regression
         continue-on-error: true
@@ -322,21 +354,27 @@ jobs:
       - name: Exercise actual optional-source candidate runtime controls
         id: candidate_runtime
         continue-on-error: true
-        run: >-
-          env ATLAS_TEST_BUS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus"
-          ATLAS_TEST_BUS_TNDS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus-tnds"
-          ATLAS_TEST_TFL_IBUS_ROOT="$GITHUB_WORKSPACE/tests/atlas/fixtures/run75-ibus-20261009"
-          node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site
-          "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.json"
-          2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.log"
+        run: |
+          set -euo pipefail
+          env \
+            ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE" \
+            ATLAS_TEST_BUS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus" \
+            ATLAS_TEST_BUS_TNDS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus-tnds" \
+            node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site \
+              "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.json" \
+              2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.log"
       - name: Run bus data Python tests
         id: bus_python_tests
         continue-on-error: true
-        run: python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/bus-data-python-tests.log"
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/bus-data-python-tests.log"
       - name: Run review tooling Python tests
         id: review_python_tests
         continue-on-error: true
-        run: python -m unittest discover -s tools/atlas-review -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/review-python-tests.log"
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/atlas-review -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/review-python-tests.log"
       - name: Create immutable review-only checkpoint with separated app and data lineage
         run: >-
           node tools/atlas-data-publication/review-candidate-checkpoint.mjs create
@@ -364,17 +402,10 @@ jobs:
           BUS_PYTHON_TESTS: ${{ steps.bus_python_tests.outcome }}
           REVIEW_PYTHON_TESTS: ${{ steps.review_python_tests.outcome }}
           CHECKPOINT_RECOVERY: ${{ steps.checkpoint_recovery.outcome }}
+          ATLAS_GATE_OUTCOMES_PATH: ${{ runner.temp }}/atlas-au3-optional-diagnostics/mandatory-gate-outcomes.txt
         run: |
-          set -u
-          mkdir -p "$RUNNER_TEMP/atlas-au3-optional-diagnostics"
-          printf 'candidateAssessmentDate=%s\ncandidateBrowser=%s\nrun75ProductAudit=%s\nrun75Regression=%s\ncandidateRuntime=%s\nbusPythonTests=%s\nreviewPythonTests=%s\ncheckpointRecovery=%s\n' \
-            "$CANDIDATE_ASSESSMENT_DATE" "$CANDIDATE_BROWSER" "$RUN75_PRODUCT_AUDIT" "$RUN75_REGRESSION" "$CANDIDATE_RUNTIME" "$BUS_PYTHON_TESTS" "$REVIEW_PYTHON_TESTS" "$CHECKPOINT_RECOVERY" \
-            | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/mandatory-gate-outcomes.txt"
-          failed=0
-          for gate in "$CANDIDATE_ASSESSMENT_DATE" "$CANDIDATE_BROWSER" "$RUN75_PRODUCT_AUDIT" "$RUN75_REGRESSION" "$CANDIDATE_RUNTIME" "$BUS_PYTHON_TESTS" "$REVIEW_PYTHON_TESTS" "$CHECKPOINT_RECOVERY"; do
-            if [ "$gate" != success ]; then failed=1; fi
-          done
-          if [ "$failed" -ne 0 ]; then echo 'At least one mandatory qualification gate did not pass; candidate remains review-only and is not eligible for acceptance.' >&2; exit 1; fi
+          set -euo pipefail
+          node tools/atlas-review/aggregate-optional-ibus-gates.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/gate-aggregation.log"
       - name: Collect candidate evidence
         if: always()
         run: |

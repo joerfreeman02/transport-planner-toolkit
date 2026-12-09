@@ -78,6 +78,7 @@ await import('./bus-robustness-1a4f-tfl-ibus-operator.test.mjs');
 await import('./ibus-optional-experiment.test.mjs');
 await import('./ibus-optional-application.test.mjs');
 await import('./ibus-optional-review-profile.test.mjs');
+await import('./optional-ibus-hosted-workflow-contract.test.mjs');
 await import('./alpha12-source-completeness.test.mjs');
 await import('./alpha12-evidence-integrity-audit.test.mjs');
 await import('./alpha12-source-presentation.test.mjs');

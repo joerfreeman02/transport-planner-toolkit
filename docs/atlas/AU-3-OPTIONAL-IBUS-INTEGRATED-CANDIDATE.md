@@ -68,3 +68,39 @@ No hosted qualification was dispatched, and no workflow was modified in this loc
 ## Protected state
 
 No iBus source data was acquired or built. Frozen Run #75 and the remote B checkpoint were not changed. There was no push, hosted run, production data/configuration change, release or deployment. Main, PR #56, Bank B and the five-root active routing remain untouched.
+
+## Sprint 9 continuation — 9 December 2026
+
+Starting HEAD was verified as `b9cc28e92f6c9696039bc366c558a656d9677bd5` on `codex/atlas-auto-updater-au3-c3-20261130`, with a clean worktree before this continuation. The optional-iBus application work above was preserved.
+
+### Executable qualification workflow and retained B
+
+Added `.github/workflows/atlas-au3-optional-ibus-qualification.yml`. It is manual-dispatch only, defaults its explicit authorization boolean to false, accepts only the named repository and branch, and checks out the exact triggering SHA. It authenticates with the workflow token, verifies artifact/run/repository/branch/producer identity, archive size, digest and expiry before restore, then invokes the existing B checkpoint inventory/hash verifier. It rechecks the active-B and exact five-root inactive-A topology without changing routing.
+
+The workflow derives a review-only candidate from B and the checked-out application. Only the derived candidate has `atlas/data/tfl-ibus` omitted. `tools/atlas-review/optional-ibus-candidate.mjs` writes and verifies an explicit `intentionally-omitted` source profile, binds application SHA, exact B artifact identity and Bus/TNDS manifest hashes, records embedded source dates and the Bus declared refresh window, and fails closed if iBus files remain or required source manifests are invalid. The review checkpoint now binds the optional-source profile and rejects a recovered candidate whose profile or iBus file state differs. Production release identity and eligibility checks remain required-iBus and were not loosened.
+
+GitHub’s connected service verified artifact `15839250365` in run `47318198836`: name `atlas-au3-c1-national-prepared-47318198836`, size 2,590,976,838 bytes, digest `sha256:d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25`, producer commit `03ed509328466c222c9b48330ad5fe948b45ac32`, created 4 December 2026, expires 4 March 2027. The connected artifact-download action failed with `error_code=UNKNOWN`. Local `gh auth status` showed its token invalid, and its API attempt could not resolve `api.github.com`. Local C: storage has approximately 653.8 GB free, so storage capacity is adequate; authenticated transfer is the blocker. The archive was not locally restored, altered or replaced. Its creation date has not been treated as source freshness.
+
+The workflow records freshness from embedded Bus/TNDS manifests and keeps a stale or historical candidate review-only. It measures complete candidate publication capacity and runner disk/memory, runs immutable Run #75 tests using the retained iBus fixture, runs the candidate runtime audit plus a headless Browser shell check against mounted candidate Bus/TNDS manifests, creates and verifies a review-only checkpoint, and uploads diagnostics on success or failure. It does not dispatch itself, acquire fresh national data, build iBus, publish, activate Bank A or deploy. The workflow has not been hosted-run or end-to-end executed; its static contract test passes.
+
+### Retained local data and freshness
+
+The latest candidate checkout has no prepared `atlas/data`. Other linked worktrees contain only older snapshots. The best-covered retained sample is Bus V2 from 19 October 2026 with `refreshAfterDays=8` and all nine BODS regions, TNDS V2 generated 19 October, and a TfL iBus manifest valid only through 5 November. These files are not used for Ben or qualification. They are not current enough for a present-day practical assessment. Their schema families are supported by the current prepared-data adapter, but schema compatibility does not make their source snapshot fresh.
+
+### Hatfield product leads
+
+The original and manually corrected Hatfield assessments, exact assessed point/nearest-stop group, and date-aligned operator evidence were not attached or available in the accessible worktree evidence. The Route 243, 301, 302, 230, 312, 653, 725, 737 and SHTL/Shuttle allegations therefore remain unadjudicated in this continuation. Existing local controls include the Pipers route 230 prepared-data/Browser/Word control, but that does not prove Hatfield stop allocation, service days, termini or frequency. No route-specific correction or golden expectation was added without source evidence. The hosted candidate audit retains the established regional and five failed controls; it cannot turn absent evidence into a pass.
+
+### Updater and ADR-017 status
+
+The existing `ATLAS Bus data refresh` workflow has a weekly `37 5 * * 1` schedule and a guarded manual path; it retains its current production iBus requirement. The separate application-only release workflow preserves data identities and does not perform national acquisition. Local app/data release workflow-contract, release-artifact and RE-1 boundary tests pass. No updater was activated and no workflow was dispatched. These tests establish the existing separation contracts at the tested code boundary; they are not a live Pages publication or rollback rehearsal.
+
+Minimum fresh-data execution, after separate authorization: use the existing refresh workflow’s normal fresh-source path; acquire current NaPTAN/NPTG, all nine BODS regions and all eight TNDS regions with recorded producer IDs, dates and hashes; prepare and validate the candidate; reject stale/invalid required evidence; run the full deterministic, source-derived regional, runtime and export gates; measure every inactive Bank A root and largest file; create and verify a recovery checkpoint; then obtain separate publication authority before writing inactive roots or changing routing. Keep application SHA/version/build constant for the weekly data release. Application-only release remains a separately gated path that pins all data identities and does not refresh or republish them. No data was acquired in this Sprint 9 continuation.
+
+### Sprint 9 verification boundaries
+
+Passed locally: optional-source workflow static contract; optional-source application fixture tests; optional preview headless profile test; review-candidate checkpoint including optional omission binding and tamper rejection; app/data workflow contract; app/data release artifact contract; RE-1 release boundary; existing AU-3 workflow safety contract; updater transaction test; syntax and whitespace checks. The checkpoint and updater transaction tests required unrestricted temp-directory rename access after sandbox `EPERM` failures.
+
+Not run: artifact restoration, full `tests/atlas/run-all.mjs` against B, candidate-root Browser/Word/map/A3 assessment, the new candidate-mounted Browser test, Hatfield assessment replay, hosted workflow, live source acquisition, publication or rollback. These require the retained artifact to be restored and, for Hatfield adjudication, original assessment identity and authoritative date-aligned evidence. Existing unit/fixture map and A3 checks are not candidate-export evidence.
+
+The local workflow is ready for Technical Director review. It is not remotely dispatchable until the reviewed commit and workflow are available on the target branch, and it is not production-ready: current source freshness, candidate-root verification and all independent release gates remain outstanding.

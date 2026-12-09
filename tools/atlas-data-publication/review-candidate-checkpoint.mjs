@@ -8,6 +8,30 @@ const SHA256 = /^[a-f0-9]{64}$/i;
 const COMMIT = /^[a-f0-9]{40}$/i;
 
 async function json(file) { return JSON.parse(await fs.readFile(file, 'utf8')); }
+async function optionalSourceProfile(candidateRoot) {
+  const file = path.join(candidateRoot, 'atlas/data/status/optional-source-profile.json');
+  try {
+    const profile = await json(file);
+    if (profile.schema !== 'atlas-optional-source-profile-v1'
+      || profile.productionEligible !== false
+      || profile.publicationEligible !== false
+      || profile.tflIbus?.state !== 'intentionally-omitted'
+      || !String(profile.tflIbus?.reason ?? '').trim()) {
+      throw new Error('Optional source profile does not prove deliberate iBus omission and non-production status.');
+    }
+    const ibusRoot = path.join(candidateRoot, 'atlas/data/tfl-ibus');
+    try {
+      await fs.access(ibusRoot);
+      if ((await fs.readdir(ibusRoot)).length) throw new Error('Optional source profile declares iBus omitted but candidate iBus files are present.');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    return { path: 'atlas/data/status/optional-source-profile.json', sha256: crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex'), profile };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 async function filesBelow(root) {
   const found = [];
   async function visit(dir) {
@@ -57,6 +81,7 @@ export async function createReviewCheckpoint({ candidateRoot, checkpointRoot, pr
     json(path.join(candidateRoot, 'atlas/config/atlas-release.json')),
     json(provenancePath)
   ]);
+  const sourceProfile = await optionalSourceProfile(candidateRoot);
   if (status.schema !== 'atlas-bus-refresh-status-v1' || status.reviewOnly !== true || status.productionEligible !== false || status.publicationEligible !== false || status.plannerEligible !== false)
     throw new Error('Candidate status does not prove review-only ineligibility.');
   if (bus.schema !== 'atlas-prepared-bus-data-v2' || !['atlas-prepared-bus-tnds-v1', 'atlas-prepared-bus-tnds-v2'].includes(tnds.schema)) throw new Error('Prepared Bus or TNDS manifest schema is invalid.');
@@ -89,6 +114,7 @@ export async function createReviewCheckpoint({ candidateRoot, checkpointRoot, pr
     plannerEligible: false, productionEligible: false, publicationEligible: false,
     createdAt, producer: { repository: provenance.repository, workflow: provenance.workflow, runId: String(runId), commitSha },
     release: { version: releaseVersion, build: releaseBuild }, sourceBinding,
+    optionalSources: sourceProfile ? { path: sourceProfile.path, sha256: sourceProfile.sha256, tflIbus: sourceProfile.profile.tflIbus } : null,
     sourceArtifacts: { primary: provenance.primary, tnds: provenance.tnds },
     candidateFingerprint: fingerprint, candidateRoot: 'candidate-site', fileCount: files.length,
     candidateBytes: files.reduce((sum, item) => sum + item.bytes, 0), files
@@ -104,6 +130,9 @@ export async function verifyReviewCheckpoint({ candidateRoot, checkpointRoot, ex
   if (checkpoint.plannerEligible !== false || checkpoint.productionEligible !== false || checkpoint.publicationEligible !== false) throw new Error('Review checkpoint has unsafe eligibility flags.');
   if (String(checkpoint.producer?.runId) !== String(expectedRunId)) throw new Error('Review checkpoint producer run does not match explicit restore run.');
   if (checkpoint.producer?.commitSha !== expectedCommitSha) throw new Error('Review checkpoint commit does not match the requested commit.');
+  const sourceProfile = await optionalSourceProfile(candidateRoot);
+  const recoveredOptionalSources = sourceProfile ? { path: sourceProfile.path, sha256: sourceProfile.sha256, tflIbus: sourceProfile.profile.tflIbus } : null;
+  if (JSON.stringify(recoveredOptionalSources) !== JSON.stringify(checkpoint.optionalSources ?? null)) throw new Error('Review checkpoint optional-source identity does not match the recovered candidate.');
   const files = await filesBelow(candidateRoot);
   if (JSON.stringify(files) !== JSON.stringify(checkpoint.files)) throw new Error('Review candidate file set or hashes do not match the checkpoint.');
   const binding = checkpoint.sourceBinding;

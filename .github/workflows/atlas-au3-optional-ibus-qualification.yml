@@ -69,6 +69,8 @@ jobs:
           version: 10
       - name: Install locked headless browser dependencies
         run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Rehearse exact candidate browser harness through the normal UI on a mounted representative fixture
+        run: node tests/atlas/optional-ibus-review-candidate-browser-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-browser-rehearsal.log"
       - name: Rehearse optional-source admission against representative pre-iBus checkpoint structure
         run: node tests/atlas/optional-ibus-pre-ibus-checkpoint-rehearsal.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/pre-ibus-checkpoint-rehearsal.log"
       - name: Authenticate and verify immutable B artifact identity before restore
@@ -226,7 +228,25 @@ jobs:
           if(s.reviewOnly!==true||s.productionEligible!==false||s.publicationEligible!==false||s.plannerEligible!==false) throw new Error('Candidate is not review-only and ineligible.');
           if(fs.existsSync('candidate-site/atlas/data/tfl-ibus')) throw new Error('Intentionally omitted iBus data remains in the derived candidate.');
           NODE
+      - name: Select and record source-derived candidate assessment date
+        id: candidate_assessment_date
+        continue-on-error: true
+        run: |
+          node - <<'NODE' | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-assessment-date.json"
+          const fs=require('node:fs');
+          const bus=JSON.parse(fs.readFileSync('candidate-site/atlas/data/bus/manifest.json','utf8'));
+          const tnds=JSON.parse(fs.readFileSync('candidate-site/atlas/data/bus-tnds/manifest.json','utf8'));
+          const date=bus.representativeDates?.wednesday;
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('Candidate Bus manifest has no usable Wednesday representative date.');
+          if(tnds.validFrom && date < String(tnds.validFrom).slice(0,10)) throw new Error('Candidate Bus representative date precedes TNDS validity.');
+          if(tnds.validTo && date > String(tnds.validTo).slice(0,10)) throw new Error('Candidate Bus representative date exceeds TNDS validity.');
+          const record={assessmentDate:date,selection:'candidate Bus manifest representativeDates.wednesday',bus:{schema:bus.schema,snapshotDate:bus.snapshotDate??null,generatedAt:bus.generatedAt??null},tnds:{schema:tnds.schema,snapshotDate:tnds.snapshotDate??null,generatedAt:tnds.generatedAt??null,validFrom:tnds.validFrom??null,validTo:tnds.validTo??null}};
+          fs.appendFileSync(process.env.GITHUB_ENV,`ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE=${date}\n`);
+          console.log(JSON.stringify(record,null,2));
+          NODE
       - name: Load the actual optional-source candidate in headless ATLAS Browser
+        id: candidate_browser
+        continue-on-error: true
         run: |
           set -o pipefail
           node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/optional-candidate-browser.log"
@@ -282,23 +302,41 @@ jobs:
           printf 'availableAfterRestoreBytes=%s\n' "$available" | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/post-run75-restore-capacity.txt"
           if [ "$available" -lt 2000000000 ]; then echo 'Runner has less than 2 GB headroom after Run 75 restore; refusing downstream execution.' >&2; exit 1; fi
       - name: Exercise Run 75 Browser, Sources & Checks, Word and standalone A3 map exports
+        id: run75_product_audit
+        continue-on-error: true
         env:
           ATLAS_AUDIT_APP_ROOT: ${{ github.workspace }}
           ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
         run: node tests/atlas/s2e1-manual-product-audit.mjs "$RUNNER_TEMP/atlas-run75/candidate-site" "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run75-manual-product-audit.log"
-      - name: Run complete Run 75 regression and isolated candidate Browser runtime
+      - name: Run complete immutable Run 75 regression suite
+        id: run75_regression
+        continue-on-error: true
         env:
           # Immutable Run #75 is one coherent historical evidence lane. Candidate B is tested separately below.
           ATLAS_TEST_BUS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus
           ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/atlas-run75/candidate-site/atlas/data/bus-tnds
           ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
-          ATLAS_AUDIT_ASSESSMENT_DATE: '2026-10-20'
         run: |
           set -euo pipefail
           node tests/atlas/run-all.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/run-all.log"
-          ATLAS_TEST_BUS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus" ATLAS_TEST_BUS_TNDS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus-tnds" ATLAS_TEST_TFL_IBUS_ROOT="$GITHUB_WORKSPACE/tests/atlas/fixtures/run75-ibus-20261009" node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.log"
-          python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/bus-data-python-tests.log"
-          python -m unittest discover -s tools/atlas-review -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/review-python-tests.log"
+      - name: Exercise actual optional-source candidate runtime controls
+        id: candidate_runtime
+        continue-on-error: true
+        run: >-
+          env ATLAS_TEST_BUS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus"
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT="$GITHUB_WORKSPACE/candidate-site/atlas/data/bus-tnds"
+          ATLAS_TEST_TFL_IBUS_ROOT="$GITHUB_WORKSPACE/tests/atlas/fixtures/run75-ibus-20261009"
+          node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site
+          "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.json"
+          2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/candidate-runtime-audit.log"
+      - name: Run bus data Python tests
+        id: bus_python_tests
+        continue-on-error: true
+        run: python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/bus-data-python-tests.log"
+      - name: Run review tooling Python tests
+        id: review_python_tests
+        continue-on-error: true
+        run: python -m unittest discover -s tools/atlas-review -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/review-python-tests.log"
       - name: Create immutable review-only checkpoint with separated app and data lineage
         run: >-
           node tools/atlas-data-publication/review-candidate-checkpoint.mjs create
@@ -306,12 +344,37 @@ jobs:
           --provenance candidate-site/atlas/data/status/review-source-provenance.json
           --commit-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}"
       - name: Verify recovery, deliberate omission and tamper rejection
+        id: checkpoint_recovery
+        continue-on-error: true
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/review-recovery/candidate-site" "$RUNNER_TEMP/review-recovery/review-checkpoint"
           cp -a candidate-site/. "$RUNNER_TEMP/review-recovery/candidate-site/"
           cp -a review-checkpoint/. "$RUNNER_TEMP/review-recovery/review-checkpoint/"
           node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/review-recovery/candidate-site" --checkpoint-root "$RUNNER_TEMP/review-recovery/review-checkpoint" --expected-run-id "${GITHUB_RUN_ID}" --expected-commit-sha "${GITHUB_SHA}" 2>&1 | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/recovered-candidate-checkpoint.log"
+      - name: Aggregate all independent mandatory qualification gates
+        id: qualification_aggregate
+        if: always()
+        env:
+          CANDIDATE_ASSESSMENT_DATE: ${{ steps.candidate_assessment_date.outcome }}
+          CANDIDATE_BROWSER: ${{ steps.candidate_browser.outcome }}
+          RUN75_PRODUCT_AUDIT: ${{ steps.run75_product_audit.outcome }}
+          RUN75_REGRESSION: ${{ steps.run75_regression.outcome }}
+          CANDIDATE_RUNTIME: ${{ steps.candidate_runtime.outcome }}
+          BUS_PYTHON_TESTS: ${{ steps.bus_python_tests.outcome }}
+          REVIEW_PYTHON_TESTS: ${{ steps.review_python_tests.outcome }}
+          CHECKPOINT_RECOVERY: ${{ steps.checkpoint_recovery.outcome }}
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/atlas-au3-optional-diagnostics"
+          printf 'candidateAssessmentDate=%s\ncandidateBrowser=%s\nrun75ProductAudit=%s\nrun75Regression=%s\ncandidateRuntime=%s\nbusPythonTests=%s\nreviewPythonTests=%s\ncheckpointRecovery=%s\n' \
+            "$CANDIDATE_ASSESSMENT_DATE" "$CANDIDATE_BROWSER" "$RUN75_PRODUCT_AUDIT" "$RUN75_REGRESSION" "$CANDIDATE_RUNTIME" "$BUS_PYTHON_TESTS" "$REVIEW_PYTHON_TESTS" "$CHECKPOINT_RECOVERY" \
+            | tee "$RUNNER_TEMP/atlas-au3-optional-diagnostics/mandatory-gate-outcomes.txt"
+          failed=0
+          for gate in "$CANDIDATE_ASSESSMENT_DATE" "$CANDIDATE_BROWSER" "$RUN75_PRODUCT_AUDIT" "$RUN75_REGRESSION" "$CANDIDATE_RUNTIME" "$BUS_PYTHON_TESTS" "$REVIEW_PYTHON_TESTS" "$CHECKPOINT_RECOVERY"; do
+            if [ "$gate" != success ]; then failed=1; fi
+          done
+          if [ "$failed" -ne 0 ]; then echo 'At least one mandatory qualification gate did not pass; candidate remains review-only and is not eligible for acceptance.' >&2; exit 1; fi
       - name: Collect candidate evidence
         if: always()
         run: |

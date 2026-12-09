@@ -27,6 +27,7 @@ const candidateManifestDigests = Object.fromEntries(await Promise.all(Object.ent
   const bytes = await readFile(manifestPath);
   return [source, `sha256:${createHash('sha256').update(bytes).digest('hex')}`];
 })));
+const run75BusManifest = JSON.parse(await readFile(candidateManifestPaths.bus, 'utf8'));
 assert.equal(candidateManifestDigests.bus, 'sha256:1195f19b55d476600060d89b4a56517e039032f39f9a917ad49647ffec89df4f', 'Bus-data manifest is not the one from immutable Run #75.');
 assert.equal(candidateManifestDigests.tnds, 'sha256:2cc49b4ac5081fd23557024bfaf0b2809d4a207ce07e7de306d2b1e48bde727f', 'TNDS manifest is not the one from immutable Run #75.');
 const require = createRequire(import.meta.url);
@@ -330,6 +331,10 @@ try {
   browser = await launchAtlasBrowser(chromium, { headless: true });
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
   const page = await context.newPage();
+  const run75AssessmentDate = run75BusManifest.representativeDates?.wednesday || run75BusManifest.snapshotDate;
+  assert.match(String(run75AssessmentDate), /^\d{4}-\d{2}-\d{2}$/, 'Run #75 Browser replay must use a source-derived date from its frozen Bus manifest.');
+  assert.ok(run75AssessmentDate >= String(enfieldIbusIndex.validFrom).slice(0, 10) && run75AssessmentDate <= String(enfieldIbusIndex.validTo).slice(0, 10), 'Run #75 Browser replay date must fall within the retained iBus evidence validity interval.');
+  await page.clock.install({ time: new Date(`${run75AssessmentDate}T12:00:00Z`) });
   const cacheSession = await context.newCDPSession(page);
   await cacheSession.send('Network.setCacheDisabled', { cacheDisabled: true });
   page.on('pageerror', error => errors.push(error.message));

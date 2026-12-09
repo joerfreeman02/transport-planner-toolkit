@@ -18,6 +18,11 @@ const candidateRoot = path.resolve(candidateArg);
 const repositoryRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const busRoot = path.join(candidateRoot, 'atlas', 'data', 'bus');
 const tndsRoot = path.join(candidateRoot, 'atlas', 'data', 'bus-tnds');
+const candidateBusManifest = JSON.parse(await readFile(path.join(busRoot, 'manifest.json'), 'utf8'));
+const candidateAssessmentDate = process.env.ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE || candidateBusManifest.representativeDates?.wednesday;
+if (!/^\d{4}-\d{2}-\d{2}$/.test(String(candidateAssessmentDate)) || !Object.values(candidateBusManifest.representativeDates ?? {}).includes(candidateAssessmentDate)) {
+  throw new Error('Candidate runtime audit requires an assessment date from the candidate Bus manifest representativeDates.');
+}
 const requested = [];
 let blockedRelative = null;
 let activeControlId = null;
@@ -64,7 +69,7 @@ const adapter = createPreparedBusDataAdapter({
   tndsBaseUrl: 'http://candidate.local/atlas/data/bus-tnds/',
   timeoutMs: 120000
 });
-const fixedTime = '2026-10-20T00:00:00Z';
+const fixedTime = `${candidateAssessmentDate}T12:00:00Z`;
 const controls = [
   { id: 'pipers-lane', label: 'Pipers Lane', latitude: 51.852700, longitude: -0.454343, radius: 700 },
   { id: 'waltham-cross-47-berkley-avenue', label: '47 Berkley Avenue, Waltham Cross', latitude: 51.6857829, longitude: -0.0330001, radius: 700 },
@@ -257,6 +262,9 @@ for (const [id, label] of [
 const report = {
   schema: 'atlas-s2d1-real-candidate-runtime-audit-v1',
   candidateRoot,
+  candidateAssessmentDate,
+  candidateBusSnapshotDate: candidateBusManifest.snapshotDate ?? null,
+  candidateBusGeneratedAt: candidateBusManifest.generatedAt ?? null,
   sourceAcquisition: false,
   publicationAttempted: false,
   deploymentAttempted: false,

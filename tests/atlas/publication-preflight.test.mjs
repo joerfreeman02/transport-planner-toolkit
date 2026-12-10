@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { checkRemoteStorageHealth, parsePublicationBanks, preflightPublication, readDeployedConfiguration } from '../../tools/atlas-data-publication/preflight-publication.mjs';
+import { checkRemoteStorageHealth, checkSiteHealthMarker, parsePublicationBanks, preflightPublication, readDeployedConfiguration } from '../../tools/atlas-data-publication/preflight-publication.mjs';
 
 const regionsA = [['SW', 'EA', 'WM'], ['SE', 'NE'], ['EM', 'NW', 'Y']];
 const regionsB = [['SW'], ['SE'], ['EA', 'NW'], ['NE', 'WM'], ['EM', 'Y']];
@@ -71,6 +71,23 @@ assert.equal(liveFiveThree.activeBank, 'B');
 assert.equal(liveFiveThree.candidateBank, 'A');
 assert.equal(liveFiveThree.repositories.length, 9);
 
+const shardBankA = { id: 'A', allocationMode: 'service-shard-balanced-v1', roots: makeRoots('A', [[], [], [], [], []]).map(root => ({ ...root, regions: undefined })) };
+const shardCandidatePreflight = await preflightPublication({
+  ...valid,
+  banksJson: JSON.stringify([shardBankA, acceptedLiveTopology[1]]),
+  activeConfig: { datasets: { tnds: { activeBank: 'B', activeRoots: deployedRoots(acceptedLiveTopology[1].roots) } } },
+  ...dependencies
+});
+assert.equal(shardCandidatePreflight.ok, true, 'a proposed shard-balanced inactive bank can be checked while live region-based Bank B remains active');
+assert.equal(shardCandidatePreflight.candidateBank, 'A');
+const shardActivePreflight = await preflightPublication({
+  ...valid,
+  banksJson: JSON.stringify([shardBankA, acceptedLiveTopology[1]]),
+  activeConfig: { datasets: { tnds: { activeBank: 'A', activeRoots: shardBankA.roots.map(root => ({ id: root.id, baseUrl: root.siteUrl, regions: ['SW'] })) } } },
+  ...dependencies
+});
+assert.equal(shardActivePreflight.activeBank, 'A', 'shard-balanced deployed root identities do not rely on fixed whole-region allocations');
+
 const incompleteRegions = structuredClone(acceptedLiveTopology);
 incompleteRegions[1].roots[0].regions = ['SW', 'SE'];
 await assert.rejects(() => preflightPublication({ ...valid, banksJson: JSON.stringify(incompleteRegions), ...dependencies }), /each authoritative region exactly once/);
@@ -85,6 +102,53 @@ await assert.rejects(() => preflightPublication({ ...valid, ...dependencies, pro
 await assert.rejects(() => preflightPublication({ ...valid, ...dependencies, permissionProbe: async () => ({ push: false }) }), /push permission/);
 await assert.rejects(() => preflightPublication({ ...valid, ...dependencies, siteHealthProbe: async () => { throw new Error('marker missing'); } }), /marker missing/);
 await assert.rejects(() => preflightPublication({ ...valid, ...dependencies, healthCheck: async () => { throw new Error('health threshold'); } }), /health threshold/);
+
+const marker = { schema: 'atlas-publication-site-v1' };
+const response = (status, body = marker) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) });
+let markerCalls = 0;
+const immediateHealth = await checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { markerCalls += 1; return response(200); }, sleepImpl: async () => assert.fail('immediate success must not sleep') });
+assert.equal(markerCalls, 1);
+assert.equal(immediateHealth.attempts.length, 1);
+assert.deepEqual(immediateHealth.attempts.map(item => item.status), [200]);
+
+const backoff = [];
+const recoveredHealth = await checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { markerCalls += 1; return response(markerCalls === 2 ? 503 : 200); }, sleepImpl: async delay => backoff.push(delay) });
+assert.equal(recoveredHealth.attempts.length, 2);
+assert.deepEqual(recoveredHealth.attempts.map(item => item.status), [503, 200]);
+assert.deepEqual(backoff, [250]);
+
+let persistentCalls = 0;
+await assert.rejects(() => checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { persistentCalls += 1; return response(503, {}); }, sleepImpl: async () => {} }), error => {
+  assert.equal(error.attempts.length, 4, 'persistent transient responses must stop after the bounded allowance');
+  assert.deepEqual(error.attempts.map(item => item.status), [503, 503, 503, 503]);
+  assert.match(error.message, /HTTP 503 after 4 attempts.*503, 503, 503, 503/);
+  return true;
+});
+assert.equal(persistentCalls, 4);
+
+let permanentCalls = 0;
+await assert.rejects(() => checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { permanentCalls += 1; return response(404, {}); }, sleepImpl: async () => assert.fail('404 must not be retried') }), /HTTP 404 after 1 attempt/);
+assert.equal(permanentCalls, 1);
+
+let invalidMarkerCalls = 0;
+await assert.rejects(() => checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { invalidMarkerCalls += 1; return response(200, { schema: 'wrong-site' }); }, sleepImpl: async () => assert.fail('HTTP 200 with invalid identity must not be retried') }), /schema was wrong-site.*no retry/);
+assert.equal(invalidMarkerCalls, 1);
+
+let invalidJsonCalls = 0;
+await assert.rejects(() => checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { invalidJsonCalls += 1; return { ok: true, status: 200, text: async () => '{not-json' }; }, sleepImpl: async () => assert.fail('invalid marker JSON must not be retried') }), error => {
+  assert.match(error.message, /not valid JSON/);
+  assert.deepEqual(error.attempts.map(item => item.status), [200]);
+  return true;
+});
+assert.equal(invalidJsonCalls, 1);
+
+let unauthorizedCalls = 0;
+await assert.rejects(() => checkSiteHealthMarker({ siteUrl: 'https://owner.github.io/a1/', fetchImpl: async () => { unauthorizedCalls += 1; return response(401, {}); }, sleepImpl: async () => assert.fail('authentication failure must not be retried') }), /HTTP 401 after 1 attempt/);
+assert.equal(unauthorizedCalls, 1);
+
+let wrongSiteProbes = 0;
+await assert.rejects(() => preflightPublication({ ...valid, busSiteUrl: 'https://other.github.io/bus-data/', ...dependencies, siteHealthProbe: async () => { wrongSiteProbes += 1; return marked({ siteUrl: valid.busSiteUrl }); } }), /must match GitHub Pages project-site contract/);
+assert.equal(wrongSiteProbes, 0, 'incorrect repository/site identity must fail before any health request');
 
 await assert.rejects(() => preflightPublication({ ...valid, ...dependencies, activeConfig: { datasets: { tnds: { activeBank: 'Z' } } } }), /active TNDS bank Z is absent/);
 await assert.rejects(() => preflightPublication({ ...valid, ...dependencies, busRepository: 'owner/transport-planner-toolkit' }), /must not point to transport-planner-toolkit/);

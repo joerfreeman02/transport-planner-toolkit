@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   provisioned-storage-preflight:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY]') && !contains(github.event.head_commit.message, '[ATLAS-SPRINT14-MANUAL-QUALIFICATION]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -52,7 +52,7 @@ jobs:
           retention-days: 90
 
   exact-sha-regression:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY]')
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY]') && !contains(github.event.head_commit.message, '[ATLAS-SPRINT14-MANUAL-QUALIFICATION]')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -175,7 +175,7 @@ jobs:
           retention-days: 90
 
   pinned-historical-source-integrity:
-    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY]') && !contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && !contains(github.event.head_commit.message, '[AU-3-C4-NATIONAL-COMPLETION-APPROVED]') }}
+    if: ${{ github.repository == 'joerfreeman02/transport-planner-toolkit' && !contains(github.event.head_commit.message, '[AU3-OPTIONAL-IBUS-QUALIFICATION-ONLY]') && !contains(github.event.head_commit.message, '[ATLAS-SPRINT14-MANUAL-QUALIFICATION]') && !contains(github.event.head_commit.message, '[AU-3-C4-REST-REPLAY-APPROVED]') && !contains(github.event.head_commit.message, '[AU-3-C4-NATIONAL-COMPLETION-APPROVED]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

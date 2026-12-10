@@ -9,6 +9,8 @@ const execFileAsync = promisify(execFile);
 export const DEFAULT_REPOSITORY_SIZE_LIMIT_BYTES = 3_000_000_000;
 export const SITE_HEALTH_MARKER_FILE = 'atlas-publication-site.json';
 export const SITE_HEALTH_MARKER_SCHEMA = 'atlas-publication-site-v1';
+export const SITE_HEALTH_RETRY_DELAYS_MS = Object.freeze([250, 750, 1500]);
+const RETRYABLE_SITE_HEALTH_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const REPOSITORY_CONTRACT = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const TNDS_REGIONS = Object.freeze(['EA', 'EM', 'NE', 'NW', 'SE', 'SW', 'WM', 'Y']);
 const MIN_TNDS_ROOTS_PER_BANK = 3;
@@ -69,6 +71,8 @@ function synchronousContractChecks({ busRepository, busSiteUrl, banks, activeCon
   try { sites.push(validatePagesContract(busSiteUrl, busRepository, 'ATLAS_BUS_DATA_SITE_URL')); } catch {}
   for (const bank of banks) {
     const bankId = String(bank?.id ?? '');
+    const allocationMode = bank?.allocationMode ?? 'region-minimax-v1';
+    if (!['region-minimax-v1', 'service-shard-balanced-v1'].includes(allocationMode)) errors.push(`TNDS bank ${bankId || '<missing>'} has unsupported allocation mode ${allocationMode}.`);
     const roots = Array.isArray(bank?.roots) ? bank.roots : [];
     if (roots.length < MIN_TNDS_ROOTS_PER_BANK || roots.length > MAX_TNDS_ROOTS_PER_BANK) errors.push(`TNDS bank ${bankId || '<missing>'} must configure between ${MIN_TNDS_ROOTS_PER_BANK} and ${MAX_TNDS_ROOTS_PER_BANK} roots.`);
     const assignedRegions = [];
@@ -82,7 +86,9 @@ function synchronousContractChecks({ busRepository, busSiteUrl, banks, activeCon
       if (repository.toLowerCase() === String(toolkitRepository).toLowerCase()) errors.push(`TNDS root ${rootId || '<missing>'} must not point to transport-planner-toolkit itself.`);
       repositories.push(repository.toLowerCase());
       try { sites.push(validatePagesContract(root?.siteUrl ?? root?.baseUrl, repository, `TNDS ${bank?.id ?? '<missing>'}/${rootId || '<missing>'} site URL`)); } catch (error) { errors.push(error.message); }
-      if (!Array.isArray(root?.regions) || root.regions.length === 0) errors.push(`TNDS root ${rootId || '<missing>'} must declare at least one authoritative region.`);
+      if (allocationMode === 'service-shard-balanced-v1') {
+        if (Array.isArray(root?.regions) && root.regions.length) errors.push(`TNDS shard-balanced root ${rootId || '<missing>'} must not declare whole-region assignments.`);
+      } else if (!Array.isArray(root?.regions) || root.regions.length === 0) errors.push(`TNDS root ${rootId || '<missing>'} must declare at least one authoritative region.`);
       else {
         const regions = root.regions.map(region => String(region).toUpperCase());
         if (!unique(regions)) errors.push(`TNDS root ${rootId || '<missing>'} contains a duplicated region assignment.`);
@@ -93,7 +99,7 @@ function synchronousContractChecks({ busRepository, busSiteUrl, banks, activeCon
       }
     }
     rootsByBank.set(bankId, roots);
-    if (assignedRegions.length !== TNDS_REGIONS.length || !unique(assignedRegions) || TNDS_REGIONS.some(region => !assignedRegions.includes(region))) errors.push(`TNDS bank ${bankId || '<missing>'} must assign each authoritative region exactly once (${TNDS_REGIONS.join(', ')}).`);
+    if (allocationMode !== 'service-shard-balanced-v1' && (assignedRegions.length !== TNDS_REGIONS.length || !unique(assignedRegions) || TNDS_REGIONS.some(region => !assignedRegions.includes(region)))) errors.push(`TNDS bank ${bankId || '<missing>'} must assign each authoritative region exactly once (${TNDS_REGIONS.join(', ')}).`);
   }
   if (!unique(rootIds)) errors.push('TNDS root IDs must be unique across both banks.');
   if (!unique(repositories)) errors.push('Publication repository identities must be unique, including the Bus repository.');
@@ -110,9 +116,11 @@ function synchronousContractChecks({ busRepository, busSiteUrl, banks, activeCon
       const configuredUrl = configured?.siteUrl ?? configured?.baseUrl;
       const deployedUrl = root?.baseUrl ?? root?.siteUrl;
       if (!configured || !configuredUrl || !deployedUrl || normaliseSiteUrl(deployedUrl).toLowerCase() !== normaliseSiteUrl(configuredUrl).toLowerCase()) errors.push(`Currently deployed TNDS root ${root?.id ?? '<missing>'} does not match configured bank ${activeBank}.`);
-      const configuredRegions = [...(configured?.regions ?? [])].map(region => String(region).toUpperCase()).sort();
-      const deployedRegions = [...(root?.regions ?? [])].map(region => String(region).toUpperCase()).sort();
-      if (!configuredRegions.length || configuredRegions.length !== deployedRegions.length || configuredRegions.some((region, index) => region !== deployedRegions[index])) errors.push(`Currently deployed TNDS root ${root?.id ?? '<missing>'} region allocation does not match configured bank ${activeBank}.`);
+      if ((banks.find(bank => String(bank.id) === String(activeBank))?.allocationMode ?? 'region-minimax-v1') !== 'service-shard-balanced-v1') {
+        const configuredRegions = [...(configured?.regions ?? [])].map(region => String(region).toUpperCase()).sort();
+        const deployedRegions = [...(root?.regions ?? [])].map(region => String(region).toUpperCase()).sort();
+        if (!configuredRegions.length || configuredRegions.length !== deployedRegions.length || configuredRegions.some((region, index) => region !== deployedRegions[index])) errors.push(`Currently deployed TNDS root ${root?.id ?? '<missing>'} region allocation does not match configured bank ${activeBank}.`);
+      }
     }
   }
   const candidateBank = activeBank === null ? banks[0] : banks.find(bank => String(bank.id) !== String(activeBank));
@@ -146,14 +154,51 @@ export async function checkRepositoryPermission({ repository, token, fetchImpl =
   return { push: true, metadata };
 }
 
-export async function checkSiteHealthMarker({ siteUrl, fetchImpl = globalThis.fetch }) {
+export async function checkSiteHealthMarker({ siteUrl, fetchImpl = globalThis.fetch, sleepImpl = ms => new Promise(resolve => setTimeout(resolve, ms)), retryDelaysMs = SITE_HEALTH_RETRY_DELAYS_MS }) {
   const markerUrl = new URL(SITE_HEALTH_MARKER_FILE, normaliseSiteUrl(siteUrl));
-  const response = await fetchImpl(markerUrl, { headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' } });
-  if (!response.ok) throw new Error(`site-health marker returned HTTP ${response.status}.`);
+  const attempts = [];
+  const maximumAttempts = retryDelaysMs.length + 1;
+  let response;
+  for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
+    try {
+      response = await fetchImpl(markerUrl, { headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' } });
+    } catch (error) {
+      const record = { attempt, outcome: 'transport-error', errorName: error?.name ?? 'Error', message: String(error?.message ?? error) };
+      attempts.push(record);
+      if (!(error instanceof TypeError) || attempt === maximumAttempts) {
+        const failure = new Error(`site-health marker request failed after ${attempt} attempt(s): ${record.message}`);
+        failure.attempts = attempts;
+        throw failure;
+      }
+      record.retryable = true;
+      record.retryDelayMs = retryDelaysMs[attempt - 1];
+      await sleepImpl(record.retryDelayMs);
+      continue;
+    }
+    const record = { attempt, outcome: response.ok ? 'http-success' : 'http-error', status: response.status };
+    attempts.push(record);
+    if (response.ok) break;
+    if (!RETRYABLE_SITE_HEALTH_STATUSES.has(response.status) || attempt === maximumAttempts) {
+      const failure = new Error(`site-health marker returned HTTP ${response.status} after ${attempt} attempt${attempt === 1 ? '' : 's'}${attempts.length > 1 ? ` (responses: ${attempts.map(item => item.status ?? item.outcome).join(', ')})` : ''}.`);
+      failure.attempts = attempts;
+      throw failure;
+    }
+    record.retryable = true;
+    record.retryDelayMs = retryDelaysMs[attempt - 1];
+    await sleepImpl(record.retryDelayMs);
+  }
   let marker;
-  try { marker = JSON.parse(await response.text()); } catch { throw new Error('site-health marker was not valid JSON.'); }
-  if (marker?.schema !== SITE_HEALTH_MARKER_SCHEMA) throw new Error(`site-health marker schema was ${marker?.schema ?? '<missing>'}, expected ${SITE_HEALTH_MARKER_SCHEMA}.`);
-  return { ok: true, markerUrl: markerUrl.href, schema: marker.schema };
+  try { marker = JSON.parse(await response.text()); } catch {
+    const failure = new Error(`site-health marker was not valid JSON after ${attempts.length} successful HTTP attempt(s).`);
+    failure.attempts = attempts;
+    throw failure;
+  }
+  if (marker?.schema !== SITE_HEALTH_MARKER_SCHEMA) {
+    const failure = new Error(`site-health marker schema was ${marker?.schema ?? '<missing>'}, expected ${SITE_HEALTH_MARKER_SCHEMA}; no retry was attempted because the response was HTTP 200.`);
+    failure.attempts = attempts;
+    throw failure;
+  }
+  return { ok: true, markerUrl: markerUrl.href, schema: marker.schema, attempts };
 }
 
 export async function checkRemoteStorageHealth({ remote, token, metadata = null, sizeLimitBytes = DEFAULT_REPOSITORY_SIZE_LIMIT_BYTES, exec = execFileAsync, fetchImpl = globalThis.fetch }) {
@@ -209,7 +254,7 @@ export async function preflightPublication({ busRepository, busSiteUrl, banksJso
       if (permission?.push !== true) throw new Error('authenticated token does not report push permission.');
       const marker = await siteHealthProbe({ siteUrl: repository.siteUrl, fetchImpl });
       const health = await healthCheck({ remote, token, metadata: permission.metadata ?? null, sizeLimitBytes, fetchImpl });
-      probes.push({ label: repository.label, repository: repository.identity, branchPresent: true, writePermission: true, siteHealth: { ok: marker.ok, markerUrl: marker.markerUrl }, health: { status: health.status, source: health.source ?? null, sizeBytes: health.sizeBytes ?? null, reportedSizeKilobytes: health.reportedSizeKilobytes ?? null, sizeLimitBytes, warning: health.warning ?? null } });
+      probes.push({ label: repository.label, repository: repository.identity, branchPresent: true, writePermission: true, siteHealth: { ok: marker.ok, markerUrl: marker.markerUrl, schema: marker.schema, attempts: marker.attempts ?? null }, health: { status: health.status, source: health.source ?? null, sizeBytes: health.sizeBytes ?? null, reportedSizeKilobytes: health.reportedSizeKilobytes ?? null, sizeLimitBytes, warning: health.warning ?? null } });
     } catch (error) {
       errors.push(`${repository.label} (${repository.identity}) preflight failed: ${error.message}`);
     }

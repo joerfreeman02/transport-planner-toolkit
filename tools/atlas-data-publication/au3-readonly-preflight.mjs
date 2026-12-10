@@ -3,13 +3,7 @@ import { createHash } from 'node:crypto';
 
 const REGIONS = ['EA', 'EM', 'NE', 'NW', 'SE', 'SW', 'WM', 'Y'];
 const LIVE_CONFIG_URL = 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-data-sources.json';
-const PROPOSED_A = [
-  { id: 'A1', regions: ['SW'] },
-  { id: 'A2', regions: ['SE'] },
-  { id: 'A3', regions: ['EA', 'NW'] },
-  { id: 'A4', regions: ['NE', 'WM'] },
-  { id: 'A5', regions: ['EM', 'Y'] }
-].map(root => ({
+const PROPOSED_A = ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => ({ id })).map(root => ({
   ...root,
   repository: `joerfreeman02/atlas-tnds-${root.id.toLowerCase()}`,
   siteUrl: `https://joerfreeman02.github.io/atlas-tnds-${root.id.toLowerCase()}/`
@@ -26,6 +20,10 @@ function repoFromRoot(root) {
 }
 
 function validateRegions(bank) {
+  if (bank.allocationMode === 'service-shard-balanced-v1') {
+    if (bank.roots.some(root => Array.isArray(root.regions) && root.regions.length)) throw new Error(`Bank ${bank.id} shard-balanced roots must not contain whole-region assignments.`);
+    return;
+  }
   const regions = bank.roots.flatMap(root => root.regions.map(region => String(region).toUpperCase()));
   if (regions.length !== REGIONS.length || new Set(regions).size !== REGIONS.length || REGIONS.some(region => !regions.includes(region))) {
     throw new Error(`Bank ${bank.id} must assign EA, EM, NE, NW, SE, SW, WM, and Y exactly once.`);
@@ -56,7 +54,7 @@ const bankB = {
     regions: root.regions
   }))
 };
-const banks = [{ id: 'A', roots: PROPOSED_A }, bankB];
+const banks = [{ id: 'A', allocationMode: 'service-shard-balanced-v1', roots: PROPOSED_A }, bankB];
 validateRegions(banks[0]);
 validateRegions(bankB);
 const expectedB = [

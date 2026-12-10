@@ -8,6 +8,11 @@ on:
         required: true
         type: boolean
         default: false
+      authorize_sprint14:
+        description: Authorize Sprint 14 retained-artifact qualification with zero acquisition
+        required: true
+        type: boolean
+        default: false
       reuse_retained_sources:
         description: For a second attempt only, restore the exact raw source artifacts already retained from the single authorized acquisition
         required: false
@@ -594,3 +599,11 @@ jobs:
           if-no-files-found: warn
           overwrite: false
           retention-days: 90
+  sprint14_retained_qualification:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.event_name == 'workflow_dispatch' && inputs.authorize_sprint14 == true && inputs.authorize_sprint13 != true
+    uses: ./.github/workflows/atlas-sprint14-release-qualification.yml
+    with:
+      authorize_sprint14: ${{ inputs.authorize_sprint14 }}
+    permissions:
+      actions: read
+      contents: read

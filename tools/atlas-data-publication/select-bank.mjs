@@ -9,7 +9,7 @@ const output = option('--output');
 const repositoryRoot = option('--repository-root') || 'reference-data/tnds';
 if (!configPath || !banksJson || !output) throw new Error('Usage: node select-bank.mjs --config <config.json> --banks-json <json> --output <plan.json>');
 const previousConfig = JSON.parse(await fs.readFile(path.resolve(configPath), 'utf8').catch(() => '{}'));
-const banks = JSON.parse(banksJson).map(bank => ({ id: String(bank.id), roots: (bank.roots ?? []).map(root => ({ ...root, id: String(root.id) })) }));
+const banks = JSON.parse(banksJson).map(bank => ({ id: String(bank.id), allocationMode: bank.allocationMode ?? 'region-minimax-v1', roots: (bank.roots ?? []).map(root => ({ ...root, id: String(root.id) })) }));
 const activeBankId = previousConfig.datasets?.tnds?.activeBank ?? null;
 const candidate = selectOppositeTndsBank(activeBankId, banks);
 const selectedBanks = banks.map(bank => ({ ...bank, roots: bank.roots.map(root => bank.id === candidate.id ? { ...root, remoteRepository: root.repository, repository: path.join(repositoryRoot, bank.id, root.id) } : root) }));

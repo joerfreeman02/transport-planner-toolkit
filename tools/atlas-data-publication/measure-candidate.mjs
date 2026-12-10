@@ -32,10 +32,13 @@ async function main() {
     if (!Array.isArray(banks)) throw new Error('Configured TNDS banks must be a JSON array.');
     const candidateBank = selectOppositeTndsBank(activeConfig.datasets?.tnds?.activeBank ?? null, banks);
     if (!candidateBank?.id || !Array.isArray(candidateBank.roots) || !candidateBank.roots.length) throw new Error('The inactive TNDS bank does not have configured roots for capacity measurement.');
+    const allocationMode = candidateBank.allocationMode ?? 'region-minimax-v1';
     const rootsWithRegions = candidateBank.roots.filter(root => Array.isArray(root.regions)).length;
-    if (rootsWithRegions !== 0 && rootsWithRegions !== candidateBank.roots.length) throw new Error('Configured TNDS root-region assignments must be present for every root or omitted for every root.');
+    if (allocationMode === 'region-minimax-v1' && rootsWithRegions !== 0 && rootsWithRegions !== candidateBank.roots.length) throw new Error('Configured TNDS root-region assignments must be present for every root or omitted for every root.');
+    if (allocationMode === 'service-shard-balanced-v1' && rootsWithRegions !== 0) throw new Error('Service-shard-balanced banks must omit whole-region assignments.');
     const measurementOptions = { rootIds: candidateBank.roots.map(root => String(root.id)) };
-    if (rootsWithRegions === candidateBank.roots.length) measurementOptions.rootRegionAssignments = candidateBank.roots;
+    measurementOptions.allocationMode = allocationMode;
+    if (allocationMode === 'region-minimax-v1' && rootsWithRegions === candidateBank.roots.length) measurementOptions.rootRegionAssignments = candidateBank.roots;
     measurementOptions.allowOverCapacityForDiagnostics = allowOverCapacityForDiagnostics;
     result = await measureCandidateDatasets(candidateSite, measurementOptions);
     result.tnds.candidateBankId = String(candidateBank.id);

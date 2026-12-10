@@ -50,6 +50,19 @@ assert.equal(oversizedDiagnosticPlan.roots.find(root => root.id === 'A1').fit, f
 assert.ok(oversizedDiagnosticPlan.roots.find(root => root.id === 'A1').projectedTotalPublicationFootprintBytes > SAFE_PUBLICATION_LIMIT_BYTES);
 assert.throws(() => allocateTndsPublicationRoots(currentNationalSnapshot, { rootIds: configuredBankA.map(root => root.id), rootRegionAssignments: [{ ...configuredBankA[0], regions: ['SW', 'SE'] }, ...configuredBankA.slice(1)] }), /cover every authoritative region exactly once/);
 assert.throws(() => allocateTndsPublicationRoots({ files: [{ path: 'manifest.json', bytes: 1, sha256: 'x' }, ...['EA', 'EM', 'NE', 'NW'].map(region => ({ path: `services/${region}.json`, bytes: 450_000_000, sha256: region }))] }, { expectedRegions: ['EA', 'EM', 'NE', 'NW'], rootIds: ['A1', 'A2', 'A3'] }), /cannot contain the complete candidate/);
+const shardBalancedInput = { files: [
+  { path: 'manifest.json', bytes: 1_000_000, sha256: 'manifest' },
+  ...Array.from({ length: 10 }, (_, index) => ({ path: `services/SW-00${index}.json.gz`, bytes: 100_000_000, sha256: `sw-${index}` })),
+  ...['EA', 'EM', 'NE', 'NW', 'SE', 'WM', 'Y'].map(region => ({ path: `services/${region}-000.json.gz`, bytes: 100_000_000, sha256: region }))
+] };
+assert.throws(() => allocateTndsPublicationRoots(shardBalancedInput, { rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'], rootRegionAssignments: configuredBankA }), /Preserve the configured assignments and report the capacity blocker/);
+const shardBalanced = allocateTndsPublicationRoots(shardBalancedInput, { rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'], allocationMode: 'service-shard-balanced-v1' });
+assert.equal(shardBalanced.roots.length, 5);
+assert.ok(shardBalanced.roots.every(root => root.fit && root.projectedTotalPublicationFootprintBytes <= SAFE_PUBLICATION_LIMIT_BYTES));
+assert.equal(Object.keys(shardBalanced.shardToRoot).length, 17, 'every regional shard must be assigned exactly once');
+assert.equal(new Set(Object.keys(shardBalanced.shardToRoot)).size, 17);
+assert.deepEqual(allocateTndsPublicationRoots(shardBalancedInput, { rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'], allocationMode: 'service-shard-balanced-v1' }), shardBalanced, 'shard allocation must be deterministic');
+assert.throws(() => allocateTndsPublicationRoots({ files: [{ path: 'manifest.json', bytes: 1, sha256: 'm' }, ...TNDS_REGIONS.map(region => ({ path: `services/${region}-000.json`, bytes: 950_000_000, sha256: region }))] }, { rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'], allocationMode: 'service-shard-balanced-v1' }), /cannot fit any configured root/);
 assert.throws(() => assertPublicationFits({ bytes: SAFE_PUBLICATION_LIMIT_BYTES + 1, fileCount: 1 }, 'total site'), /safe bounded-publication limit/);
 assert.doesNotThrow(() => assertPublicationGitBlobsFit({ files: [{ path: 'services/national-SE.json.gz', bytes: 87_203_939 }] }, 'Run #22-scale TNDS root'));
 assert.throws(() => assertPublicationGitBlobsFit({ files: [{ path: 'services/oversized.json.gz', bytes: SAFE_GIT_BLOB_LIMIT_BYTES + 1 }] }, 'oversized TNDS root'), /oversized\.json\.gz.*safe Git blob limit/);
@@ -83,15 +96,23 @@ assert.ok(measuredIbusCandidate.tflIbus.oversizedFiles[0].excessBytes > 150_000_
 assert.equal(measuredIbusCandidate.completeCandidate.currentFootprintBytes, measuredIbusCandidate.bus.candidateBytes + measuredIbusCandidate.tnds.candidateBytes + (measuredIbusCandidate.nptg?.bytes ?? 0) + measuredIbusBytes);
 const configuredBankAMeasure = await measureCandidateDatasets(candidate, { rootIds: configuredBankA.map(root => root.id), rootRegionAssignments: configuredBankA });
 assert.deepEqual(configuredBankAMeasure.proposedPublication.roots.map(root => [root.id, root.regions]), configuredBankA.map(root => [root.id, root.regions]));
+const shardBalancedCandidateMeasure = await measureCandidateDatasets(candidate, { rootIds: ['A1', 'A2', 'A3', 'A4', 'A5'], allocationMode: 'service-shard-balanced-v1' });
+assert.equal(shardBalancedCandidateMeasure.proposedPublication.objective.type, 'service-shard-balanced-v1');
+assert.equal(Object.keys(shardBalancedCandidateMeasure.proposedPublication.shardToRoot).length, TNDS_REGIONS.length);
 await assert.rejects(() => measureCandidateDatasets(candidate), /requires the configured inactive TNDS root identities/);
 
 const repo = id => path.join(temp, 'repos', id);
 const site = id => `https://${id.toLowerCase()}.example.test/`;
-const bankDefinitions = ['A', 'B'].map(bankId => ({ id: bankId, roots: ['1', '2', '3'].map(rootId => ({ id: `${bankId}${rootId}`, repository: repo(`${bankId}${rootId}`), siteUrl: site(`${bankId}${rootId}`) })) }));
+const bankDefinitions = ['A', 'B'].map(bankId => ({ id: bankId, allocationMode: bankId === 'A' ? 'service-shard-balanced-v1' : 'region-minimax-v1', roots: ['1', '2', '3'].map(rootId => ({ id: `${bankId}${rootId}`, repository: repo(`${bankId}${rootId}`), siteUrl: site(`${bankId}${rootId}`) })) }));
 const configOutput = path.join(temp, 'app', 'atlas', 'config', 'atlas-data-sources.mjs');
 const first = await preparePublications({ candidateSite: candidate, busRepository: repo('bus'), tndsBanks: bankDefinitions, candidateTndsBank: 'A', publicationVersion: 'v1', generatedAt: '2026-09-17T00:00:00Z', busSiteUrl: 'https://bus.example.test/', configOutput });
 assert.equal(first.config.datasets.tnds.activeBank, 'A');
+assert.equal(first.config.datasets.tnds.banks.find(bank => bank.id === 'A').allocationMode, 'service-shard-balanced-v1');
 assert.equal(first.tnds.length, 3);
+for (const root of first.tnds) {
+  const manifest = JSON.parse(await fs.readFile(path.join(repo(root.root), 'publication-manifest.json'), 'utf8'));
+  assert.equal(manifest.regionAllocation.allocationMode, 'service-shard-balanced-v1');
+}
 assert.deepEqual(JSON.parse(await fs.readFile(path.join(repo('bus'), SITE_HEALTH_MARKER_FILE), 'utf8')), { schema: 'atlas-publication-site-v1' });
 assert.deepEqual(JSON.parse(await fs.readFile(path.join(repo('A1'), SITE_HEALTH_MARKER_FILE), 'utf8')), { schema: 'atlas-publication-site-v1' });
 assert.ok(first.tnds.every(root => !root.totalSite.files.some(file => file.path.startsWith('slot-'))));

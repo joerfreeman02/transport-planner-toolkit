@@ -24,12 +24,15 @@ async function assertNoIbusFiles(root) {
   }
 }
 
-export async function prepareOptionalIbusCandidate({ candidateRoot, applicationSha, checkpointRunId, checkpointArtifactId, checkpointDigest, checkpointCommitSha, checkpointExpiry }) {
+export async function prepareOptionalIbusCandidate({ candidateRoot, applicationSha, checkpointRunId, checkpointArtifactId, checkpointDigest, checkpointCommitSha, checkpointExpiry, checkpointExpiresAt }) {
   const root = path.resolve(candidateRoot ?? '');
+  const expiresAt = checkpointExpiresAt ?? (/^\d{4}-\d{2}-\d{2}$/.test(String(checkpointExpiry ?? '')) ? `${checkpointExpiry}T10:40:56Z` : null);
   if (!candidateRoot || !COMMIT.test(applicationSha ?? '') || !COMMIT.test(checkpointCommitSha ?? '')
-    || String(checkpointRunId ?? '') !== '47318198836' || String(checkpointArtifactId ?? '') !== '15839250365'
-    || checkpointDigest !== 'sha256:d0af8dd6169c559c09ebe27b36f153fe33b40aff15748c53ba6e22470bfbdf25'
-    || checkpointExpiry !== '2027-03-04') throw new Error('Exact application and retained B checkpoint identities are mandatory.');
+    || !/^\d+$/.test(String(checkpointRunId ?? '')) || !/^\d+$/.test(String(checkpointArtifactId ?? ''))
+    || !/^sha256:[a-f0-9]{64}$/i.test(String(checkpointDigest ?? ''))
+    || !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now()) {
+    throw new Error('Exact application and authenticated, unexpired retained B checkpoint identities are mandatory.');
+  }
   await assertNoIbusFiles(root);
   const dataRoot = path.join(root, 'atlas/data');
   const statusPath = path.join(dataRoot, 'status/manifest.json');
@@ -59,7 +62,7 @@ export async function prepareOptionalIbusCandidate({ candidateRoot, applicationS
     applicationCommitSha: applicationSha,
     checkpointB: {
       producerRunId: String(checkpointRunId), artifactId: String(checkpointArtifactId), artifactDigest: checkpointDigest,
-      producerCommitSha: checkpointCommitSha, expiresAt: `${checkpointExpiry}T10:40:56Z`
+      producerCommitSha: checkpointCommitSha, expiresAt
     },
     sourceManifests: { bus: sha256(busBytes), tnds: sha256(tndsBytes) },
     preparedSources: {
@@ -312,7 +315,7 @@ export async function verifyFreshSourceOptionalIbusCandidate({ candidateRoot, ap
 const arg = name => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1] ?? null; };
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const task = process.argv[2] === 'prepare'
-    ? prepareOptionalIbusCandidate({ candidateRoot: arg('--candidate-root'), applicationSha: arg('--application-sha'), checkpointRunId: arg('--checkpoint-run-id'), checkpointArtifactId: arg('--checkpoint-artifact-id'), checkpointDigest: arg('--checkpoint-digest'), checkpointCommitSha: arg('--checkpoint-commit-sha'), checkpointExpiry: arg('--checkpoint-expiry') })
+    ? prepareOptionalIbusCandidate({ candidateRoot: arg('--candidate-root'), applicationSha: arg('--application-sha'), checkpointRunId: arg('--checkpoint-run-id'), checkpointArtifactId: arg('--checkpoint-artifact-id'), checkpointDigest: arg('--checkpoint-digest'), checkpointCommitSha: arg('--checkpoint-commit-sha'), checkpointExpiry: arg('--checkpoint-expiry'), checkpointExpiresAt: arg('--checkpoint-expires-at') })
       : process.argv[2] === 'verify'
       ? verifyOptionalIbusCandidate({ candidateRoot: arg('--candidate-root'), applicationSha: arg('--application-sha') })
       : process.argv[2] === 'prepare-fresh'

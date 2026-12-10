@@ -1,0 +1,676 @@
+name: ATLAS Sprint 14 retained-data qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_sprint14:
+        description: Authorize one bounded review-only attempt using exact retained artifacts; no acquisition
+        required: true
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      authorize_sprint14:
+        required: true
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: atlas-sprint14-release-qualification
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.event_name == 'workflow_dispatch' && inputs.authorize_sprint14 == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Reserve one of two Sprint 14 attempts and authenticate immutable inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_REPOSITORY_ID: ${{ github.repository_id }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF: ${{ github.ref }}
+          GH_API_URL: ${{ github.api_url }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'joerfreeman02/transport-planner-toolkit'
+          test "$GITHUB_REF" = 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130'
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test '${{ inputs.authorize_sprint14 }}' = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse origin/main)" = '8f1d8ae50405ec4acf38dd66d6c8f60896a5649e'
+          gh api "repos/$GH_REPOSITORY/pulls/56" --jq 'select(.state=="open" and .draft==true and .head.sha=="12b2c1425cdf61ba997e9206ce6ffb078f3859a9") | .head.sha' | grep -Fx '12b2c1425cdf61ba997e9206ce6ffb078f3859a9'
+          gh api --paginate "repos/$GH_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false and (.name | startswith("atlas-sprint14-attempt-reservation-"))) | .name' > "$RUNNER_TEMP/sprint14-reservations.txt"
+          count=$(wc -l < "$RUNNER_TEMP/sprint14-reservations.txt" | tr -d ' ')
+          if [ "$count" -ge 2 ]; then echo 'Both Sprint 14 hosted attempts are already reserved.' >&2; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/sprint14-reservation"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'],'sprint14-reservation'); root.mkdir(parents=True,exist_ok=True)
+          Path(root,'attempt.json').write_text(json.dumps({'schema':'atlas-sprint14-attempt-reservation-v1','runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'ref':os.environ['GH_REF'],'attempt':int(Path(os.environ['RUNNER_TEMP'],'sprint14-reservations.txt').read_text().count('\n'))+1,'maximumHostedAttempts':2,'freshNationalAcquisitionCount':0,'productionEligible':False},sort_keys=True,indent=2)+'\n')
+          PY
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/16408184118" > "$RUNNER_TEMP/b-artifact.json"
+          gh api "repos/$GH_REPOSITORY/actions/runs/48523279592" > "$RUNNER_TEMP/b-producer.json"
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/12275615359" > "$RUNNER_TEMP/run75-artifact.json"
+          gh api "repos/$GH_REPOSITORY/actions/runs/39430415441" > "$RUNNER_TEMP/run75-producer.json"
+          python - <<'PY'
+          import json,os,sys
+          from pathlib import Path
+          sys.path.insert(0,'tools/atlas-bus-data')
+          from artifact_identity import verify_artifact_identity
+          root=Path(os.environ['RUNNER_TEMP']); repo=os.environ['GH_REPOSITORY']; repo_id=os.environ['GH_REPOSITORY_ID']
+          checks=[('b','atlas-au3-c1-national-prepared-48523279592','16408184118','sha256:7fa046e12e24e78af394f9e32ff25e249eb09bf9f71d3ab711edcc3cf605baa7','48523279592','88deffb3cdfa505f3fdef43e69431789a3cccf9b','codex/atlas-auto-updater-au3-c3-20261130','1'),('run75','atlas-bus-beta-review-candidate-39430415441','12275615359','sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471','39430415441','151199cc914c235870f444d26b03c2309edbd035','codex/atlas-bus-beta-s2c-3-oversized-service-closeout','1')]
+          for key,name,aid,digest,rid,sha,branch,attempt in checks:
+              evidence=verify_artifact_identity(json.loads((root/f'{key}-artifact.json').read_text()),json.loads((root/f'{key}-producer.json').read_text()),expected_id=aid,expected_name=name,expected_digest=digest,expected_run_id=rid,expected_commit_sha=sha,expected_branch=branch,expected_repository=repo,expected_repository_id=repo_id,expected_attempt=attempt)
+              print(json.dumps({'input':key,**evidence},sort_keys=True))
+          for aid,name,digest,rid,sha in [('16392658481','atlas-reference-source-snapshot-48523279592','sha256:ad55944ef8d5986b869d943dc8eab224125bb61ae9de579f370ea145003ac8cb','48523279592','88deffb3cdfa505f3fdef43e69431789a3cccf9b'),('16397814991','atlas-tnds-quarantined-48523279592','sha256:52a336f43051f8bdd7b6150f94ca8d597e06159d00b95b7d8eb1119892c69ff7','48523279592','88deffb3cdfa505f3fdef43e69431789a3cccf9b')]:
+              import urllib.request
+              request=urllib.request.Request(f"{os.environ['GH_API_URL'].rstrip('/')}/repos/{repo}/actions/artifacts/{aid}",headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+os.environ['GH_TOKEN'],'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(request,timeout=30) as response: artifact=json.loads(response.read())
+              producer=artifact.get('workflow_run') or {}
+              if artifact.get('name')!=name or artifact.get('digest')!=digest or artifact.get('expired') is not False or str(producer.get('id'))!=rid or producer.get('head_sha')!=sha or producer.get('head_branch')!='codex/atlas-auto-updater-au3-c3-20261130' or producer.get('repository_id')!=int(repo_id): raise SystemExit(f'Exact retained source artifact identity failed for {aid}.')
+              print(json.dumps({'input':'raw-source','artifactId':aid,'name':name,'digest':digest,'producerRun':rid,'freshNationalAcquisitionCount':0},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-sprint14-attempt-reservation-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint14-reservation/attempt.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - name: Record authenticated immutable identity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint14-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/*artifact.json
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
+
+  candidate:
+    needs: preflight
+    if: always() && needs.preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPOSITORY: ${{ github.repository }}
+      GH_REPOSITORY_ID: ${{ github.repository_id }}
+      GH_API_URL: ${{ github.api_url }}
+      GH_RUN_ID: ${{ github.run_id }}
+      GH_SHA: ${{ github.sha }}
+      RUNNER_TEMP: ${{ runner.temp }}
+      PYTHONPATH: ${{ github.workspace }}/tools/atlas-bus-data
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install locked browser dependencies
+        id: browser_deps
+        continue-on-error: true
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Check disk before restoring the exact prepared B artifact
+        id: disk
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          echo "availableBytes=$available; requiredBytes=10000000000" | tee "$RUNNER_TEMP/candidate-disk-preflight.txt"
+          test "$available" -ge 10000000000
+      - uses: actions/download-artifact@v4
+        id: restore_b
+        if: steps.disk.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: atlas-au3-c1-national-prepared-48523279592
+          run-id: 48523279592
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint14-b
+      - name: Verify B identity and derive the review-only candidate
+        id: candidate_structure
+        if: steps.restore_b.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'],'sprint14-b')
+          manifests=list(root.rglob('checkpoint-manifest.json'))
+          if len(manifests)!=1: raise SystemExit(f'Expected one exact B checkpoint manifest, found {len(manifests)}.')
+          manifest=manifests[0]
+          contents=manifest.parent/'content'
+          if not contents.is_dir(): raise SystemExit('B checkpoint content directory is absent.')
+          status=list(contents.rglob('status/manifest.json'))
+          if len(status)!=1: raise SystemExit(f'Expected one prepared B status manifest, found {len(status)}.')
+          data=status[0].parent.parent
+          Path(os.environ['RUNNER_TEMP'],'sprint14-b-data-path.txt').write_text(str(data)+'\n')
+          Path(os.environ['RUNNER_TEMP'],'sprint14-b-content-path.txt').write_text(str(contents)+'\n')
+          print(json.dumps({'checkpointManifest':str(manifest),'contentRoot':str(contents),'dataRoot':str(data)},sort_keys=True))
+          PY
+          B_DATA=$(cat "$RUNNER_TEMP/sprint14-b-data-path.txt")
+          B_CONTENT=$(cat "$RUNNER_TEMP/sprint14-b-content-path.txt")
+          python tools/atlas-bus-data/au3_c1_checkpoints.py verify --content-root "$B_CONTENT" --manifest "$(find "$RUNNER_TEMP/sprint14-b" -name checkpoint-manifest.json -print -quit)" --stage B_NATIONAL_PREPARED --expected-run-id 48523279592 --expected-commit-sha 88deffb3cdfa505f3fdef43e69431789a3cccf9b | tee "$RUNNER_TEMP/sprint14-b-checkpoint-verification.json"
+          mkdir -p candidate-site
+          cp -R atlas candidate-site/atlas
+          rm -rf candidate-site/atlas/data
+          mkdir -p candidate-site/atlas/data
+          cp -R "$B_DATA"/. candidate-site/atlas/data/
+          after_restore=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          echo "availableBytesAfterBRestore=$after_restore; requiredBytesBeforeCandidateCopy=5000000000" | tee "$RUNNER_TEMP/candidate-post-restore-capacity.txt"
+          test "$after_restore" -ge 5000000000
+          diff -qr "$B_DATA/bus" candidate-site/atlas/data/bus
+          diff -qr "$B_DATA/bus-tnds" candidate-site/atlas/data/bus-tnds
+          node tools/atlas-review/optional-ibus-candidate.mjs prepare --candidate-root candidate-site --application-sha "$GH_SHA" --checkpoint-run-id 48523279592 --checkpoint-artifact-id 16408184118 --checkpoint-digest sha256:7fa046e12e24e78af394f9e32ff25e249eb09bf9f71d3ab711edcc3cf605baa7 --checkpoint-commit-sha 88deffb3cdfa505f3fdef43e69431789a3cccf9b --checkpoint-expires-at 2027-03-10T10:16:33Z
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          data=Path('candidate-site/atlas/data/status/manifest.json')
+          status=json.loads(data.read_text())
+          primary=status['sources']['sourceSnapshot']; tnds=status['sources']['tnds']['sourceSnapshot']
+          value={'repository':os.environ['GH_REPOSITORY'],'workflow':'atlas-sprint14-release-qualification.yml','primary':{'snapshotId':primary['snapshotId'],'producerRunId':str(primary['producer']['runId']),'producerWorkflow':primary['producer']['workflow'],'artifactId':'16392658481','artifactDigest':'sha256:ad55944ef8d5986b869d943dc8eab224125bb61ae9de579f370ea145003ac8cb'},'tnds':{'snapshotId':tnds['snapshotId'],'producerRunId':str(tnds['producer']['runId']),'producerWorkflow':tnds['producer']['workflow'],'artifactId':'16397814991','artifactDigest':'sha256:52a336f43051f8bdd7b6150f94ca8d597e06159d00b95b7d8eb1119892c69ff7'}}
+          Path('candidate-site/atlas/data/status/review-source-provenance.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
+          PY
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs create --candidate-root candidate-site --checkpoint-root review-checkpoint --provenance candidate-site/atlas/data/status/review-source-provenance.json --commit-sha "$GH_SHA" --run-id "$GH_RUN_ID"
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root candidate-site --checkpoint-root review-checkpoint --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          python tools/atlas-bus-data/validate_candidate.py --site-root candidate-site --report "$RUNNER_TEMP/candidate-validation.json"
+          node - <<'NODE' | tee "$RUNNER_TEMP/sprint14-assessment-date.json"
+          const fs=require('node:fs'); const root='candidate-site/atlas/data/';
+          const bus=JSON.parse(fs.readFileSync(root+'bus/manifest.json','utf8')); const tnds=JSON.parse(fs.readFileSync(root+'bus-tnds/manifest.json','utf8')); const date=bus.representativeDates?.wednesday;
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('No source-derived candidate Wednesday assessment date.');
+          if(tnds.validFrom && date < String(tnds.validFrom).slice(0,10)) throw new Error('Assessment date precedes prepared TNDS validity.');
+          if(tnds.validTo && date > String(tnds.validTo).slice(0,10)) throw new Error('Assessment date exceeds prepared TNDS validity.');
+          fs.appendFileSync(process.env.GITHUB_ENV,`ATLAS_SPRINT14_ASSESSMENT_DATE=${date}\n`); console.log(JSON.stringify({assessmentDate:date,tndsValidity:{from:tnds.validFrom,to:tnds.validTo}},null,2));
+          NODE
+          node tools/atlas-review/optional-ibus-candidate.mjs verify --candidate-root candidate-site --application-sha "$GH_SHA"
+          mkdir -p "$RUNNER_TEMP/sprint14-diagnostics"
+      - name: Measure legacy and shard-balanced capacity without gating product checks
+        id: candidate_capacity
+        if: steps.candidate_structure.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          printf '{"datasets":{"tnds":{"activeBank":"B"}}}\n' > "$RUNNER_TEMP/sprint14-active-bank.json"
+          node tools/atlas-data-publication/measure-candidate.mjs --candidate-site candidate-site --output candidate-site/atlas/config/atlas-candidate-measurement.json --config "$RUNNER_TEMP/sprint14-active-bank.json" --banks-json '[{"id":"A","allocationMode":"service-shard-balanced-v1","roots":[{"id":"A1"},{"id":"A2"},{"id":"A3"},{"id":"A4"},{"id":"A5"}]},{"id":"B","allocationMode":"region-minimax-v1","roots":[{"id":"B1"},{"id":"B2"},{"id":"B3"},{"id":"B4"},{"id":"B5"}]}]' --report-capacity-blockers
+          node tools/atlas-data-publication/measure-candidate.mjs --candidate-site candidate-site --output "$RUNNER_TEMP/sprint14-region-capacity.json" --config "$RUNNER_TEMP/sprint14-active-bank.json" --banks-json '[{"id":"A","allocationMode":"region-minimax-v1","roots":[{"id":"A1","regions":["SW"]},{"id":"A2","regions":["SE"]},{"id":"A3","regions":["EA","NW"]},{"id":"A4","regions":["NE","WM"]},{"id":"A5","regions":["EM","Y"]}]},{"id":"B","allocationMode":"region-minimax-v1","roots":[{"id":"B1"},{"id":"B2"},{"id":"B3"},{"id":"B4"},{"id":"B5"}]}]' --report-capacity-blockers
+          python - <<'PY'
+          import gzip,json,os
+          from pathlib import Path
+          root=Path('candidate-site/atlas/data/bus-tnds')
+          paths=sorted(root.rglob('*.gz')); before=after=0; savings=[]
+          for path in paths:
+              payload=path.read_bytes(); raw=gzip.decompress(payload); rebuilt=gzip.compress(raw,compresslevel=9,mtime=0)
+              if gzip.decompress(rebuilt)!=raw: raise SystemExit(f'Lossless recompression semantic check failed: {path}')
+              before+=len(payload); after+=len(rebuilt)
+              savings.append({'path':path.relative_to(root).as_posix(),'storedBytes':len(payload),'gzip9Bytes':len(rebuilt),'differenceBytes':len(payload)-len(rebuilt)})
+          out={'schema':'atlas-sprint14-lossless-compression-assessment-v1','files':len(paths),'storedBytes':before,'gzip9Bytes':after,'differenceBytes':before-after,'retainedCompressedRepresentation':'gzip JSON shards','semanticEquivalence':'decompressed bytes identical for every shard','fileSavings':sorted(savings,key=lambda row:(-row['storedBytes'],row['path']))[:20]}
+          Path(os.environ['RUNNER_TEMP'],'sprint14-lossless-assessment.json').write_text(json.dumps(out,sort_keys=True,indent=2)+'\n'); print(json.dumps(out,sort_keys=True))
+          PY
+          cp candidate-site/atlas/config/atlas-candidate-measurement.json "$RUNNER_TEMP/sprint14-diagnostics/candidate-capacity.json"
+          cp "$RUNNER_TEMP/sprint14-region-capacity.json" "$RUNNER_TEMP/sprint14-diagnostics/region-capacity.json"
+          cp "$RUNNER_TEMP/sprint14-lossless-assessment.json" "$RUNNER_TEMP/sprint14-diagnostics/lossless-assessment.json"
+      - name: Run current Waltham, Pipers and Chingford Browser and export controls
+        id: candidate_browser
+        if: steps.candidate_structure.outcome == 'success' && steps.browser_deps.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          status=0
+          for scenario in waltham pipers chingford; do
+            if ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$ATLAS_SPRINT14_ASSESSMENT_DATE" ATLAS_OPTIONAL_BROWSER_SCENARIO="$scenario" node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/sprint14-diagnostics/browser-$scenario.json" 2>&1 | tee "$RUNNER_TEMP/sprint14-diagnostics/browser-$scenario.log"; then echo "$scenario=success" >> "$RUNNER_TEMP/sprint14-diagnostics/browser-outcomes.txt"; else echo "$scenario=failure" >> "$RUNNER_TEMP/sprint14-diagnostics/browser-outcomes.txt"; status=1; fi
+          done
+          exit "$status"
+      - name: Run real prepared-candidate runtime audit
+        id: candidate_runtime
+        if: steps.candidate_structure.outcome == 'success' && steps.browser_deps.outcome == 'success'
+        continue-on-error: true
+        env:
+          ATLAS_TEST_BUS_DATA_ROOT: ${{ github.workspace }}/candidate-site/atlas/data/bus
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ github.workspace }}/candidate-site/atlas/data/bus-tnds
+        run: set -euo pipefail; ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$ATLAS_SPRINT14_ASSESSMENT_DATE" node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site "$RUNNER_TEMP/sprint14-diagnostics/candidate-runtime.json"
+      - name: Retain review-only candidate and machine-readable candidate gates
+        if: always()
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/sprint14-diagnostics"
+          for file in "$RUNNER_TEMP/candidate-disk-preflight.txt" "$RUNNER_TEMP/sprint14-b-checkpoint-verification.json" "$RUNNER_TEMP/candidate-validation.json" "$RUNNER_TEMP/sprint14-assessment-date.json"; do [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/sprint14-diagnostics/"; done
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          d=Path(os.environ['RUNNER_TEMP'],'sprint14-diagnostics'); d.mkdir(parents=True,exist_ok=True)
+          values={'schema':'atlas-sprint14-candidate-gates-v1','producer':{'runId':os.environ['GITHUB_RUN_ID'],'commitSha':os.environ['GITHUB_SHA']},'candidateStructure':os.environ.get('CANDIDATE_STRUCTURE','skipped'),'browser':os.environ.get('CANDIDATE_BROWSER','skipped'),'runtime':os.environ.get('CANDIDATE_RUNTIME','skipped'),'publicationEligible':False,'productionEligible':False,'freshNationalAcquisitionCount':0}
+          PY
+      - name: Adjudicate candidate product and publication capacity independently
+        id: aggregate
+        if: always()
+        env:
+          STRUCTURE: ${{ steps.candidate_structure.outcome }}
+          CAPACITY: ${{ steps.candidate_capacity.outcome }}
+          BROWSER: ${{ steps.candidate_browser.outcome }}
+          RUNTIME: ${{ steps.candidate_runtime.outcome }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          d=Path(os.environ['RUNNER_TEMP'],'sprint14-diagnostics'); cap=None
+          p=d/'candidate-capacity.json'
+          if p.is_file():
+              v=json.loads(p.read_text()); cap=(v.get('proposedPublication') or {}).get('allRootsFitSafeLimit')
+          old_path=Path(os.environ['RUNNER_TEMP'],'sprint14-region-capacity.json'); new_path=d/'candidate-capacity.json'; comparison=None
+          if old_path.is_file() and new_path.is_file():
+              old=json.loads(old_path.read_text()); new=json.loads(new_path.read_text()); old_roots=(old.get('proposedPublication') or {}).get('roots',[]); new_roots=(new.get('proposedPublication') or {}).get('roots',[])
+              comparison={'schema':'atlas-sprint14-capacity-comparison-v1','regionalAllocation':{'allocationMode':(old.get('proposedPublication') or {}).get('allocationMode'),'roots':[{'id':root['id'],'regions':root.get('regions',[]),'projectedBytes':root.get('projectedTotalPublicationFootprintBytes'),'fit':root.get('fit')} for root in old_roots]},'serviceShardAllocation':{'allocationMode':(new.get('proposedPublication') or {}).get('allocationMode'),'roots':[{'id':root['id'],'regions':root.get('regions',[]),'projectedBytes':root.get('projectedTotalPublicationFootprintBytes'),'headroomBytes':root.get('safetyMarginRemainingBytes'),'fit':root.get('fit')} for root in new_roots]},'allRootsFitSafeLimit':cap,'safeCeilingBytes':new.get('safetyLimitBytes'),'commonFileBytesDuplicatedPerRoot':(new.get('proposedPublication') or {}).get('commonBytes'),'metadataAllowancePerRoot':(new.get('proposedPublication') or {}).get('metadataBudgetBytes'),'sourceDatasetRegenerated':False}
+              (d/'capacity-comparison.json').write_text(json.dumps(comparison,sort_keys=True,indent=2)+'\n')
+          results={'candidateStructure':os.environ['STRUCTURE'],'capacityMeasurement':os.environ['CAPACITY'],'browserAndExports':os.environ['BROWSER'],'runtimeAudit':os.environ['RUNTIME'],'publicationCapacity':'PASS' if cap is True else 'BLOCKED' if cap is False else 'NOT_MEASURED'}
+          product_ok=all(results[key]=='success' for key in ('candidateStructure','browserAndExports','runtimeAudit'))
+          report={'schema':'atlas-sprint14-candidate-gates-v1','producer':{'runId':os.environ['GITHUB_RUN_ID'],'commitSha':os.environ['GITHUB_SHA']},'gates':results,'reviewOnlyProductQualified':product_ok,'publicationEligible':False,'productionEligible':False,'freshNationalAcquisitionCount':0}
+          (d/'candidate-gates.json').write_text(json.dumps(report,sort_keys=True,indent=2)+'\n'); print(json.dumps(report,sort_keys=True))
+          if not product_ok: raise SystemExit('One or more mandatory candidate product gates failed or were skipped.')
+          PY
+      - name: Retain review-only candidate artifact
+        if: always() && steps.candidate_structure.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint14-review-candidate-${{ github.run_id }}
+          path: |
+            candidate-site
+            review-checkpoint
+            ${{ runner.temp }}/sprint14-diagnostics
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-sprint14-candidate-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint14-diagnostics
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
+
+  run75:
+    needs: preflight
+    if: always() && needs.preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install locked dependencies and Chromium
+        id: deps
+        continue-on-error: true
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Verify capacity before immutable Run 75 restore
+        id: capacity
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          echo "availableBytes=$available; requiredBytes=9000000000" | tee "$RUNNER_TEMP/run75-disk-preflight.txt"
+          test "$available" -ge 9000000000
+      - uses: actions/download-artifact@v4
+        id: restore
+        if: steps.capacity.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: atlas-bus-beta-review-candidate-39430415441
+          run-id: 39430415441
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint14-run75
+      - name: Verify frozen Run 75 manifests and checkpoint
+        id: checkpoint
+        if: steps.restore.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/sprint14-run75/candidate-site" --checkpoint-root "$RUNNER_TEMP/sprint14-run75/review-checkpoint" --expected-run-id 39430415441 --expected-commit-sha 151199cc914c235870f444d26b03c2309edbd035
+          DATA="$RUNNER_TEMP/sprint14-run75/candidate-site/atlas/data"
+          test "$(sha256sum "$DATA/bus/manifest.json" | cut -d ' ' -f 1)" = '1195f19b55d476600060d89b4a56517e039032f39f9a917ad49647ffec89df4f'
+          test "$(sha256sum "$DATA/bus-tnds/manifest.json" | cut -d ' ' -f 1)" = '2cc49b4ac5081fd23557024bfaf0b2809d4a207ce07e7de306d2b1e48bde727f'
+      - name: Run immutable Run 75 product audit with authentic replay capture
+        id: product_audit
+        if: steps.checkpoint.outcome == 'success' && steps.deps.outcome == 'success'
+        continue-on-error: true
+        env:
+          ATLAS_AUDIT_APP_ROOT: ${{ github.workspace }}
+          ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
+          ATLAS_TFL_REPLAY_CAPTURE: ${{ github.workspace }}/tests/atlas/fixtures/tfl-replay/tfl-replay-c2.json.gz
+          ATLAS_C4_TRACE_OPERATOR_STAGES: '1'
+        run: set -euo pipefail; node tests/atlas/s2e1-manual-product-audit.mjs "$RUNNER_TEMP/sprint14-run75/candidate-site" "$RUNNER_TEMP/run75-audit.json" 2>&1 | tee "$RUNNER_TEMP/run75-audit.log"
+      - name: Run complete immutable Run 75 deterministic regression suite
+        id: regression
+        if: steps.checkpoint.outcome == 'success'
+        continue-on-error: true
+        env:
+          ATLAS_TEST_BUS_DATA_ROOT: ${{ runner.temp }}/sprint14-run75/candidate-site/atlas/data/bus
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/sprint14-run75/candidate-site/atlas/data/bus-tnds
+          ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
+          ATLAS_TFL_REPLAY_CAPTURE: ${{ github.workspace }}/tests/atlas/fixtures/tfl-replay/tfl-replay-c2.json.gz
+        run: set -euo pipefail; node tests/atlas/run-all.mjs 2>&1 | tee "$RUNNER_TEMP/run75-regression.log"
+      - name: Aggregate mandatory Run 75 outcomes
+        if: always()
+        env:
+          IDENTITY: ${{ steps.capacity.outcome }}
+          RESTORE: ${{ steps.restore.outcome }}
+          CHECKPOINT: ${{ steps.checkpoint.outcome }}
+          PRODUCT_AUDIT: ${{ steps.product_audit.outcome }}
+          REGRESSION: ${{ steps.regression.outcome }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          keys=('IDENTITY','RESTORE','CHECKPOINT','PRODUCT_AUDIT','REGRESSION'); gates={k:os.environ.get(k,'skipped') for k in keys}
+          value={'schema':'atlas-sprint14-run75-gates-v1','producerRunId':os.environ['GITHUB_RUN_ID'],'candidateRunId':'39430415441','gates':gates,'passed':all(v=='success' for v in gates.values()),'productionEligible':False}
+          p=Path(os.environ['RUNNER_TEMP'],'run75-gates.json'); p.write_text(json.dumps(value,sort_keys=True,indent=2)+'\n'); print(json.dumps(value,sort_keys=True))
+          if not value['passed']: raise SystemExit('Mandatory immutable Run 75 gates failed or were skipped.')
+          PY
+      - name: Retain Run 75 evidence after any gate result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint14-run75-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/*run75*
+            ${{ runner.temp }}/run75-*
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
+
+  source_evidence:
+    needs: preflight
+    if: always() && needs.preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify sufficient runner capacity before retained raw archive restore
+        id: raw_capacity
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          echo "availableBytes=$available; requiredBytes=10000000000" | tee "$RUNNER_TEMP/sprint14-source-disk-preflight.txt"
+          test "$available" -ge 10000000000
+      - name: Authenticate exact retained raw source artifact identities
+        id: raw_identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_API_URL: ${{ github.api_url }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/16392658481" > "$RUNNER_TEMP/primary-artifact.json"
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/16397814991" > "$RUNNER_TEMP/tnds-artifact.json"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          expected={'primary':('atlas-reference-source-snapshot-48523279592','sha256:ad55944ef8d5986b869d943dc8eab224125bb61ae9de579f370ea145003ac8cb'),'tnds':('atlas-tnds-quarantined-48523279592','sha256:52a336f43051f8bdd7b6150f94ca8d597e06159d00b95b7d8eb1119892c69ff7')}
+          for key,(name,digest) in expected.items():
+              value=json.loads(Path(__import__('os').environ['RUNNER_TEMP'],f'{key}-artifact.json').read_text()); producer=value.get('workflow_run') or {}
+              if value.get('name')!=name or value.get('digest')!=digest or value.get('expired') is not False or str(producer.get('id'))!='48523279592' or producer.get('head_sha')!='88deffb3cdfa505f3fdef43e69431789a3cccf9b': raise SystemExit(f'Exact retained {key} raw artifact identity failed.')
+          PY
+      - uses: actions/download-artifact@v4
+        id: primary
+        if: steps.raw_capacity.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: atlas-reference-source-snapshot-48523279592
+          run-id: 48523279592
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint14-raw/primary
+      - uses: actions/download-artifact@v4
+        id: tnds
+        if: always() && steps.raw_capacity.outcome == 'success' && steps.raw_identity.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: atlas-tnds-quarantined-48523279592
+          run-id: 48523279592
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint14-raw/tnds
+      - name: Extract and adjudicate authentic Route 230 and 657 source evidence
+        id: extraction
+        if: steps.primary.outcome == 'success' && steps.tnds.outcome == 'success'
+        continue-on-error: true
+        env:
+          RAW_ROOT: ${{ runner.temp }}/sprint14-raw
+        run: |
+          set -euo pipefail
+          python tools/atlas-review/extract_current_route_source_evidence.py --primary-root "$RAW_ROOT/primary" --tnds-root "$RAW_ROOT/tnds" --assessment-date 2026-12-10 --output-dir "$RUNNER_TEMP/sprint14-source-evidence" --repository "$GITHUB_REPOSITORY" --run-id 48523279592 --commit-sha 88deffb3cdfa505f3fdef43e69431789a3cccf9b --ref refs/heads/codex/atlas-auto-updater-au3-c3-20261130
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          e=json.loads(Path(os.environ['RUNNER_TEMP'],'sprint14-source-evidence','current-route-source-evidence.json').read_text()); c=e['controls']
+          if c['route230'].get('oversizedXmlMembers') or c['route230'].get('parseErrors') or not c['route230'].get('matches'): raise SystemExit('Route 230 current source evidence is missing or incomplete.')
+          if not c['route657'].get('rawRoutes') or not c['route657'].get('orderedSourcePatterns'): raise SystemExit('Route 657 current source calendars/patterns are not evidenced.')
+          print(json.dumps({'route230':c['route230'],'route657':c['route657']},sort_keys=True))
+          PY
+      - name: Aggregate retained-source evidence outcomes
+        if: always()
+        env:
+          CAPACITY: ${{ steps.raw_capacity.outcome }}
+          IDENTITY: ${{ steps.raw_identity.outcome }}
+          PRIMARY: ${{ steps.primary.outcome }}
+          TNDS: ${{ steps.tnds.outcome }}
+          EXTRACTION: ${{ steps.extraction.outcome }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          gates={key:os.environ.get(key,'skipped') for key in ('CAPACITY','IDENTITY','PRIMARY','TNDS','EXTRACTION')}
+          passed=all(gates[key]=='success' for key in ('CAPACITY','IDENTITY','PRIMARY','TNDS','EXTRACTION'))
+          value={'schema':'atlas-sprint14-source-evidence-gates-v1','producerRunId':os.environ['GITHUB_RUN_ID'],'sourceProducerRunId':'48523279592','gates':gates,'passed':passed,'freshNationalAcquisitionCount':0}
+          Path(os.environ['RUNNER_TEMP'],'sprint14-source-gates.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n'); print(json.dumps(value,sort_keys=True))
+          if not passed: raise SystemExit('Retained authentic source evidence gates failed or were skipped.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-sprint14-source-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint14-source-evidence
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
+
+  contracts:
+    needs: preflight
+    if: always() && needs.preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Run Bus and updater Python suites
+        id: python_bus
+        continue-on-error: true
+        run: set -euo pipefail; python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/sprint14-python-bus.log"
+      - name: Run review and source Python suite
+        id: python_review
+        continue-on-error: true
+        run: set -euo pipefail; python -m unittest discover -s tools/atlas-review -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/sprint14-python-review.log"
+      - name: Run publication, lifecycle, release and workflow guard tests
+        id: js_contracts
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node tests/atlas/atlas-data-publication.test.mjs
+          node tests/atlas/publication-preflight.test.mjs
+          node tests/atlas/publication-lifecycle.integration.test.mjs
+          node tests/atlas/atlas-recovery-0f-publication.integration.test.mjs
+          node tests/atlas/app-data-release.test.mjs
+          node tests/atlas/app-only-data-preflight.test.mjs
+          node tests/atlas/au3-ibus-continuation-workflow-contract.test.mjs
+          node tests/atlas/sprint13-release-qualification-contract.test.mjs
+          node tests/atlas/sprint14-qualification-workflow-contract.test.mjs
+      - name: Aggregate independent contract suite outcomes
+        if: always()
+        env:
+          BUS: ${{ steps.python_bus.outcome }}
+          REVIEW: ${{ steps.python_review.outcome }}
+          JS: ${{ steps.js_contracts.outcome }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          gates={key:os.environ.get(key,'skipped') for key in ('BUS','REVIEW','JS')}; passed=all(value=='success' for value in gates.values())
+          value={'schema':'atlas-sprint14-contract-gates-v1','producerRunId':os.environ['GITHUB_RUN_ID'],'gates':gates,'passed':passed}
+          Path(os.environ['RUNNER_TEMP'],'sprint14-contract-gates.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n'); print(json.dumps(value,sort_keys=True))
+          if not passed: raise SystemExit('One or more independent engineering contract suites failed.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint14-contract-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint14-*.log
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
+
+  publication_infrastructure:
+    outputs:
+      status: ${{ steps.infra_report.outputs.status }}
+    needs: preflight
+    if: always() && needs.preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Read-only production storage, Pages and inactive-bank preflight
+        id: infra_probe
+        continue-on-error: true
+        env:
+          ATLAS_BUS_DATA_REPOSITORY: ${{ vars.ATLAS_BUS_DATA_REPOSITORY }}
+          ATLAS_BUS_DATA_SITE_URL: ${{ vars.ATLAS_BUS_DATA_SITE_URL }}
+          ATLAS_REFERENCE_DATA_BRANCH: ${{ vars.ATLAS_REFERENCE_DATA_BRANCH || 'pages-publish' }}
+          ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
+        run: set -euo pipefail; node tools/atlas-data-publication/au3-readonly-preflight.mjs | tee "$RUNNER_TEMP/sprint14-publication-preflight.json"
+      - name: Record truthful publication-infrastructure status
+        id: infra_report
+        if: always()
+        env:
+          PROBE: ${{ steps.infra_probe.outcome }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          probe=os.environ.get('PROBE','skipped'); source=Path(os.environ['RUNNER_TEMP'],'sprint14-publication-preflight.json'); detail=None
+          if source.is_file():
+              try: detail=json.loads(source.read_text())
+              except Exception: detail={'parseError':'preflight output was not valid JSON'}
+          ok=probe=='success' and isinstance(detail,dict) and detail.get('ok') is True
+          state='READY' if ok else 'BLOCKED'
+          value={'schema':'atlas-sprint14-publication-infrastructure-gate-v1','producerRunId':os.environ['GITHUB_RUN_ID'],'probeOutcome':probe,'status':state,'details':detail,'productionEligible':False}
+          Path(os.environ['RUNNER_TEMP'],'sprint14-publication-infrastructure-gate.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n'); print(json.dumps(value,sort_keys=True))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write(f'status={state}\n')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint14-publication-infrastructure-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/sprint14-publication-preflight.json
+            ${{ runner.temp }}/sprint14-publication-infrastructure-gate.json
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90
+
+  qualification_summary:
+    needs: [preflight, candidate, run75, source_evidence, contracts, publication_infrastructure]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Aggregate separate review, capacity, source, infrastructure and production statuses
+        env:
+          PREFLIGHT: ${{ needs.preflight.result }}
+          CANDIDATE: ${{ needs.candidate.result }}
+          RUN75: ${{ needs.run75.result }}
+          SOURCE_EVIDENCE: ${{ needs.source_evidence.result }}
+          CONTRACTS: ${{ needs.contracts.result }}
+          PUBLICATION_INFRASTRUCTURE: ${{ needs.publication_infrastructure.outputs.status || 'UNKNOWN' }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          gates={key:os.environ.get(key,'unknown') for key in ('PREFLIGHT','CANDIDATE','RUN75','SOURCE_EVIDENCE','CONTRACTS')}
+          mandatory_passed=all(value=='success' for key,value in gates.items() if key!='PREFLIGHT') and gates['PREFLIGHT']=='success'
+          value={'schema':'atlas-sprint14-qualification-summary-v1','producerRunId':os.environ['GITHUB_RUN_ID'],'gates':gates,'reviewOnlyProductQualification':'QUALIFIED' if mandatory_passed else 'BLOCKED','publicationInfrastructure':os.environ.get('PUBLICATION_INFRASTRUCTURE','UNKNOWN'),'publicationCapacity':'SEE_CANDIDATE_CAPACITY_EVIDENCE','nationalPreparation':'REUSED_AUTHENTICATED_CHECKPOINT_B','isolatedUpdater':'CONTRACT_AND_SYNTHETIC_LIFECYCLE_EVIDENCE_ONLY','weeklyProductionUpdater':'NOT_VERIFIED','freshNationalAcquisitionCount':0,'nationalRegenerationCount':0,'publicationEligible':False,'productionEligible':False,'productOwnerAccepted':False}
+          Path(os.environ['RUNNER_TEMP'],'sprint14-qualification-summary.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n'); print(json.dumps(value,sort_keys=True))
+          if not mandatory_passed: raise SystemExit('One or more mandatory Sprint 14 qualification lanes failed.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint14-qualification-summary-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint14-qualification-summary.json
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90

@@ -325,6 +325,30 @@ jobs:
           node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/sprint13-candidate/candidate-site" --checkpoint-root "$RUNNER_TEMP/sprint13-candidate/review-checkpoint" --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
           node tools/atlas-review/optional-ibus-candidate.mjs verify-fresh --candidate-root "$RUNNER_TEMP/sprint13-candidate/candidate-site" --application-sha "$GH_SHA" --workflow-run-id "$GH_RUN_ID"
           python tools/atlas-bus-data/validate_candidate.py --site-root "$RUNNER_TEMP/sprint13-candidate/candidate-site"
+      - name: Adjudicate candidate publication capacity without stopping independent product checks
+        id: candidate_capacity
+        if: steps.candidate_checkpoint.outcome == 'success'
+        continue-on-error: true
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          path=Path(os.environ['RUNNER_TEMP'],'sprint13-candidate','candidate-site','atlas','config','atlas-candidate-measurement.json')
+          value=json.loads(path.read_text())
+          if value.get('diagnosticSchema')!='atlas-publication-capacity-diagnostic-v3' or value.get('productionEligible') is True:
+              raise SystemExit('Candidate capacity report is not the expected review-only diagnostic measurement.')
+          proposed=(value.get('tnds') or {}).get('proposedPublication') or {}
+          roots=proposed.get('roots') or []
+          if not isinstance(proposed.get('allRootsFitSafeLimit'),bool) or [root.get('id') for root in roots]!=['A1','A2','A3','A4','A5'] or any(not isinstance(root.get('fit'),bool) for root in roots) or proposed['allRootsFitSafeLimit']!=all(root['fit'] for root in roots):
+              raise SystemExit('Candidate capacity report lacks an explicit configured-root fit result.')
+          blockers=[{'root':root.get('id'),'regions':root.get('regions'),'projectedBytes':root.get('projectedTotalPublicationFootprintBytes'),'safeLimitBytes':value.get('safetyLimitBytes')} for root in roots if root.get('fit') is False]
+          report={'schema':'atlas-sprint13-candidate-capacity-gate-v1','producer':{'runId':os.environ['GITHUB_RUN_ID'],'commitSha':os.environ['GITHUB_SHA']},'configuredBankCapacityPassed':proposed['allRootsFitSafeLimit'],'capacityBlockers':blockers,'plannerEligible':False,'publicationEligible':False,'productionEligible':False}
+          output=Path(os.environ['RUNNER_TEMP'],'atlas-sprint13-diagnostics','candidate-capacity-gate.json'); output.parent.mkdir(parents=True,exist_ok=True); output.write_text(json.dumps(report,sort_keys=True,indent=2)+'\n'); print(json.dumps(report,sort_keys=True))
+          if not proposed['allRootsFitSafeLimit']: raise SystemExit('Candidate exceeds the existing configured-root safe publication ceiling; preserving the candidate as ineligible.')
+          PY
       - name: Select an assessment date valid for current prepared sources
         id: candidate_date
         if: steps.candidate_checkpoint.outcome == 'success'
@@ -422,6 +446,7 @@ jobs:
         env:
           ATLAS_AUDIT_APP_ROOT: ${{ github.workspace }}
           ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
+          ATLAS_TFL_REPLAY_CAPTURE: ${{ github.workspace }}/tests/atlas/fixtures/tfl-replay/tfl-replay-c2.json.gz
           ATLAS_C4_TRACE_OPERATOR_STAGES: '1'
         run: |
           set -euo pipefail
@@ -473,8 +498,11 @@ jobs:
           root=Path(os.environ['RAW_ROOT'])
           primary=root/'primary'; tnds=root/'tnds'
           if not (primary/'manifest.json').is_file() or not (tnds/'manifest.json').is_file(): raise SystemExit('Exact fresh raw-source manifests are missing after restore.')
-          with Path(os.environ['GITHUB_ENV']).open('a') as stream: stream.write(f"SPRINT13_PRIMARY_ROOT={primary}\nSPRINT13_TNDS_ROOT={tnds}\n")
+          print(f"Verified raw-source roots: primary={primary}; tnds={tnds}")
           PY
+          SPRINT13_PRIMARY_ROOT="$RAW_ROOT/primary"
+          SPRINT13_TNDS_ROOT="$RAW_ROOT/tnds"
+          export SPRINT13_PRIMARY_ROOT SPRINT13_TNDS_ROOT
           python tools/atlas-review/extract_current_route_source_evidence.py \
             --primary-root "$SPRINT13_PRIMARY_ROOT" --tnds-root "$SPRINT13_TNDS_ROOT" \
             --assessment-date "${ATLAS_SPRINT13_CANDIDATE_ASSESSMENT_DATE:-$(date -u +%F)}" \
@@ -524,6 +552,7 @@ jobs:
           CANDIDATE_WORKFLOW: ${{ needs.candidate.result }}
           CANDIDATE_ARTIFACTS: ${{ steps.candidate_artifact_identity.outcome }}
           CANDIDATE_CHECKPOINT: ${{ steps.candidate_checkpoint.outcome }}
+          CANDIDATE_CAPACITY: ${{ steps.candidate_capacity.outcome }}
           CANDIDATE_DATE: ${{ steps.candidate_date.outcome }}
           CANDIDATE_BROWSER: ${{ steps.candidate_browser.outcome }}
           CANDIDATE_RUNTIME: ${{ steps.candidate_runtime.outcome }}
@@ -542,7 +571,7 @@ jobs:
           python - <<'PY'
           import json,os
           from pathlib import Path
-          keys=('PREFLIGHT','CANDIDATE_WORKFLOW','CANDIDATE_ARTIFACTS','CANDIDATE_CHECKPOINT','CANDIDATE_DATE','CANDIDATE_BROWSER','CANDIDATE_RUNTIME','RUN75_IDENTITY','RUN75_CHECKPOINT','RUN75_PRODUCT_AUDIT','RUN75_REGRESSION','SOURCE_EVIDENCE','BUS_PYTHON','REVIEW_PYTHON','RELEASE_BOUNDARY')
+          keys=('PREFLIGHT','CANDIDATE_WORKFLOW','CANDIDATE_ARTIFACTS','CANDIDATE_CHECKPOINT','CANDIDATE_CAPACITY','CANDIDATE_DATE','CANDIDATE_BROWSER','CANDIDATE_RUNTIME','RAW_SOURCE_ARTIFACTS','RUN75_IDENTITY','RUN75_CHECKPOINT','RUN75_PRODUCT_AUDIT','RUN75_REGRESSION','SOURCE_EVIDENCE','BUS_PYTHON','REVIEW_PYTHON','RELEASE_BOUNDARY')
           results={key:os.environ.get(key,'skipped') for key in keys}
           failures=[key for key,value in results.items() if value!='success']
           report={'schema':'atlas-sprint13-release-qualification-v1','producer':{'repository':os.environ['GITHUB_REPOSITORY'],'runId':os.environ['GITHUB_RUN_ID'],'commitSha':os.environ['GITHUB_SHA'],'ref':os.environ['GITHUB_REF'],'attempt':os.environ['GITHUB_RUN_ATTEMPT']},'gates':results,'failedGates':failures,'qualificationState':'QUALIFIED_REVIEW_ONLY' if not failures else 'BLOCKED','freshNationalAcquisitionCount':1 if results['RAW_SOURCE_ARTIFACTS']=='success' else 0,'sourceAcquisitionMode':'retained-or-current-run; see authenticated artifact identity evidence','optionalIbus':'deliberately-omitted-review-enrichment','plannerEligible':False,'publicationEligible':False,'productionEligible':False,'releaseEligible':False}

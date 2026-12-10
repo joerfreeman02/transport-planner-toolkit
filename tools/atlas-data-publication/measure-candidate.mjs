@@ -14,13 +14,14 @@ async function main() {
   const outputArg = option('--output');
   const candidateSite = path.resolve(candidateSiteArg);
   const busOnly = process.argv.includes('--bus-only');
+  const allowOverCapacityForDiagnostics = process.argv.includes('--report-capacity-blockers');
   const rootIdsJson = option('--root-ids-json');
   let result;
   if (busOnly) result = { diagnosticSchema: 'atlas-bus-only-capacity-diagnostic-v1', diagnosticOnly: true, productionEligible: false, bus: await measurePublicationTree(path.join(candidateSite, 'atlas', 'data', 'bus')), tnds: null };
   else if (rootIdsJson) {
     const rootIds = JSON.parse(rootIdsJson);
     if (!Array.isArray(rootIds) || !rootIds.length || rootIds.some(value => typeof value !== 'string' || !value.trim())) throw new Error('--root-ids-json must be a non-empty JSON array of root IDs.');
-    result = await measureCandidateDatasets(candidateSite, { rootIds });
+    result = await measureCandidateDatasets(candidateSite, { rootIds, allowOverCapacityForDiagnostics });
   }
   else {
     const configArg = option('--config');
@@ -35,6 +36,7 @@ async function main() {
     if (rootsWithRegions !== 0 && rootsWithRegions !== candidateBank.roots.length) throw new Error('Configured TNDS root-region assignments must be present for every root or omitted for every root.');
     const measurementOptions = { rootIds: candidateBank.roots.map(root => String(root.id)) };
     if (rootsWithRegions === candidateBank.roots.length) measurementOptions.rootRegionAssignments = candidateBank.roots;
+    measurementOptions.allowOverCapacityForDiagnostics = allowOverCapacityForDiagnostics;
     result = await measureCandidateDatasets(candidateSite, measurementOptions);
     result.tnds.candidateBankId = String(candidateBank.id);
   }

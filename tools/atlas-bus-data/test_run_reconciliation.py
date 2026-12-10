@@ -12,7 +12,10 @@ from run_reconciliation import (run, PRIMARY_SNAPSHOT, TNDS_SNAPSHOT, CONTROLLED
     _unresolved_identity_metrics)
 from tnds_reconciliation import EXPECTED_REGIONS
 
-BASE_COMMIT = "39e142767946aa31ecf0f87544e6d7491ca90297"
+# Use the protected base that is a real ancestor of every current engineering
+# branch. The previous fixture SHA was unreachable from GitHub and made the
+# lineage tests fail before their intended validation assertions ran.
+BASE_COMMIT = "8f1d8ae50405ec4acf38dd66d6c8f60896a5649e"
 CURRENT_BRANCH = "refs/heads/codex/atlas-bus-data-trust-r45-c1-reconciliation-contract-closeout"
 
 

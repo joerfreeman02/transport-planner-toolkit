@@ -1,0 +1,568 @@
+name: ATLAS Sprint 13 release qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_sprint13:
+        description: Explicitly authorize one bounded fresh-source, review-only qualification attempt
+        required: true
+        type: boolean
+        default: false
+      reuse_retained_sources:
+        description: For a second attempt only, restore the exact raw source artifacts already retained from the single authorized acquisition
+        required: false
+        type: boolean
+        default: false
+      source_producer_run_id:
+        description: Exact previous Sprint 13 source producer run when reusing retained artifacts
+        required: false
+        type: string
+      primary_source_artifact_id:
+        description: Exact retained primary source artifact ID for a second attempt
+        required: false
+        type: string
+      primary_source_artifact_digest:
+        description: Exact retained primary source artifact digest for a second attempt
+        required: false
+        type: string
+      tnds_source_artifact_id:
+        description: Exact retained TNDS artifact ID for a second attempt
+        required: false
+        type: string
+      tnds_source_artifact_digest:
+        description: Exact retained TNDS artifact digest for a second attempt
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: atlas-sprint13-release-qualification
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.event_name == 'workflow_dispatch' && inputs.authorize_sprint13 == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Initialize diagnostics workspace
+        run: mkdir -p "$RUNNER_TEMP/atlas-sprint13-diagnostics"
+      - name: Reserve the single fresh national acquisition and verify prior attempt limit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF: ${{ github.ref }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          REUSE_RETAINED_SOURCES: ${{ inputs.reuse_retained_sources }}
+          SOURCE_PRODUCER_RUN_ID: ${{ inputs.source_producer_run_id }}
+          PRIMARY_SOURCE_ARTIFACT_ID: ${{ inputs.primary_source_artifact_id }}
+          PRIMARY_SOURCE_ARTIFACT_DIGEST: ${{ inputs.primary_source_artifact_digest }}
+          TNDS_SOURCE_ARTIFACT_ID: ${{ inputs.tnds_source_artifact_id }}
+          TNDS_SOURCE_ARTIFACT_DIGEST: ${{ inputs.tnds_source_artifact_digest }}
+        run: |
+          set -euo pipefail
+          if [[ "$REUSE_RETAINED_SOURCES" == 'true' ]]; then
+            if [[ ! "$SOURCE_PRODUCER_RUN_ID" =~ ^[0-9]+$ || ! "$PRIMARY_SOURCE_ARTIFACT_ID" =~ ^[0-9]+$ || ! "$TNDS_SOURCE_ARTIFACT_ID" =~ ^[0-9]+$ || ! "$PRIMARY_SOURCE_ARTIFACT_DIGEST" =~ ^sha256:[a-fA-F0-9]{64}$ || ! "$TNDS_SOURCE_ARTIFACT_DIGEST" =~ ^sha256:[a-fA-F0-9]{64}$ ]]; then
+              echo 'Retained-source mode requires the exact producer run, two artifact IDs and two sha256 digests.' >&2; exit 1
+            fi
+          elif [[ -n "$SOURCE_PRODUCER_RUN_ID$PRIMARY_SOURCE_ARTIFACT_ID$PRIMARY_SOURCE_ARTIFACT_DIGEST$TNDS_SOURCE_ARTIFACT_ID$TNDS_SOURCE_ARTIFACT_DIGEST" ]]; then
+            echo 'Source artifact identities can be provided only with reuse_retained_sources=true.' >&2; exit 1
+          fi
+          gh api --paginate "repos/$GH_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false and (.name | startswith("atlas-sprint13-attempt-reservation-"))) | .name' > "$RUNNER_TEMP/sprint13-reservations.txt"
+          count=$(wc -l < "$RUNNER_TEMP/sprint13-reservations.txt" | tr -d ' ')
+          if [ "$count" -ge 2 ]; then echo 'The two authorized Sprint 13 hosted attempts have already been reserved.' >&2; exit 1; fi
+          attempt_number=$((count + 1))
+          mkdir -p "$RUNNER_TEMP/sprint13-reservation"
+          SPRINT13_ATTEMPT_NUMBER="$attempt_number" python - <<'PY'
+          import json,os
+          from pathlib import Path
+          Path(os.environ['RUNNER_TEMP'],'sprint13-reservation','attempt.json').write_text(json.dumps({'schema':'atlas-sprint13-attempt-reservation-v1','runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'ref':os.environ['GH_REF'],'attempt':int(os.environ['SPRINT13_ATTEMPT_NUMBER']),'freshNationalAcquisitionReserved':False,'maximumHostedAttempts':2,'maximumFreshAcquisitions':1,'productionEligible':False},sort_keys=True,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-sprint13-attempt-reservation-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint13-reservation/attempt.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - name: Run read-only storage, Pages and inactive five-root bank preflight
+        env:
+          ATLAS_BUS_DATA_REPOSITORY: ${{ vars.ATLAS_BUS_DATA_REPOSITORY }}
+          ATLAS_BUS_DATA_SITE_URL: ${{ vars.ATLAS_BUS_DATA_SITE_URL }}
+          ATLAS_REFERENCE_DATA_BRANCH: ${{ vars.ATLAS_REFERENCE_DATA_BRANCH || 'pages-publish' }}
+          ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          node tools/atlas-data-publication/au3-readonly-preflight.mjs > "$RUNNER_TEMP/atlas-au3-readonly-preflight.json"
+          cat "$RUNNER_TEMP/atlas-au3-readonly-preflight.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          report=json.loads(Path(os.environ['RUNNER_TEMP'],'atlas-au3-readonly-preflight.json').read_text())
+          expected={'A1':['SW'],'A2':['SE'],'A3':['EA','NW'],'A4':['NE','WM'],'A5':['EM','Y']}
+          bank=next((item for item in report.get('proposedBanks',[]) if item.get('id')=='A'),None)
+          actual={row.get('id'):sorted(row.get('regions',[])) for row in (bank or {}).get('roots',[])}
+          if report.get('ok') is not True or report.get('activeBank')!='B' or actual!={key:sorted(value) for key,value in expected.items()}:
+              raise SystemExit('Preflight did not verify existing active Bank B and exact inactive five-root Bank A topology.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: atlas-au3-readonly-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/atlas-au3-readonly-preflight.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - name: Reserve the single fresh-source acquisition after all read-only preflight gates pass
+        if: inputs.reuse_retained_sources != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF: ${{ github.ref }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          names=$(gh api --paginate "repos/$GH_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false and (.name | startswith("atlas-sprint13-acquisition-reservation-"))) | .name')
+          if [ -n "$names" ]; then echo 'The single authorized fresh national acquisition has already been reserved.' >&2; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/sprint13-acquisition-reservation"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          value={'schema':'atlas-sprint13-acquisition-reservation-v1','runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'ref':os.environ['GH_REF'],'freshNationalAcquisitionReserved':True,'maximumFreshAcquisitions':1,'productionEligible':False}
+          Path(os.environ['RUNNER_TEMP'],'sprint13-acquisition-reservation','acquisition.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: inputs.reuse_retained_sources != true
+        with:
+          name: atlas-sprint13-acquisition-reservation-${{ github.run_id }}
+          path: ${{ runner.temp }}/sprint13-acquisition-reservation/acquisition.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - name: Verify second-attempt retained-source reservation and exact raw artifacts
+        if: inputs.reuse_retained_sources == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_API_URL: ${{ github.api_url }}
+          SOURCE_PRODUCER_RUN_ID: ${{ inputs.source_producer_run_id }}
+          PRIMARY_SOURCE_ARTIFACT_ID: ${{ inputs.primary_source_artifact_id }}
+          PRIMARY_SOURCE_ARTIFACT_DIGEST: ${{ inputs.primary_source_artifact_digest }}
+          TNDS_SOURCE_ARTIFACT_ID: ${{ inputs.tnds_source_artifact_id }}
+          TNDS_SOURCE_ARTIFACT_DIGEST: ${{ inputs.tnds_source_artifact_digest }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.expired == false and .name == \"atlas-sprint13-acquisition-reservation-$SOURCE_PRODUCER_RUN_ID\") | .id" > "$RUNNER_TEMP/source-reservation-id.txt"
+          test -s "$RUNNER_TEMP/source-reservation-id.txt"
+          python - <<'PY'
+          import json,os,urllib.request
+          repo=os.environ['GH_REPOSITORY']; token=os.environ['GH_TOKEN']; run_id=os.environ['SOURCE_PRODUCER_RUN_ID']
+          reservation_id=open(os.environ['RUNNER_TEMP']+'/source-reservation-id.txt').read().strip()
+          api=os.environ['GH_API_URL'].rstrip('/')
+          request=urllib.request.Request(f'{api}/repos/{repo}/actions/artifacts/{reservation_id}',headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+          with urllib.request.urlopen(request,timeout=30) as response: reservation=json.loads(response.read())
+          if reservation.get('name')!=f'atlas-sprint13-acquisition-reservation-{run_id}' or reservation.get('expired') is not False or str((reservation.get('workflow_run') or {}).get('id'))!=run_id: raise SystemExit('Sprint 13 fresh-acquisition reservation does not match the exact retained source producer run.')
+          expected=[(os.environ['PRIMARY_SOURCE_ARTIFACT_ID'],os.environ['PRIMARY_SOURCE_ARTIFACT_DIGEST'],f'atlas-reference-source-snapshot-{run_id}'),(os.environ['TNDS_SOURCE_ARTIFACT_ID'],os.environ['TNDS_SOURCE_ARTIFACT_DIGEST'],f'atlas-tnds-quarantined-{run_id}')]
+          for aid,digest,name in expected:
+              req=urllib.request.Request(f'{api}/repos/{repo}/actions/artifacts/{aid}',headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(req,timeout=30) as response: artifact=json.loads(response.read())
+              producer=artifact.get('workflow_run') or {}
+              if artifact.get('name')!=name or artifact.get('digest')!=digest or artifact.get('expired') is not False or str(producer.get('id'))!=run_id or producer.get('head_branch')!='codex/atlas-auto-updater-au3-c3-20261130': raise SystemExit(f'Exact retained source artifact identity failed for {name}.')
+          PY
+
+  candidate:
+    needs: preflight
+    if: needs.preflight.result == 'success'
+    uses: ./.github/workflows/atlas-bus-beta-candidate.yml
+    with:
+      mode: compose
+      au3_preflight_run_id: ${{ github.run_id }}
+      sprint13_authorization: true
+      intentionally_omit_tfl_ibus: true
+      sprint13_source_reuse_authorized: ${{ inputs.reuse_retained_sources }}
+      primary_source_run_id: ${{ inputs.source_producer_run_id }}
+      primary_artifact_id: ${{ inputs.primary_source_artifact_id }}
+      primary_artifact_digest: ${{ inputs.primary_source_artifact_digest }}
+      tnds_source_run_id: ${{ inputs.source_producer_run_id }}
+      tnds_artifact_id: ${{ inputs.tnds_source_artifact_id }}
+      tnds_artifact_digest: ${{ inputs.tnds_source_artifact_digest }}
+    secrets: inherit
+
+  qualification:
+    needs: [preflight, candidate]
+    if: always() && needs.preflight.result == 'success' && (needs.candidate.result == 'success' || needs.candidate.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPOSITORY: ${{ github.repository }}
+      GH_REPOSITORY_ID: ${{ github.repository_id }}
+      GH_API_URL: ${{ github.api_url }}
+      GH_RUN_ID: ${{ github.run_id }}
+      GH_SHA: ${{ github.sha }}
+      RUNNER_TEMP: ${{ runner.temp }}
+      SOURCE_RUN_ID: ${{ inputs.source_producer_run_id || github.run_id }}
+      PRIMARY_SOURCE_ID: ${{ inputs.primary_source_artifact_id }}
+      PRIMARY_SOURCE_DIGEST: ${{ inputs.primary_source_artifact_digest }}
+      TNDS_SOURCE_ID: ${{ inputs.tnds_source_artifact_id }}
+      TNDS_SOURCE_DIGEST: ${{ inputs.tnds_source_artifact_digest }}
+      PYTHONPATH: ${{ github.workspace }}/tools/atlas-bus-data:${{ github.workspace }}/tools/atlas-review
+      EXPECTED_RUN75_RUN: '39430415441'
+      EXPECTED_RUN75_ARTIFACT_ID: '12275615359'
+      EXPECTED_RUN75_DIGEST: 'sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471'
+      EXPECTED_RUN75_COMMIT: '151199cc914c235870f444d26b03c2309edbd035'
+      EXPECTED_RUN75_BRANCH: codex/atlas-bus-beta-s2c-3-oversized-service-closeout
+      EXPECTED_RUN75_EXPIRY: '2027-01-18'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install locked application dependencies and headless Chromium
+        id: browser_dependencies
+        continue-on-error: true
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Locate and authenticate the same-run review candidate artifact
+        id: candidate_artifact_identity
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPOSITORY/actions/runs/$GH_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/sprint13-current-artifacts.json"
+          python - <<'PY'
+          import json,os,urllib.request
+          from pathlib import Path
+          api=os.environ['GH_API_URL'].rstrip('/')+'/repos/'+os.environ['GH_REPOSITORY']+'/actions/artifacts/'
+          token=os.environ['GH_TOKEN']; run_id=os.environ['GH_RUN_ID']
+          rows=json.loads(Path(os.environ['RUNNER_TEMP'],'sprint13-current-artifacts.json').read_text()).get('artifacts',[])
+          wanted=[f'atlas-bus-beta-review-candidate-{run_id}']
+          result={}
+          for name in wanted:
+              matches=[row for row in rows if row.get('name')==name and row.get('expired') is False]
+              if len(matches)!=1: raise SystemExit(f'Expected exactly one unexpired same-run artifact {name}.')
+              row=matches[0]
+              req=urllib.request.Request(api+str(row['id']),headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(req,timeout=30) as response: remote=json.loads(response.read())
+              if remote.get('id')!=row.get('id') or remote.get('name')!=name or remote.get('expired') is not False or remote.get('digest')!=row.get('digest') or remote.get('workflow_run',{}).get('id')!=int(run_id):
+                  raise SystemExit(f'GitHub API identity mismatch for {name}.')
+              result[name]={'artifactId':str(row['id']),'digest':row['digest'],'sizeInBytes':row.get('size_in_bytes')}
+          Path(os.environ['RUNNER_TEMP'],'sprint13-current-artifact-identities.json').write_text(json.dumps(result,sort_keys=True,indent=2)+'\n')
+          PY
+      - name: Locate and authenticate the exact retained raw source artifacts independently
+        id: raw_source_artifacts
+        continue-on-error: true
+        env:
+          PRIMARY_SOURCE_ID: ${{ inputs.primary_source_artifact_id }}
+          PRIMARY_SOURCE_DIGEST: ${{ inputs.primary_source_artifact_digest }}
+          TNDS_SOURCE_ID: ${{ inputs.tnds_source_artifact_id }}
+          TNDS_SOURCE_DIGEST: ${{ inputs.tnds_source_artifact_digest }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/sprint13-source-artifacts.json"
+          gh api "repos/$GH_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/sprint13-source-producer-run.json"
+          python - <<'PY'
+          import json,os,urllib.request
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          api=os.environ['GH_API_URL'].rstrip('/')+'/repos/'+os.environ['GH_REPOSITORY']+'/actions/artifacts/'; token=os.environ['GH_TOKEN']; run_id=os.environ['SOURCE_RUN_ID']; root=Path(os.environ['RUNNER_TEMP'])
+          run=json.loads((root/'sprint13-source-producer-run.json').read_text())
+          if run.get('id')!=int(run_id) or run.get('head_branch')!='codex/atlas-auto-updater-au3-c3-20261130' or not run.get('head_sha'): raise SystemExit('Raw source producer run is not on the exact engineering branch or has no commit identity.')
+          rows=json.loads((root/'sprint13-source-artifacts.json').read_text()).get('artifacts',[])
+          wanted=[('primary',f'atlas-reference-source-snapshot-{run_id}',os.environ['PRIMARY_SOURCE_ID'],os.environ['PRIMARY_SOURCE_DIGEST']),('tnds',f'atlas-tnds-quarantined-{run_id}',os.environ['TNDS_SOURCE_ID'],os.environ['TNDS_SOURCE_DIGEST'])]; result={}
+          for key,name,selected_id,selected_digest in wanted:
+              matches=[row for row in rows if row.get('name')==name and row.get('expired') is False]
+              if len(matches)!=1: raise SystemExit(f'Expected exactly one unexpired same-run raw source artifact {name}.')
+              row=matches[0]; req=urllib.request.Request(api+str(row['id']),headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(req,timeout=30) as response: remote=json.loads(response.read())
+              aid=selected_id or str(row['id']); digest=selected_digest or row.get('digest')
+              if remote.get('id')!=int(aid) or remote.get('name')!=name or remote.get('expired') is not False or remote.get('digest')!=digest or remote.get('workflow_run',{}).get('id')!=int(run_id): raise SystemExit(f'GitHub API identity mismatch for {name}.')
+              identity=verify_artifact_identity(remote,run,expected_id=aid,expected_name=name,expected_digest=digest,expected_run_id=run_id,expected_commit_sha=run['head_sha'],expected_branch=run['head_branch'],expected_repository=os.environ['GH_REPOSITORY'],expected_repository_id=os.environ['GH_REPOSITORY_ID'],expected_attempt=run.get('run_attempt'))
+              result[key]={'artifactId':str(row['id']),'digest':digest,'sizeInBytes':row.get('size_in_bytes'),'producerRunId':run_id,'producerCommitSha':run['head_sha'],'producerRef':'refs/heads/'+run['head_branch'],'identity':identity}
+          (root/'sprint13-raw-source-artifact-identities.json').write_text(json.dumps(result,sort_keys=True,indent=2)+'\n')
+          with Path(os.environ['GITHUB_ENV']).open('a') as stream: stream.write(f"SPRINT13_SOURCE_COMMIT_SHA={run['head_sha']}\nSPRINT13_SOURCE_REF=refs/heads/{run['head_branch']}\n")
+          PY
+      - name: Download fresh-source review candidate checkpoint
+        id: candidate_restore
+        if: steps.candidate_artifact_identity.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-bus-beta-review-candidate-${{ github.run_id }}
+          run-id: ${{ github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint13-candidate
+      - name: Verify review candidate checkpoint and optional-source identity
+        id: candidate_checkpoint
+        if: steps.candidate_restore.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/sprint13-candidate/candidate-site" --checkpoint-root "$RUNNER_TEMP/sprint13-candidate/review-checkpoint" --expected-run-id "$GH_RUN_ID" --expected-commit-sha "$GH_SHA"
+          node tools/atlas-review/optional-ibus-candidate.mjs verify-fresh --candidate-root "$RUNNER_TEMP/sprint13-candidate/candidate-site" --application-sha "$GH_SHA" --workflow-run-id "$GH_RUN_ID"
+          python tools/atlas-bus-data/validate_candidate.py --site-root "$RUNNER_TEMP/sprint13-candidate/candidate-site"
+      - name: Select an assessment date valid for current prepared sources
+        id: candidate_date
+        if: steps.candidate_checkpoint.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node - <<'NODE' | tee "$RUNNER_TEMP/sprint13-candidate-assessment-date.json"
+          const fs=require('node:fs');
+          const root=process.env.RUNNER_TEMP+'/sprint13-candidate/candidate-site/atlas/data/';
+          const bus=JSON.parse(fs.readFileSync(root+'bus/manifest.json','utf8'));
+          const tnds=JSON.parse(fs.readFileSync(root+'bus-tnds/manifest.json','utf8'));
+          const date=bus.representativeDates?.wednesday;
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('Candidate Bus manifest has no source-derived Wednesday representative date.');
+          if(tnds.validFrom && date < String(tnds.validFrom).slice(0,10)) throw new Error('Assessment date precedes TNDS validity.');
+          if(tnds.validTo && date > String(tnds.validTo).slice(0,10)) throw new Error('Assessment date exceeds TNDS validity.');
+          fs.appendFileSync(process.env.GITHUB_ENV,`ATLAS_SPRINT13_CANDIDATE_ASSESSMENT_DATE=${date}\n`);
+          console.log(JSON.stringify({assessmentDate:date,busGeneratedAt:bus.generatedAt,tndsGeneratedAt:tnds.generatedAt,tndsValidity:{from:tnds.validFrom,to:tnds.validTo}},null,2));
+          NODE
+      - name: Run the actual optional-iBus Browser, source checks, Word, map and A3 workflows
+        id: candidate_browser
+        if: steps.candidate_date.outcome == 'success' && steps.browser_dependencies.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          status=0
+          for scenario in waltham pipers chingford; do
+            if ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$ATLAS_SPRINT13_CANDIDATE_ASSESSMENT_DATE" ATLAS_OPTIONAL_BROWSER_SCENARIO="$scenario" node tests/atlas/optional-ibus-review-candidate-browser.mjs "$RUNNER_TEMP/sprint13-candidate/candidate-site/atlas/data" "$RUNNER_TEMP/atlas-sprint13-diagnostics/candidate-browser-$scenario.json" 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/candidate-browser-$scenario.log"; then echo "$scenario=success" | tee -a "$RUNNER_TEMP/atlas-sprint13-diagnostics/candidate-browser-outcomes.txt"; else echo "$scenario=failure" | tee -a "$RUNNER_TEMP/atlas-sprint13-diagnostics/candidate-browser-outcomes.txt"; status=1; fi
+          done
+          exit "$status"
+      - name: Exercise candidate runtime composition and current source route controls
+        id: candidate_runtime
+        if: steps.candidate_date.outcome == 'success' && steps.browser_dependencies.outcome == 'success'
+        continue-on-error: true
+        env:
+          ATLAS_TEST_BUS_DATA_ROOT: ${{ runner.temp }}/sprint13-candidate/candidate-site/atlas/data/bus
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/sprint13-candidate/candidate-site/atlas/data/bus-tnds
+        run: ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$ATLAS_SPRINT13_CANDIDATE_ASSESSMENT_DATE" node tests/atlas/s2c3-real-candidate-runtime-audit.mjs "$RUNNER_TEMP/sprint13-candidate/candidate-site" "$RUNNER_TEMP/atlas-sprint13-diagnostics/candidate-runtime-audit.json"
+      - name: Authenticate immutable Run 75 artifact and producer identity before restore
+        id: run75_identity
+        continue-on-error: true
+        env:
+          EXPECTED_RUN75_NAME: atlas-bus-beta-review-candidate-39430415441
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPOSITORY/actions/artifacts/$EXPECTED_RUN75_ARTIFACT_ID" > "$RUNNER_TEMP/run75-artifact.json"
+          gh api "repos/$GH_REPOSITORY/actions/runs/$EXPECTED_RUN75_RUN" > "$RUNNER_TEMP/run75-producer-run.json"
+          python - <<'PY'
+          import datetime,json,os
+          from pathlib import Path
+          from artifact_identity import verify_artifact_identity
+          root=Path(os.environ['RUNNER_TEMP']); artifact=json.loads((root/'run75-artifact.json').read_text()); run=json.loads((root/'run75-producer-run.json').read_text())
+          evidence=verify_artifact_identity(artifact,run,expected_id=os.environ['EXPECTED_RUN75_ARTIFACT_ID'],expected_name=os.environ['EXPECTED_RUN75_NAME'],expected_digest=os.environ['EXPECTED_RUN75_DIGEST'],expected_run_id=os.environ['EXPECTED_RUN75_RUN'],expected_commit_sha=os.environ['EXPECTED_RUN75_COMMIT'],expected_branch=os.environ['EXPECTED_RUN75_BRANCH'],expected_repository=os.environ['GH_REPOSITORY'],expected_repository_id=os.environ['GH_REPOSITORY_ID'],expected_attempt='1')
+          if artifact.get('expired') is not False or run.get('run_attempt')!=1: raise SystemExit('Run 75 identity expired or producer attempt differs.')
+          expiry=os.environ['EXPECTED_RUN75_EXPIRY']
+          if str(artifact.get('expires_at',''))[:10]!=expiry or datetime.date.fromisoformat(expiry)<datetime.datetime.now(datetime.timezone.utc).date(): raise SystemExit('Run 75 artifact expiry is stale or changed.')
+          (root/'verified-run75-artifact.json').write_text(json.dumps(evidence,sort_keys=True,indent=2)+'\n')
+          print(json.dumps(evidence,sort_keys=True))
+          PY
+      - name: Check capacity before restoring immutable Run 75
+        id: run75_capacity
+        if: steps.run75_identity.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          required=$((2 * 2549732499 + 2000000000))
+          printf 'availableBytes=%s\nrequiredBytes=%s\n' "$available" "$required" | tee "$RUNNER_TEMP/run75-restore-capacity.txt"
+          if [ "$available" -lt "$required" ]; then echo 'Insufficient headroom for immutable Run 75; refusing restore.' >&2; exit 1; fi
+      - name: Restore exact immutable Run 75 artifact
+        id: run75_restore
+        if: steps.run75_capacity.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-bus-beta-review-candidate-39430415441
+          run-id: 39430415441
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint13-run75
+      - name: Verify Run 75 checkpoint and exact frozen manifests
+        id: run75_checkpoint
+        if: steps.run75_restore.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root "$RUNNER_TEMP/sprint13-run75/candidate-site" --checkpoint-root "$RUNNER_TEMP/sprint13-run75/review-checkpoint" --expected-run-id 39430415441 --expected-commit-sha 151199cc914c235870f444d26b03c2309edbd035
+          DATA="$RUNNER_TEMP/sprint13-run75/candidate-site/atlas/data"
+          test "$(sha256sum "$DATA/bus/manifest.json" | cut -d ' ' -f 1)" = '1195f19b55d476600060d89b4a56517e039032f39f9a917ad49647ffec89df4f'
+          test "$(sha256sum "$DATA/bus-tnds/manifest.json" | cut -d ' ' -f 1)" = '2cc49b4ac5081fd23557024bfaf0b2809d4a207ce07e7de306d2b1e48bde727f'
+          { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; } | tee "$RUNNER_TEMP/run75-post-restore-capacity.txt"
+      - name: Run Run 75 Browser, Sources and Checks, Word and map/A3 parity audit
+        id: run75_product_audit
+        if: steps.run75_checkpoint.outcome == 'success' && steps.browser_dependencies.outcome == 'success'
+        continue-on-error: true
+        env:
+          ATLAS_AUDIT_APP_ROOT: ${{ github.workspace }}
+          ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
+          ATLAS_C4_TRACE_OPERATOR_STAGES: '1'
+        run: |
+          set -euo pipefail
+          node tests/atlas/s2e1-manual-product-audit.mjs "$RUNNER_TEMP/sprint13-run75/candidate-site" "$RUNNER_TEMP/atlas-sprint13-diagnostics/run75-manual-product-audit.json" 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/run75-manual-product-audit.log"
+      - name: Run the complete immutable Run 75 regression suite in its isolated data lane
+        id: run75_regression
+        if: steps.run75_checkpoint.outcome == 'success'
+        continue-on-error: true
+        env:
+          ATLAS_TEST_BUS_DATA_ROOT: ${{ runner.temp }}/sprint13-run75/candidate-site/atlas/data/bus
+          ATLAS_TEST_BUS_TNDS_DATA_ROOT: ${{ runner.temp }}/sprint13-run75/candidate-site/atlas/data/bus-tnds
+          ATLAS_TEST_TFL_IBUS_ROOT: ${{ github.workspace }}/tests/atlas/fixtures/run75-ibus-20261009
+        run: |
+          set -euo pipefail
+          node tests/atlas/run-all.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/run75-run-all.log"
+      - name: Restore exact same-run primary source acquisition archive
+        id: primary_source_restore
+        if: steps.raw_source_artifacts.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-reference-source-snapshot-${{ inputs.source_producer_run_id || github.run_id }}
+          run-id: ${{ inputs.source_producer_run_id || github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint13-raw-sources/primary
+      - name: Restore exact same-run TNDS source acquisition archive
+        id: tnds_source_restore
+        if: steps.raw_source_artifacts.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-tnds-quarantined-${{ inputs.source_producer_run_id || github.run_id }}
+          run-id: ${{ inputs.source_producer_run_id || github.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sprint13-raw-sources/tnds
+      - name: Extract and retain authentic Route 230 TNDS and Route 657 GTFS source evidence
+        id: source_evidence
+        if: steps.primary_source_restore.outcome == 'success' && steps.tnds_source_restore.outcome == 'success'
+        continue-on-error: true
+        env:
+          RAW_ROOT: ${{ runner.temp }}/sprint13-raw-sources
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          root=Path(os.environ['RAW_ROOT'])
+          primary=root/'primary'; tnds=root/'tnds'
+          if not (primary/'manifest.json').is_file() or not (tnds/'manifest.json').is_file(): raise SystemExit('Exact fresh raw-source manifests are missing after restore.')
+          with Path(os.environ['GITHUB_ENV']).open('a') as stream: stream.write(f"SPRINT13_PRIMARY_ROOT={primary}\nSPRINT13_TNDS_ROOT={tnds}\n")
+          PY
+          python tools/atlas-review/extract_current_route_source_evidence.py \
+            --primary-root "$SPRINT13_PRIMARY_ROOT" --tnds-root "$SPRINT13_TNDS_ROOT" \
+            --assessment-date "${ATLAS_SPRINT13_CANDIDATE_ASSESSMENT_DATE:-$(date -u +%F)}" \
+            --output-dir "$RUNNER_TEMP/atlas-sprint13-diagnostics/current-source-evidence" \
+            --repository "$GH_REPOSITORY" --run-id "$SOURCE_RUN_ID" --commit-sha "$SPRINT13_SOURCE_COMMIT_SHA" --ref "$SPRINT13_SOURCE_REF"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'],'atlas-sprint13-diagnostics','current-source-evidence','current-route-source-evidence.json')
+          evidence=json.loads(p.read_text()); controls=evidence['controls']; route230=controls['route230']; route657=controls['route657']
+          if route230.get('oversizedXmlMembers') or route230.get('parseErrors') or not route230.get('matches'):
+              raise SystemExit('Route 230 current TNDS evidence is absent or its complete XML inspection has unresolved exclusions/errors.')
+          if not route657.get('rawRoutes') or not route657.get('orderedSourcePatterns'):
+              raise SystemExit('Route 657 current GTFS evidence does not contain a route pattern at the public Chingford stop pair.')
+          PY
+      - name: Run all Bus preparation and updater Python tests
+        id: bus_python_tests
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/atlas-bus-data -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/bus-python-tests.log"
+      - name: Run all review/source Python tests
+        id: review_python_tests
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/atlas-review -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/review-python-tests.log"
+      - name: Verify independent application/data release and AU-1 contracts
+        id: release_boundary
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node tests/atlas/atlas-data-publication.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/atlas-data-publication.log"
+          node tests/atlas/publication-preflight.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/publication-preflight.log"
+          node tests/atlas/publication-lifecycle.integration.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/publication-lifecycle.log"
+          node tests/atlas/atlas-recovery-0f-publication.integration.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/publication-recovery.log"
+          node tests/atlas/app-data-release.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/app-data-release.log"
+          node tests/atlas/app-only-data-preflight.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/app-only-data-preflight.log"
+          node tests/atlas/app-data-release-workflow-contract.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/app-data-release-workflow.log"
+          node tests/atlas/re1-release-boundary.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/re1-release-boundary.log"
+          node tests/atlas/au3-ibus-continuation-workflow-contract.test.mjs 2>&1 | tee "$RUNNER_TEMP/atlas-sprint13-diagnostics/au3-workflow-contract.log"
+      - name: Aggregate mandatory gates and retain a truthful qualification result
+        id: aggregate
+        if: always()
+        env:
+          PREFLIGHT: ${{ needs.preflight.result }}
+          CANDIDATE_WORKFLOW: ${{ needs.candidate.result }}
+          CANDIDATE_ARTIFACTS: ${{ steps.candidate_artifact_identity.outcome }}
+          CANDIDATE_CHECKPOINT: ${{ steps.candidate_checkpoint.outcome }}
+          CANDIDATE_DATE: ${{ steps.candidate_date.outcome }}
+          CANDIDATE_BROWSER: ${{ steps.candidate_browser.outcome }}
+          CANDIDATE_RUNTIME: ${{ steps.candidate_runtime.outcome }}
+          RAW_SOURCE_ARTIFACTS: ${{ steps.raw_source_artifacts.outcome }}
+          RUN75_IDENTITY: ${{ steps.run75_identity.outcome }}
+          RUN75_CHECKPOINT: ${{ steps.run75_checkpoint.outcome }}
+          RUN75_PRODUCT_AUDIT: ${{ steps.run75_product_audit.outcome }}
+          RUN75_REGRESSION: ${{ steps.run75_regression.outcome }}
+          SOURCE_EVIDENCE: ${{ steps.source_evidence.outcome }}
+          BUS_PYTHON: ${{ steps.bus_python_tests.outcome }}
+          REVIEW_PYTHON: ${{ steps.review_python_tests.outcome }}
+          RELEASE_BOUNDARY: ${{ steps.release_boundary.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/atlas-sprint13-diagnostics"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          keys=('PREFLIGHT','CANDIDATE_WORKFLOW','CANDIDATE_ARTIFACTS','CANDIDATE_CHECKPOINT','CANDIDATE_DATE','CANDIDATE_BROWSER','CANDIDATE_RUNTIME','RUN75_IDENTITY','RUN75_CHECKPOINT','RUN75_PRODUCT_AUDIT','RUN75_REGRESSION','SOURCE_EVIDENCE','BUS_PYTHON','REVIEW_PYTHON','RELEASE_BOUNDARY')
+          results={key:os.environ.get(key,'skipped') for key in keys}
+          failures=[key for key,value in results.items() if value!='success']
+          report={'schema':'atlas-sprint13-release-qualification-v1','producer':{'repository':os.environ['GITHUB_REPOSITORY'],'runId':os.environ['GITHUB_RUN_ID'],'commitSha':os.environ['GITHUB_SHA'],'ref':os.environ['GITHUB_REF'],'attempt':os.environ['GITHUB_RUN_ATTEMPT']},'gates':results,'failedGates':failures,'qualificationState':'QUALIFIED_REVIEW_ONLY' if not failures else 'BLOCKED','freshNationalAcquisitionCount':1 if results['RAW_SOURCE_ARTIFACTS']=='success' else 0,'sourceAcquisitionMode':'retained-or-current-run; see authenticated artifact identity evidence','optionalIbus':'deliberately-omitted-review-enrichment','plannerEligible':False,'publicationEligible':False,'productionEligible':False,'releaseEligible':False}
+          path=Path(os.environ['RUNNER_TEMP'],'atlas-sprint13-diagnostics','qualification-result.json'); path.write_text(json.dumps(report,sort_keys=True,indent=2)+'\n'); print(json.dumps(report,sort_keys=True))
+          if failures: raise SystemExit('Mandatory Sprint 13 gates failed or did not execute: '+', '.join(failures))
+          PY
+      - name: Collect failure-safe Sprint 13 diagnostics
+        if: always()
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/atlas-sprint13-diagnostics"
+          for file in "$RUNNER_TEMP/sprint13-current-artifact-identities.json" "$RUNNER_TEMP/sprint13-raw-source-artifact-identities.json" "$RUNNER_TEMP/verified-run75-artifact.json" "$RUNNER_TEMP/run75-restore-capacity.txt" "$RUNNER_TEMP/run75-post-restore-capacity.txt" "$RUNNER_TEMP/sprint13-candidate-assessment-date.json" "$RUNNER_TEMP/atlas-sprint13-diagnostics/candidate-runtime-audit.json" "$RUNNER_TEMP/atlas-sprint13-diagnostics/run75-manual-product-audit.json" "$RUNNER_TEMP/atlas-sprint13-diagnostics/qualification-result.json"; do [ ! -f "$file" ] || cp --parents "$file" "$RUNNER_TEMP/atlas-sprint13-diagnostics/"; done
+          { date -u +%FT%TZ; df -B1 "$RUNNER_TEMP"; free -b; } > "$RUNNER_TEMP/atlas-sprint13-diagnostics/final-runner-capacity.txt"
+          find "$RUNNER_TEMP/atlas-sprint13-diagnostics" -type f -printf '%p %s bytes\n' | sort > "$RUNNER_TEMP/atlas-sprint13-diagnostics/inventory.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-sprint13-qualification-diagnostics-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlas-sprint13-diagnostics
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 90

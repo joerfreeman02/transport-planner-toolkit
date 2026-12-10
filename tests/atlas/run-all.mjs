@@ -79,6 +79,7 @@ await import('./ibus-optional-experiment.test.mjs');
 await import('./ibus-optional-application.test.mjs');
 await import('./ibus-optional-review-profile.test.mjs');
 await import('./optional-ibus-hosted-workflow-contract.test.mjs');
+await import('./sprint13-release-qualification-contract.test.mjs');
 await import('./optional-ibus-qualification-failure-propagation.test.mjs');
 await import('./optional-ibus-pre-ibus-checkpoint-rehearsal.test.mjs');
 await import('./alpha12-source-completeness.test.mjs');

@@ -7,6 +7,21 @@ on:
         description: Exact current AU-3 run whose read-only storage preflight authorizes this candidate-only acquisition
         required: false
         type: string
+      sprint13_authorization:
+        description: Explicit Product Owner authorized Sprint 13 fresh-source review qualification selector
+        required: false
+        type: boolean
+        default: false
+      intentionally_omit_tfl_ibus:
+        description: Derive a review-only candidate with stale iBus removed and its deliberate omission bound to fresh sources
+        required: false
+        type: boolean
+        default: false
+      sprint13_source_reuse_authorized:
+        description: Explicit Sprint 13 second-attempt selector to reuse exact retained same-branch raw-source artifacts
+        required: false
+        type: boolean
+        default: false
       mode:
         description: Compose from raw snapshots or explicitly restore a complete review candidate
         required: true
@@ -76,6 +91,35 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+      - name: Enforce the exact Sprint 13 optional-iBus selector
+        if: inputs.intentionally_omit_tfl_ibus == true
+        env:
+          SPRINT13_AUTHORIZATION: ${{ inputs.sprint13_authorization }}
+          SOURCE_REUSE_AUTHORIZATION: ${{ inputs.sprint13_source_reuse_authorized }}
+          INPUT_MODE: ${{ inputs.mode }}
+          PRIMARY_RUN: ${{ inputs.primary_source_run_id }}
+          PRIMARY_ID: ${{ inputs.primary_artifact_id }}
+          PRIMARY_DIGEST: ${{ inputs.primary_artifact_digest }}
+          TNDS_RUN: ${{ inputs.tnds_source_run_id }}
+          TNDS_ID: ${{ inputs.tnds_artifact_id }}
+          TNDS_DIGEST: ${{ inputs.tnds_artifact_digest }}
+          CANDIDATE_RUN: ${{ inputs.candidate_checkpoint_run_id }}
+          CANDIDATE_ID: ${{ inputs.candidate_artifact_id }}
+          CANDIDATE_DIGEST: ${{ inputs.candidate_artifact_digest }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != 'joerfreeman02/transport-planner-toolkit' || "$GITHUB_REF" != 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' || "$GITHUB_EVENT_NAME" != 'workflow_dispatch' || "$SPRINT13_AUTHORIZATION" != 'true' || "$INPUT_MODE" != 'compose' || -n "$CANDIDATE_RUN$CANDIDATE_ID$CANDIDATE_DIGEST" ]]; then
+            echo '::error::Fresh-source optional-iBus mode is restricted to the explicitly authorized Sprint 13 compose on its exact engineering branch.'
+            exit 1
+          fi
+          if [[ "$SOURCE_REUSE_AUTHORIZATION" == 'true' ]]; then
+            if [[ -z "$PRIMARY_RUN" || "$PRIMARY_RUN" != "$TNDS_RUN" || -z "$PRIMARY_ID" || -z "$PRIMARY_DIGEST" || -z "$TNDS_ID" || -z "$TNDS_DIGEST" ]]; then
+              echo '::error::Retained-source Sprint 13 mode requires one exact producer run and both exact artifact IDs and digests.'
+              exit 1
+            fi
+          elif [[ -n "$PRIMARY_RUN$PRIMARY_ID$PRIMARY_DIGEST$TNDS_RUN$TNDS_ID$TNDS_DIGEST" ]]; then
+            echo '::error::Raw source restore inputs require the explicit retained-source Sprint 13 selector.'
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -99,6 +143,7 @@ jobs:
           GH_API_URL: ${{ github.api_url }}
           GH_CURRENT_RUN_ID: ${{ github.run_id }}
           AU3_PREFLIGHT_RUN_ID: ${{ inputs.au3_preflight_run_id }}
+          SPRINT13_AUTHORIZATION: ${{ inputs.sprint13_authorization }}
         run: |
           python - <<'PY'
           import json, os, urllib.parse, urllib.request
@@ -113,8 +158,14 @@ jobs:
               if not au3.isdigit() or au3 != os.environ['GH_CURRENT_RUN_ID']:
                   raise SystemExit('AU-3 preflight must belong to this exact candidate workflow run.')
               run=get(f'/repos/{repo}/actions/runs/{au3}')
+              sprint13=(os.environ.get('SPRINT13_AUTHORIZATION')=='true'
+                  and os.environ.get('GITHUB_EVENT_NAME')=='workflow_dispatch'
+                  and os.environ.get('GITHUB_REPOSITORY')=='joerfreeman02/transport-planner-toolkit'
+                  and os.environ.get('GITHUB_REF')=='refs/heads/codex/atlas-auto-updater-au3-c3-20261130')
+              run_path=run.get('path','').split('/')[-1]
+              standard=(run.get('event')=='push' and run_path in ('atlas-au3-readonly-gates.yml','atlas-au3-c3-validation.yml'))
               if (run.get('head_sha') != os.environ['GH_SHA'] or run.get('head_branch') != os.environ['GH_REF_NAME']
-                  or run.get('event') != 'push' or run.get('path','').split('/')[-1] not in ('atlas-au3-readonly-gates.yml','atlas-au3-c3-validation.yml')
+                  or not (standard or sprint13 and run.get('event')=='workflow_dispatch' and run_path=='atlas-sprint13-release-qualification.yml')
                   or run.get('status') not in ('in_progress','completed') or run.get('conclusion') not in (None,'success')):
                   raise SystemExit('AU-3 preflight run is not the active successful exact-SHA/ref gate run.')
               artifacts=get(f'/repos/{repo}/actions/runs/{au3}/artifacts?per_page=100').get('artifacts',[])
@@ -555,7 +606,7 @@ jobs:
           retention-days: 90
 
       - name: Build the complete date-valid official TfL iBus operator index
-        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != ''
+        if: inputs.mode == 'compose' && steps.preflight-authorization.outputs.au3_run_id != '' && inputs.intentionally_omit_tfl_ibus != true
         run: |
           IBUS_DATE=$(date -u +%F)
           mkdir -p "$RUNNER_TEMP/atlas-ibus-cache"
@@ -628,6 +679,19 @@ jobs:
           if not all(value[k]['artifactId'] and value[k]['artifactDigest'] for k in ('primary','tnds')): raise SystemExit('Raw artifact identity outputs are missing.')
           Path('candidate-site/atlas/data/status/review-source-provenance.json').write_text(json.dumps(value,indent=2,sort_keys=True)+'\n')
           PY
+      - name: Derive a fresh-source review candidate with iBus explicitly omitted
+        if: inputs.mode == 'compose' && inputs.intentionally_omit_tfl_ibus == true
+        run: >-
+          node tools/atlas-review/optional-ibus-candidate.mjs prepare-fresh
+          --candidate-root candidate-site --application-sha "${GITHUB_SHA}"
+          --workflow-run-id "${GITHUB_RUN_ID}"
+          --source-provenance candidate-site/atlas/data/status/review-source-provenance.json
+      - name: Verify fresh-source optional-iBus candidate identity and eligibility
+        if: inputs.mode == 'compose' && inputs.intentionally_omit_tfl_ibus == true
+        run: >-
+          node tools/atlas-review/optional-ibus-candidate.mjs verify-fresh
+          --candidate-root candidate-site --application-sha "${GITHUB_SHA}"
+          --workflow-run-id "${GITHUB_RUN_ID}"
       - name: Save full structurally verified review candidate checkpoint before deterministic acceptance
         if: inputs.mode == 'compose'
         run: node tools/atlas-data-publication/review-candidate-checkpoint.mjs create --candidate-root candidate-site --checkpoint-root review-checkpoint --provenance candidate-site/atlas/data/status/review-source-provenance.json --commit-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}"
@@ -645,15 +709,15 @@ jobs:
           retention-days: 90
 
       - name: Set up pnpm for actual-candidate browser audit
-        if: inputs.mode == 'compose'
+        if: inputs.mode == 'compose' && inputs.intentionally_omit_tfl_ibus != true
         uses: pnpm/action-setup@v4
         with:
           version: 10
       - name: Install locked JavaScript audit dependencies
-        if: inputs.mode == 'compose'
+        if: inputs.mode == 'compose' && inputs.intentionally_omit_tfl_ibus != true
         run: pnpm install --frozen-lockfile
       - name: Install headless Chromium for actual-candidate runtime audit
-        if: inputs.mode == 'compose'
+        if: inputs.mode == 'compose' && inputs.intentionally_omit_tfl_ibus != true
         run: pnpm exec playwright install --with-deps chromium
       - name: Exhaustively audit actual prepared TNDS package
         if: inputs.mode == 'compose'
@@ -661,7 +725,7 @@ jobs:
           mkdir -p candidate-audit
           python tools/atlas-bus-data/audit_prepared_tnds.py --prepared-root candidate-site/atlas/data/bus-tnds --output candidate-audit/prepared-tnds-audit.json
       - name: Exercise actual candidate composition and browser runtime
-        if: inputs.mode == 'compose'
+        if: inputs.mode == 'compose' && inputs.intentionally_omit_tfl_ibus != true
         run: node tests/atlas/s2c3-real-candidate-runtime-audit.mjs candidate-site candidate-audit/runtime-audit.json
       - name: Upload actual-candidate readiness audit reports
         if: always() && inputs.mode == 'compose' && hashFiles('candidate-audit/*.json') != ''
@@ -712,7 +776,7 @@ jobs:
 
       - name: Run deterministic Alpha.15 and Bus control tests after checkpoint save
         id: deterministic-suite
-        if: inputs.mode == 'compose' || inputs.mode == 'restore_candidate'
+        if: (inputs.mode == 'compose' || inputs.mode == 'restore_candidate') && inputs.intentionally_omit_tfl_ibus != true
         run: node tests/atlas/run-all.mjs
       - name: Record downstream review validation outcome
         if: always() && steps.deterministic-suite.outcome == 'success' && (steps.candidate-artifact.outcome == 'success' || steps.candidate-artifact.outcome == 'skipped') && (steps.candidate-restore.outcome == 'success' || steps.candidate-restore.outcome == 'skipped')

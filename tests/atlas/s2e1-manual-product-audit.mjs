@@ -269,6 +269,18 @@ function wordTables(xml) {
 
 function fail(id, reason) { report.failures.push({ id, reason }); }
 
+function expectedRun75FreshnessQualification(busManifest, assessmentDate) {
+  const generatedAt = Date.parse(busManifest?.generatedAt ?? '');
+  if (!Number.isFinite(generatedAt)) return 'The national bus timetable snapshot has no recorded preparation date';
+  const assessmentTime = new Date(`${assessmentDate}T12:00:00Z`).getTime();
+  const ageDays = Math.floor((assessmentTime - generatedAt) / 86400000);
+  const refreshAfterDays = Number.isFinite(Number(busManifest?.refreshAfterDays))
+    ? Number(busManifest.refreshAfterDays) : 8;
+  return ageDays > refreshAfterDays
+    ? `The national bus timetable snapshot is ${ageDays} days old`
+    : null;
+}
+
 try {
   server = createServer(async (request, response) => {
     try {
@@ -758,7 +770,9 @@ try {
       }
       if (control.id === 'waltham-cross') assert.match(normalChecksText, /Result:\s*Assessment execution complete · source or routing checks incomplete/, 'Sources & Checks must retain the same partial state as the Waltham result badge and progress card.');
       if (control.id === 'waltham-cross') {
-        assert.match(normalChecksText, /The national bus timetable snapshot is \d+ days old/);
+        const expectedFreshness = expectedRun75FreshnessQualification(run75BusManifest, run75AssessmentDate);
+        if (expectedFreshness) assert.ok(normalChecksText.includes(expectedFreshness), `Sources & Checks must reflect Run #75 manifest freshness: ${expectedFreshness}.`);
+        else assert.doesNotMatch(normalChecksText, /The national bus timetable snapshot is \d+ days old|has no recorded preparation date/, 'The exact Run #75 manifest is inside its declared refresh window.');
         assert.match(normalChecksText, /Transport for London bus stop records were returned for this location/);
         assert.match(normalChecksText, /Other routes and stops continue to use their national timetable source/);
         assert.match(normalChecksText, /How timetable periods and frequency ranges are used/);

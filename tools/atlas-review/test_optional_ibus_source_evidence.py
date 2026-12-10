@@ -48,9 +48,10 @@ class SourceEvidenceExtractionTests(unittest.TestCase):
     def test_tnds_extractor_uses_actual_parser_and_retains_matched_original_xml(self):
         xml = ("<TransXChange SchemaVersion=\"2.5\"><Operators><Operator id=\"OP1\"><TradingName>Fixture Operator</TradingName></Operator></Operators>"
                "<Services><Service><ServiceCode>230-1</ServiceCode><LineName>230</LineName><OperatingPeriod><StartDate>2026-01-01</StartDate><EndDate>2027-12-31</EndDate></OperatingPeriod>"
-               "<StandardService><Origin>Pipers Lane</Origin><Destination>Leighton Buzzard</Destination></StandardService><OperatingProfile><MondayToFriday>true</MondayToFriday></OperatingProfile></Service></Services>"
-               "<StopPoints><AnnotatedStopPointRef><StopPointRef>021013517</StopPointRef><CommonName>Pipers Lane</CommonName></AnnotatedStopPointRef></StopPoints>"
-               "<VehicleJourneys><VehicleJourney><VehicleJourneyCode>J1</VehicleJourneyCode><DepartureTime>08:00:00</DepartureTime><OperatingProfile><MondayToFriday>true</MondayToFriday></OperatingProfile></VehicleJourney></VehicleJourneys></TransXChange>")
+               "<StandardService><Origin>Pipers Lane</Origin><Destination>Leighton Buzzard</Destination><JourneyPattern id=\"JP1\"><Direction>outbound</Direction><DestinationDisplay>Leighton Buzzard</DestinationDisplay><JourneyPatternSectionRefs>SEC1</JourneyPatternSectionRefs></JourneyPattern></StandardService><OperatingProfile><MondayToFriday>true</MondayToFriday></OperatingProfile></Service></Services>"
+               "<StopPoints><AnnotatedStopPointRef><StopPointRef>021013517</StopPointRef><CommonName>Pipers Lane</CommonName></AnnotatedStopPointRef><AnnotatedStopPointRef><StopPointRef>021028151</StopPointRef><CommonName>Hillcrest Park</CommonName></AnnotatedStopPointRef></StopPoints>"
+               "<JourneyPatternSections><JourneyPatternSection id=\"SEC1\"><JourneyPatternTimingLink><From><StopPointRef>021013517</StopPointRef></From><To><StopPointRef>021028151</StopPointRef></To><RunTime>PT5M</RunTime></JourneyPatternTimingLink></JourneyPatternSection></JourneyPatternSections>"
+               "<VehicleJourneys><VehicleJourney><VehicleJourneyCode>J1</VehicleJourneyCode><JourneyPatternRef>JP1</JourneyPatternRef><DepartureTime>08:00:00</DepartureTime><OperatingProfile><MondayToFriday>true</MondayToFriday></OperatingProfile></VehicleJourney></VehicleJourneys></TransXChange>")
         root = self.root / "tnds"
         (root / "sources").mkdir(parents=True)
         archive_path = root / "sources/SE.zip"

@@ -105,7 +105,8 @@ class IbusSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = builder.Source(Path(temporary))
             self.assertNotEqual(source.local_path("Base_Version_20261101/schedule_A_20261101.zip"), source.local_path("Base_Version_20261115/schedule_A_20261115.zip"))
-            self.assertTrue(str(source.local_path("Base_Version_20261101/schedule_A_20261101.zip")).endswith("Base_Version_20261101/schedule_A_20261101.zip"))
+            cached_path = source.local_path("Base_Version_20261101/schedule_A_20261101.zip")
+            self.assertEqual(cached_path.relative_to(Path(temporary)).parts, ("Base_Version_20261101", "schedule_A_20261101.zip"))
 
     def test_cache_is_reused_only_when_listing_and_content_identity_match(self):
         payload = b"current archive bytes"

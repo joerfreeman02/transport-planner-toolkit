@@ -482,15 +482,49 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/sprint14-raw/tnds
+      - name: Verify and retain embedded source snapshot lineage
+        id: source_lineage
+        if: steps.primary.outcome == 'success' && steps.tnds.outcome == 'success'
+        continue-on-error: true
+        env:
+          PRIMARY_ROOT: ${{ runner.temp }}/sprint14-raw/primary
+          TNDS_ROOT: ${{ runner.temp }}/sprint14-raw/tnds
+          RUNNER_TEMP: ${{ runner.temp }}
+          EXPECTED_REPOSITORY: ${{ github.repository }}
+          EXPECTED_REF: refs/heads/codex/atlas-auto-updater-au3-c3-20261130
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os,re,sys
+          from pathlib import Path
+          sys.path.insert(0,'tools/atlas-bus-data')
+          from source_snapshot import load_and_verify
+          from refresh_bus_data import load_and_verify_tnds_snapshot
+          primary=load_and_verify(Path(os.environ['PRIMARY_ROOT']))
+          tnds=load_and_verify_tnds_snapshot(Path(os.environ['TNDS_ROOT']))
+          values={}
+          for label,manifest in (('primary',primary),('tnds',tnds)):
+              producer=manifest.get('producer') or {}
+              lineage={'repository':producer.get('repository'),'runId':str(producer.get('runId') or ''),'commitSha':producer.get('repositoryCommitSha'),'ref':producer.get('ref')}
+              if lineage['repository']!=os.environ['EXPECTED_REPOSITORY'] or not re.fullmatch(r'\d+',lineage['runId']) or not re.fullmatch(r'[0-9a-f]{40}',str(lineage['commitSha'] or '')) or lineage['ref']!=os.environ['EXPECTED_REF']:
+                  raise SystemExit(f'{label} embedded source producer is incomplete or outside the authorized repository/branch: {lineage}')
+              values[label]={'snapshotId':manifest.get('snapshotId'),'producer':lineage}
+          p=values['primary']['producer']; t=values['tnds']['producer']
+          if (p['repository'],p['runId'],p['commitSha'],p['ref'])!=(t['repository'],t['runId'],t['commitSha'],t['ref']):
+              raise SystemExit('Primary and TNDS snapshots do not share one authenticated source producer identity.')
+          summary={'schema':'atlas-sprint14-embedded-source-lineage-v1','artifactEnvelopeProducerRunId':'48523279592','artifactEnvelopeCommitSha':'88deffb3cdfa505f3fdef43e69431789a3cccf9b','rawArtifacts':{'primary':{'id':'16392658481','digest':'sha256:ad55944ef8d5986b869d943dc8eab224125bb61ae9de579f370ea145003ac8cb'},'tnds':{'id':'16397814991','digest':'sha256:52a336f43051f8bdd7b6150f94ca8d597e06159d00b95b7d8eb1119892c69ff7'}},'snapshots':values,'freshNationalAcquisitionCount':0}
+          Path(os.environ['RUNNER_TEMP'],'sprint14-embedded-source-lineage.json').write_text(json.dumps(summary,sort_keys=True,indent=2)+'\n')
+          Path(os.environ['GITHUB_OUTPUT']).write_text('\n'.join([f"run_id={p['runId']}",f"commit_sha={p['commitSha']}",f"ref={p['ref']}"])+'\n',encoding='utf-8')
+          print(json.dumps(summary,sort_keys=True))
       - name: Extract and adjudicate authentic Route 230 and 657 source evidence
         id: extraction
-        if: steps.primary.outcome == 'success' && steps.tnds.outcome == 'success'
+        if: steps.primary.outcome == 'success' && steps.tnds.outcome == 'success' && steps.source_lineage.outcome == 'success'
         continue-on-error: true
         env:
           RAW_ROOT: ${{ runner.temp }}/sprint14-raw
         run: |
           set -euo pipefail
-          python tools/atlas-review/extract_current_route_source_evidence.py --primary-root "$RAW_ROOT/primary" --tnds-root "$RAW_ROOT/tnds" --assessment-date 2026-12-10 --output-dir "$RUNNER_TEMP/sprint14-source-evidence" --repository "$GITHUB_REPOSITORY" --run-id 48523279592 --commit-sha 88deffb3cdfa505f3fdef43e69431789a3cccf9b --ref refs/heads/codex/atlas-auto-updater-au3-c3-20261130
+          python tools/atlas-review/extract_current_route_source_evidence.py --primary-root "$RAW_ROOT/primary" --tnds-root "$RAW_ROOT/tnds" --assessment-date 2026-12-10 --output-dir "$RUNNER_TEMP/sprint14-source-evidence" --repository "$GITHUB_REPOSITORY" --run-id "${{ steps.source_lineage.outputs.run_id }}" --commit-sha "${{ steps.source_lineage.outputs.commit_sha }}" --ref "${{ steps.source_lineage.outputs.ref }}"
           python - <<'PY'
           import json,os
           from pathlib import Path
@@ -506,14 +540,15 @@ jobs:
           IDENTITY: ${{ steps.raw_identity.outcome }}
           PRIMARY: ${{ steps.primary.outcome }}
           TNDS: ${{ steps.tnds.outcome }}
+          LINEAGE: ${{ steps.source_lineage.outcome }}
           EXTRACTION: ${{ steps.extraction.outcome }}
         run: |
           set -euo pipefail
           python - <<'PY'
           import json,os
           from pathlib import Path
-          gates={key:os.environ.get(key,'skipped') for key in ('CAPACITY','IDENTITY','PRIMARY','TNDS','EXTRACTION')}
-          passed=all(gates[key]=='success' for key in ('CAPACITY','IDENTITY','PRIMARY','TNDS','EXTRACTION'))
+          gates={key:os.environ.get(key,'skipped') for key in ('CAPACITY','IDENTITY','PRIMARY','TNDS','LINEAGE','EXTRACTION')}
+          passed=all(gates[key]=='success' for key in ('CAPACITY','IDENTITY','PRIMARY','TNDS','LINEAGE','EXTRACTION'))
           value={'schema':'atlas-sprint14-source-evidence-gates-v1','producerRunId':os.environ['GITHUB_RUN_ID'],'sourceProducerRunId':'48523279592','gates':gates,'passed':passed,'freshNationalAcquisitionCount':0}
           Path(os.environ['RUNNER_TEMP'],'sprint14-source-gates.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n'); print(json.dumps(value,sort_keys=True))
           if not passed: raise SystemExit('Retained authentic source evidence gates failed or were skipped.')
@@ -522,7 +557,11 @@ jobs:
         if: always()
         with:
           name: atlas-sprint14-source-evidence-${{ github.run_id }}
-          path: ${{ runner.temp }}/sprint14-source-evidence
+          path: |
+            ${{ runner.temp }}/sprint14-source-evidence
+            ${{ runner.temp }}/sprint14-source-gates.json
+            ${{ runner.temp }}/sprint14-embedded-source-lineage.json
+            ${{ runner.temp }}/sprint14-source-disk-preflight.txt
           if-no-files-found: warn
           overwrite: false
           retention-days: 90

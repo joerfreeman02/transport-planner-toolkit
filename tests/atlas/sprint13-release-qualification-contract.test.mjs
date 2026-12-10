@@ -7,6 +7,9 @@ const routeEvidence = await readFile(new URL('../../tools/atlas-review/extract_c
 
 assert.match(workflow, /workflow_dispatch:[\s\S]*?authorize_sprint13:[\s\S]*?default:\s*false/);
 assert.match(workflow, /github\.repository == 'joerfreeman02\/transport-planner-toolkit'[\s\S]*?github\.ref == 'refs\/heads\/codex\/atlas-auto-updater-au3-c3-20261130'[\s\S]*?inputs\.authorize_sprint13 == true[\s\S]*?github\.run_attempt == 1/);
+const qualificationJobEnv = workflow.match(/  qualification:\n[\s\S]*?    env:\n([\s\S]*?)    steps:/)?.[1] ?? '';
+assert.ok(qualificationJobEnv, 'qualification job environment block must exist');
+assert.doesNotMatch(qualificationJobEnv, /\$\{\{\s*runner\./, 'the runner context is unavailable in job-level env; use the runner-provided environment variable in steps');
 assert.match(workflow, /atlas-sprint13-attempt-reservation-/);
 assert.match(workflow, /atlas-sprint13-acquisition-reservation-/);
 assert.match(workflow, /attempt_number=\$\(\(count \+ 1\)\)/);

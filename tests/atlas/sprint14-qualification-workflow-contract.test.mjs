@@ -24,6 +24,12 @@ assert.match(workflow, /sprint14-region-capacity\.json/);
 assert.match(workflow, /sprint14-lossless-assessment\.json/);
 assert.match(workflow, /gzip\.compress\(raw,compresslevel=9,mtime=0\)/);
 assert.match(workflow, /if: always\(\) && needs\.preflight\.result == 'success'/);
+const candidateStart = workflow.indexOf('  candidate:\n');
+const candidateEnd = workflow.indexOf('\n  run75:\n', candidateStart);
+const candidateSection = workflow.slice(candidateStart, candidateEnd);
+const candidateJobEnv = candidateSection.match(/    env:\n([\s\S]*?)    steps:/)?.[1] ?? '';
+assert.ok(candidateJobEnv, 'candidate job environment block must exist');
+assert.doesNotMatch(candidateJobEnv, /\$\{\{\s*runner\./, 'runner context is unavailable in job-level env; use runner-provided RUNNER_TEMP');
 for (const job of ['candidate', 'run75', 'source_evidence', 'contracts', 'publication_infrastructure']) {
   const start = workflow.indexOf(`  ${job}:\n`);
   const next = workflow.slice(start + 4).match(/\n  [a-z_]+:\n/);

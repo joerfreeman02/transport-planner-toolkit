@@ -38,6 +38,9 @@ for (const job of ['candidate', 'run75', 'source_evidence', 'contracts', 'public
   assert.match(section, /needs: preflight/);
   assert.match(section, /if: always\(\) && needs\.preflight\.result == 'success'/);
 }
+const contractsStart = workflow.indexOf('  contracts:\n');
+const contractsEnd = workflow.indexOf('\n  publication_infrastructure:\n', contractsStart);
+assert.match(workflow.slice(contractsStart, contractsEnd), /uses: actions\/checkout@v4[\s\S]*?fetch-depth: 0/, 'Python workflow contract tests need full history for parent-commit and origin/main checks');
 assert.doesNotMatch(workflow, /download-source-from-operator|acquire-national-source|build-tfl-ibus-operator-index|--all-service-lines|publish-snapshot|activate-bank|deploy-pages|environment:\s*production/);
 for (const job of ['provisioned-storage-preflight', 'exact-sha-regression', 'pinned-historical-source-integrity']) {
   const start = pushWorkflow.indexOf(`  ${job}:\n`);

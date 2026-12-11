@@ -21,14 +21,19 @@ export async function artifactTreeSha256(root) {
   return sha256(files.join(''));
 }
 
-export function createReleaseIdentity({ applicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest, ibusIndex }) {
+export function createReleaseIdentity({ applicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest = null, ibusIndex = null, ibusStatus = null }) {
   if (!validCommit(applicationSha)) throw new Error('Application commit SHA must be a full 40-character Git SHA.');
   const supportedBuild = (version === '2.0.0-beta.2' && /^ATLAS-2\.0\.0-beta\.2-[0-9]{8}$/.test(String(build)))
     || (version === '2.0.0-beta.1' && build === 'ATLAS-2.0.0-beta.1-20261025');
   if (!supportedBuild) throw new Error('Version/build is outside the known Beta.1 rollback and proposed Beta.2 identities.');
   if (dataSources?.schema !== 'atlas-data-sources-v2') throw new Error('A published atlas-data-sources-v2 configuration is required.');
   if (!dataSources.publicationVersion || !dataStatus || !dataSources.datasets?.bus?.baseUrl || !(dataSources.datasets?.tnds?.activeRoots?.length || dataSources.datasets?.tnds?.roots?.length)) throw new Error('Published Bus, TNDS and data-status identities are incomplete.');
-  if (!busManifest || !tndsManifests?.length || !ibusManifest || !ibusIndex) throw new Error('Bus, TNDS, iBus manifest and iBus index evidence are all required.');
+  if (!busManifest || !tndsManifests?.length) throw new Error('Bus and TNDS manifest evidence are required.');
+  if (Boolean(ibusManifest) !== Boolean(ibusIndex)) throw new Error('Optional iBus identity is contradictory: both manifest and index must be supplied together.');
+  const ibusState = String(ibusStatus?.state ?? (ibusManifest ? 'available' : 'unavailable'));
+  if (!['available', 'unavailable', 'expired', 'unsuitable'].includes(ibusState)) throw new Error(`Optional iBus status is invalid: ${ibusState}.`);
+  if (ibusState === 'available' && (!ibusManifest || !ibusIndex)) throw new Error('Optional iBus is marked available without a complete manifest/index pair.');
+  if (ibusState === 'unavailable' && (ibusManifest || ibusIndex)) throw new Error('Optional iBus is marked unavailable while an identity pair is present.');
   if (dataSources.datasets?.nptg && !nptgManifest) throw new Error('Configured NPTG dataset is missing its manifest evidence.');
   return {
     schema: 'atlas-release-identity-v1',
@@ -41,8 +46,18 @@ export function createReleaseIdentity({ applicationSha, version, build, dataSour
       busManifestSha256: sha256(normaliseJson(busManifest)),
       tndsManifestSha256: tndsManifests.map(manifest => sha256(normaliseJson(manifest))).sort(),
       nptgManifestSha256: nptgManifest ? sha256(normaliseJson(nptgManifest)) : null,
-      ibusManifestSha256: sha256(normaliseJson(ibusManifest)),
-      ibusIndexSha256: sha256(normaliseJson(ibusIndex))
+      ibusManifestSha256: ibusManifest ? sha256(normaliseJson(ibusManifest)) : null,
+      ibusIndexSha256: ibusIndex ? sha256(normaliseJson(ibusIndex)) : null,
+      optionalSources: {
+        tflIbus: {
+          state: ibusState,
+          reason: String(ibusStatus?.reason ?? (ibusState === 'available' ? 'valid enrichment evidence supplied' : 'no usable optional operator enrichment supplied')),
+          validFrom: ibusManifest?.validFrom ?? null,
+          validTo: ibusManifest?.validTo ?? null,
+          manifestSha256: ibusManifest ? sha256(normaliseJson(ibusManifest)) : null,
+          indexSha256: ibusIndex ? sha256(normaliseJson(ibusIndex)) : null
+        }
+      }
     }
   };
 }
@@ -53,14 +68,14 @@ export function assertApplicationPinned(previous, next) {
     if (previous.application?.[key] !== next.application?.[key]) throw new Error(`Data-refresh would replace approved application ${key}.`);
   }
   if (!Object.hasOwn(next.data ?? {}, 'nptgManifestSha256')) throw new Error('Data-refresh publication identity omits its NPTG manifest field.');
-  if (!next.data?.publicationVersion || !next.data?.dataStatusSha256 || !next.data?.dataSourcesSha256 || !next.data?.busManifestSha256 || !next.data?.tndsManifestSha256?.length || !next.data?.ibusManifestSha256 || !next.data?.ibusIndexSha256) throw new Error('Data-refresh publication identity is incomplete.');
+  if (!next.data?.publicationVersion || !next.data?.dataStatusSha256 || !next.data?.dataSourcesSha256 || !next.data?.busManifestSha256 || !next.data?.tndsManifestSha256?.length || !Object.hasOwn(next.data, 'ibusManifestSha256') || !Object.hasOwn(next.data, 'ibusIndexSha256') || !['available', 'unavailable', 'expired', 'unsuitable'].includes(next.data?.optionalSources?.tflIbus?.state)) throw new Error('Data-refresh publication identity is incomplete.');
   return true;
 }
 
 export function assertAppOnlyPreservesData(previous, next) {
   if (previous?.schema !== 'atlas-release-identity-v1' || next?.schema !== 'atlas-release-identity-v1') throw new Error('Release identity schema mismatch.');
-  for (const key of ['publicationVersion', 'currentness', 'dataStatusSha256', 'dataSourcesSha256', 'busManifestSha256', 'nptgManifestSha256', 'ibusManifestSha256', 'ibusIndexSha256']) {
-    if (previous.data?.[key] !== next.data?.[key]) throw new Error(`Application-only release would change approved data ${key}.`);
+  for (const key of ['publicationVersion', 'currentness', 'dataStatusSha256', 'dataSourcesSha256', 'busManifestSha256', 'nptgManifestSha256', 'ibusManifestSha256', 'ibusIndexSha256', 'optionalSources']) {
+    if (JSON.stringify(previous.data?.[key]) !== JSON.stringify(next.data?.[key])) throw new Error(`Application-only release would change approved data ${key}.`);
   }
   if (JSON.stringify(previous.data?.tndsManifestSha256) !== JSON.stringify(next.data?.tndsManifestSha256)) throw new Error('Application-only release would change approved TNDS manifest identities.');
   return true;
@@ -86,9 +101,9 @@ async function copyOverlay(source, target, prefix = '') {
   }
 }
 
-export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoot, expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest, ibusIndex }) {
+export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoot, expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest = null, ibusIndex = null, ibusStatus = null }) {
   if (!validCommit(expectedApplicationSha)) throw new Error('Expected application SHA is required.');
-  const identity = createReleaseIdentity({ applicationSha: expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest, ibusManifest, ibusIndex });
+  const identity = createReleaseIdentity({ applicationSha: expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest, ibusManifest, ibusIndex, ibusStatus });
   await fs.rm(outputRoot, { recursive: true, force: true });
   await fs.mkdir(outputRoot, { recursive: true });
   // Rebuild app code from the exact checkout, while preserving accepted root data/config from the snapshot.
@@ -104,7 +119,7 @@ export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoo
     try { await fs.copyFile(path.join(appRoot, relative), path.join(outputRoot, relative)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   // Carry only the accepted live source configuration and iBus/static freshness records from the snapshot.
-  for (const relative of ['atlas/config/atlas-data-sources.json', 'atlas/config/atlas-data-sources.mjs', 'atlas/data/status', 'atlas/data/tfl-ibus', ...(nptgManifest ? ['atlas/data/nptg'] : [])]) {
+  for (const relative of ['atlas/config/atlas-data-sources.json', 'atlas/config/atlas-data-sources.mjs', 'atlas/data/status', ...(ibusManifest ? ['atlas/data/tfl-ibus'] : []), ...(nptgManifest ? ['atlas/data/nptg'] : [])]) {
     const from = path.join(snapshotRoot, relative);
     try { await fs.access(from); } catch { throw new Error(`Accepted data snapshot is missing ${relative}.`); }
     const to = path.join(outputRoot, relative);
@@ -128,9 +143,13 @@ export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoo
   if (sha256(normaliseJson(actualDataConfig)) !== identity.data.dataSourcesSha256) throw new Error('Assembled artifact data-source configuration differs from the approved snapshot.');
   const configModule = await import(`${pathToFileURL(path.join(outputRoot, 'atlas/config/atlas-data-sources.mjs')).href}?verify=${Date.now()}`);
   if (sha256(normaliseJson(configModule.atlasDataSources)) !== identity.data.dataSourcesSha256) throw new Error('JavaScript and JSON data-source configurations disagree.');
-  const actualIbusManifest = JSON.parse(await fs.readFile(path.join(outputRoot, 'atlas/data/tfl-ibus/manifest.json'), 'utf8'));
-  const actualIbusIndex = JSON.parse(await fs.readFile(path.join(outputRoot, 'atlas/data/tfl-ibus', actualIbusManifest.indexPath), 'utf8'));
-  if (sha256(normaliseJson(actualIbusManifest)) !== identity.data.ibusManifestSha256 || sha256(normaliseJson(actualIbusIndex)) !== identity.data.ibusIndexSha256) throw new Error('Assembled iBus manifest/index differs from the approved snapshot.');
+  if (ibusManifest && ibusIndex) {
+    const actualIbusManifest = JSON.parse(await fs.readFile(path.join(outputRoot, 'atlas/data/tfl-ibus/manifest.json'), 'utf8'));
+    const actualIbusIndex = JSON.parse(await fs.readFile(path.join(outputRoot, 'atlas/data/tfl-ibus', actualIbusManifest.indexPath), 'utf8'));
+    if (sha256(normaliseJson(actualIbusManifest)) !== identity.data.ibusManifestSha256 || sha256(normaliseJson(actualIbusIndex)) !== identity.data.ibusIndexSha256) throw new Error('Assembled iBus manifest/index differs from the approved snapshot.');
+  } else {
+    await fs.rm(path.join(outputRoot, 'atlas/data/tfl-ibus'), { recursive: true, force: true });
+  }
   const actualRelease = JSON.parse(await fs.readFile(path.join(outputRoot, 'atlas/config/atlas-release.json'), 'utf8'));
   if (actualRelease.version !== version || actualRelease.build !== build) throw new Error('Assembled app version/build metadata mismatch.');
   const finalHtml = await fs.readFile(path.join(outputRoot, 'atlas/index.html'), 'utf8');

@@ -53,7 +53,7 @@ try {
   await write('atlas/data/nptg/localities/E00.json', nptgLocalityText);
   await write('atlas/data/tfl-ibus/manifest.json', ibusManifest);
   await write('atlas/data/tfl-ibus/operator-index.json', ibusIndexText);
-  const identity = dataPublicationIdentity({ dataSources: sources, dataStatus: status, busManifestSha256: jsonHash(busManifest), tndsManifestSha256: [jsonHash(tndsManifest)], nptgManifestSha256: jsonHash(nptgManifest), ibusManifestSha256: jsonHash(ibusManifest), ibusIndexSha256: jsonHash(ibusIndex) });
+  const identity = dataPublicationIdentity({ dataSources: sources, dataStatus: status, busManifestSha256: jsonHash(busManifest), tndsManifestSha256: [jsonHash(tndsManifest)], nptgManifestSha256: jsonHash(nptgManifest), ibusManifestSha256: jsonHash(ibusManifest), ibusIndexSha256: jsonHash(ibusIndex), ibusStatus: { state: 'available', reason: 'valid optional iBus enrichment identity supplied' } });
   const approved = jsonHash(identity);
   const args = { snapshotRoot: root, applicationSha: 'd1a478d584dc402df4d6d225a2fa797959f657d5', approvedDataIdentitySha256: approved, now, fetchImpl: async url => ({ ok: url.startsWith('https://data.example/'), status: 200 }) };
   const result = await validateAppOnlyDataSnapshot(args);
@@ -63,6 +63,18 @@ try {
   assert.equal(result.availableReferences, 4);
   await assert.rejects(validateAppOnlyDataSnapshot({ ...args, approvedDataIdentitySha256: '0'.repeat(64) }), /does not match the explicitly approved identity/);
   await assert.rejects(validateAppOnlyDataSnapshot({ ...args, fetchImpl: async () => ({ ok: false, status: 404 }) }), /unavailable/);
+  const ibusRoot = path.join(root, 'atlas/data/tfl-ibus');
+  await fs.rm(ibusRoot, { recursive: true, force: true });
+  const noIbusIdentity = dataPublicationIdentity({ dataSources: sources, dataStatus: status, busManifestSha256: jsonHash(busManifest), tndsManifestSha256: [jsonHash(tndsManifest)], nptgManifestSha256: jsonHash(nptgManifest), ibusStatus: { state: 'unavailable', reason: 'optional iBus enrichment files are not present in the approved data snapshot' } });
+  const noIbus = await validateAppOnlyDataSnapshot({ ...args, approvedDataIdentitySha256: jsonHash(noIbusIdentity) });
+  assert.equal(noIbus.ok, true, 'valid mandatory data remains eligible when optional iBus is absent');
+  assert.equal(noIbus.identity.optionalSources.tflIbus.state, 'unavailable');
+  await fs.mkdir(ibusRoot, { recursive: true });
+  await fs.writeFile(path.join(ibusRoot, 'operator-index.json'), '{}');
+  await assert.rejects(validateAppOnlyDataSnapshot({ ...args, approvedDataIdentitySha256: jsonHash(noIbusIdentity) }), /files are present without their manifest/);
+  await fs.rm(ibusRoot, { recursive: true, force: true });
+  await write('atlas/data/tfl-ibus/manifest.json', ibusManifest);
+  await write('atlas/data/tfl-ibus/operator-index.json', ibusIndexText);
   await write('atlas/data/status/manifest.json', { ...status, diagnosticOnly: true });
   await assert.rejects(validateAppOnlyDataSnapshot(args), /rejects diagnostic-only/);
   await write('atlas/data/status/manifest.json', { ...status, generatedAt: '2026-11-01T00:00:00Z' });

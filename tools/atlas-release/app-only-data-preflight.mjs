@@ -163,10 +163,29 @@ export async function validateAppOnlyDataSnapshot({ snapshotRoot, approvedDataId
   }
 
   const ibusRoot = path.join(root, 'atlas/data/tfl-ibus');
-  const ibus = await verifyIbusFixture(ibusRoot);
-  const ibusExpiry = new Date(ibus.manifest.validTo);
-  const ibusStart = new Date(ibus.manifest.validFrom);
-  if (Number.isNaN(ibusStart.getTime()) || Number.isNaN(ibusExpiry.getTime()) || ibusStart > now || ibusExpiry < now) throw new Error('Production release requires a currently valid iBus manifest/index pair.');
+  let ibus = null;
+  let ibusStatus = { state: 'unavailable', reason: 'optional iBus enrichment files are not present in the approved data snapshot' };
+  let ibusManifestPresent = true;
+  try { await fs.access(path.join(ibusRoot, 'manifest.json')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    ibusManifestPresent = false;
+    try {
+      const remnants = await fs.readdir(ibusRoot);
+      if (remnants.length) throw new Error('Optional iBus files are present without their manifest; refusing to classify a partial source as unavailable.');
+    } catch (directoryError) {
+      if (directoryError.code !== 'ENOENT') throw directoryError;
+    }
+  }
+  if (ibusManifestPresent) {
+    ibus = await verifyIbusFixture(ibusRoot);
+    const ibusExpiry = new Date(ibus.manifest.validTo);
+    const ibusStart = new Date(ibus.manifest.validFrom);
+    if (Number.isNaN(ibusStart.getTime()) || Number.isNaN(ibusExpiry.getTime()) || ibusStart > now) throw new Error('Optional iBus manifest has an invalid or future validity interval.');
+    ibusStatus = ibusExpiry < now
+      ? { state: 'expired', reason: `optional iBus enrichment expired at ${ibus.manifest.validTo}` }
+      : { state: 'available', reason: 'valid optional iBus enrichment identity supplied' };
+  }
 
   const nptgManifestSha256 = jsonHash(nptg);
   const identity = dataPublicationIdentity({
@@ -175,8 +194,9 @@ export async function validateAppOnlyDataSnapshot({ snapshotRoot, approvedDataId
     busManifestSha256: jsonHash(bus),
     tndsManifestSha256: tndsManifests.map(jsonHash),
     nptgManifestSha256,
-    ibusManifestSha256: jsonHash(ibus.manifest),
-    ibusIndexSha256: jsonHash(ibus.index)
+    ibusManifestSha256: ibus ? jsonHash(ibus.manifest) : null,
+    ibusIndexSha256: ibus ? jsonHash(ibus.index) : null,
+    ibusStatus
   });
   const identitySha256 = assertApprovedLiveDataIdentity(identity, approvedDataIdentitySha256);
   const availabilityUrls = [];

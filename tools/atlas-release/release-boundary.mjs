@@ -36,9 +36,12 @@ export function assertReviewedFileScope(files, manifest, expectedBaseSha = BASE_
   return true;
 }
 
-export function dataPublicationIdentity({ dataSources, dataStatus, busManifestSha256, tndsManifestSha256, ibusManifestSha256, ibusIndexSha256, nptgManifestSha256 = null }) {
+export function dataPublicationIdentity({ dataSources, dataStatus, busManifestSha256, tndsManifestSha256, ibusManifestSha256 = null, ibusIndexSha256 = null, ibusStatus = null, nptgManifestSha256 = null }) {
   const jsonHash = value => sha256(Buffer.from(`${JSON.stringify(value, null, 2)}\n`, 'utf8'));
-  if (!dataSources?.publicationVersion || !dataStatus || !busManifestSha256 || !tndsManifestSha256?.length || !ibusManifestSha256 || !ibusIndexSha256) throw new Error('Approved live-data identity is incomplete.');
+  if (!dataSources?.publicationVersion || !dataStatus || !busManifestSha256 || !tndsManifestSha256?.length) throw new Error('Approved live-data identity is incomplete.');
+  if (Boolean(ibusManifestSha256) !== Boolean(ibusIndexSha256)) throw new Error('Optional iBus identity is contradictory: manifest and index hashes must be supplied together.');
+  const state = String(ibusStatus?.state ?? (ibusManifestSha256 ? 'available' : 'unavailable'));
+  if (!['available', 'unavailable', 'expired', 'unsuitable'].includes(state) || (state === 'available' && !ibusManifestSha256) || (state === 'unavailable' && ibusManifestSha256)) throw new Error('Optional iBus status does not match its supplied source identity.');
   if (dataSources.datasets?.nptg && !nptgManifestSha256) throw new Error('Configured NPTG dataset is missing its manifest identity.');
   return {
     publicationVersion: dataSources.publicationVersion,
@@ -49,7 +52,8 @@ export function dataPublicationIdentity({ dataSources, dataStatus, busManifestSh
     tndsManifestSha256: [...tndsManifestSha256].sort(),
     nptgManifestSha256: nptgManifestSha256 ?? null,
     ibusManifestSha256,
-    ibusIndexSha256
+    ibusIndexSha256,
+    optionalSources: { tflIbus: { state, reason: String(ibusStatus?.reason ?? (state === 'available' ? 'valid enrichment evidence supplied' : 'no usable optional operator enrichment supplied')) } }
   };
 }
 

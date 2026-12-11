@@ -56,6 +56,12 @@ try {
   assert.throws(() => assertApplicationPinned(appPatchedIdentity, { ...refreshedIdentity, data: Object.fromEntries(Object.entries(refreshedIdentity.data).filter(([key]) => key !== 'nptgManifestSha256')) }), /omits its NPTG manifest field/);
   assert.throws(() => createReleaseIdentity({ ...args, applicationSha: 'not-a-sha' }), /full 40-character/);
   assert.throws(() => createReleaseIdentity({ ...args, applicationSha: args.expectedApplicationSha, dataSources: { ...sources, publicationVersion: null } }), /identities are incomplete/);
+  await fs.rm(path.join(snapshot, 'atlas/data/tfl-ibus'), { recursive: true, force: true });
+  const noIbusOutput = path.join(temp, 'no-ibus-output');
+  const noIbusIdentity = await assembleAppOnlyArtifact({ ...args, outputRoot: noIbusOutput, ibusManifest: null, ibusIndex: null, ibusStatus: { state: 'unavailable', reason: 'optional iBus was not included' } });
+  assert.equal(noIbusIdentity.data.optionalSources.tflIbus.state, 'unavailable');
+  await assert.rejects(fs.access(path.join(noIbusOutput, 'atlas/data/tfl-ibus')));
+  assertAppOnlyPreservesData(noIbusIdentity, structuredClone(noIbusIdentity));
   console.log('Application/data release artifact contract passed (isolated fixture dry run).');
 } finally {
   await fs.rm(temp, { recursive: true, force: true });

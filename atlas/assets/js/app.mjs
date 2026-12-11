@@ -4,6 +4,8 @@ import { isGreaterLondonPoint } from '../../../src/atlas/domain/geography.mjs';
 import { createJsonCache } from '../../../src/atlas/infrastructure/cache.mjs';
 import { createAtlasDataSourceResolver } from '../../../src/atlas/infrastructure/atlas-data-sources.mjs';
 import { atlasDataSources } from '../../../atlas/config/atlas-data-sources.mjs';
+import { atlasRuntimeDataEndpoint } from '../../../atlas/config/atlas-runtime-data-endpoint.mjs';
+import { loadRuntimeDataSources } from '../../../src/atlas/infrastructure/runtime-data-configuration.mjs';
 import { createAtlasReferenceData } from '../../../src/atlas/reference-data/atlas-reference-data.mjs';
 import { createNominatimGeocodingAdapter } from '../../../src/atlas/adapters/nominatim-geocoding-adapter.mjs';
 import { createTflBusStopAdapter } from '../../../src/atlas/adapters/tfl-bus-stop-adapter.mjs';
@@ -46,6 +48,30 @@ if (optionalIbusPreview) {
     information.hidden = false;
   }
 }
+const runtimePublishedApplication = window.location.hostname === 'joerfreeman02.github.io'
+  && window.location.pathname.startsWith('/transport-planner-toolkit/atlas/') && !isV2Review;
+let runtimeDataPublication = null;
+let runtimeDataError = null;
+if (runtimePublishedApplication) {
+  try {
+    runtimeDataPublication = await loadRuntimeDataSources({ endpoint: atlasRuntimeDataEndpoint.endpoint,
+      locationOrigin: window.location.origin, trustedDataPathPrefixes: atlasRuntimeDataEndpoint.trustedDataPathPrefixes,
+      applicationVersion: atlasRuntimeDataEndpoint.applicationVersion });
+  } catch (error) {
+    runtimeDataError = error;
+    console.error('ATLAS could not verify its active national data publication.', error);
+  }
+}
+const configuredAtlasDataSources = runtimeDataPublication?.config ?? atlasDataSources;
+const runtimeIbusState = runtimeDataPublication?.status?.optionalSources?.tflIbus?.state ?? 'unavailable';
+const optionalIbusUnavailable = runtimePublishedApplication && runtimeIbusState !== 'available';
+if (optionalIbusUnavailable) {
+  const information = document.getElementById('optionalIbusInformation');
+  if (information) {
+    information.textContent = 'Supplementary TfL iBus operator information is unavailable. Operator names are provided where confirmed by available sources.';
+    information.hidden = false;
+  }
+}
 if (isLoopbackReview && declaredTestBuild) {
   const identity = document.getElementById('reviewCandidateIdentity');
   if (identity) {
@@ -65,15 +91,15 @@ const tflRequestScheduler = createTflRequestScheduler({ onEvent: event => taskSt
 const tfl = createTflBusStopAdapter({ cache, requestScheduler: tflRequestScheduler });
 const v2DataBaseUrl = isV2Review ? `${window.location.origin}/__atlas-review/v2-data/` : null;
 const atlasData = createAtlasDataSourceResolver(isV2Review ? {
-  ...atlasDataSources,
+  ...configuredAtlasDataSources,
   datasets: {
-    ...atlasDataSources.datasets,
-    bus: { ...atlasDataSources.datasets.bus, baseUrl: `${v2DataBaseUrl}bus/` },
-    tnds: { ...atlasDataSources.datasets.tnds, baseUrl: `${v2DataBaseUrl}bus-tnds/` },
-    ...(atlasDataSources.datasets.nptg?.baseUrl ? { nptg: { ...atlasDataSources.datasets.nptg, baseUrl: `${v2DataBaseUrl}nptg/` } } : {})
+    ...configuredAtlasDataSources.datasets,
+    bus: { ...configuredAtlasDataSources.datasets.bus, baseUrl: `${v2DataBaseUrl}bus/` },
+    tnds: { ...configuredAtlasDataSources.datasets.tnds, baseUrl: `${v2DataBaseUrl}bus-tnds/` },
+    ...(configuredAtlasDataSources.datasets.nptg?.baseUrl ? { nptg: { ...configuredAtlasDataSources.datasets.nptg, baseUrl: `${v2DataBaseUrl}nptg/` } } : {})
   }
-} : atlasDataSources);
-const nptgConfigured = Boolean(atlasDataSources.datasets.nptg?.baseUrl);
+} : configuredAtlasDataSources);
+const nptgConfigured = Boolean(configuredAtlasDataSources.datasets.nptg?.baseUrl);
 const preparedBusData = createPreparedBusDataAdapter({
   baseUrl: atlasData.baseUrl('bus'),
   tndsBaseUrl: atlasData.baseUrl('tnds'),
@@ -84,14 +110,16 @@ const preparedBusData = createPreparedBusDataAdapter({
 });
 const referenceData = createAtlasReferenceData({ adapter: preparedBusData });
 const tflTimetable = createTflBusTimetableAdapter({ cache, requestScheduler: tflRequestScheduler });
-const tflIbusOperatorAdapter = optionalIbusPreview ? null : createTflIbusOperatorAdapter({
+const tflIbusOperatorAdapter = optionalIbusPreview || (runtimePublishedApplication && runtimeIbusState !== 'available') ? null : createTflIbusOperatorAdapter({
   fetchImpl: globalThis.fetch,
-  manifestUrl: new URL('../../data/tfl-ibus/manifest.json', import.meta.url).toString()
+  manifestUrl: runtimePublishedApplication && configuredAtlasDataSources.datasets.tflIbus?.baseUrl
+    ? atlasData.fileUrl('tflIbus', configuredAtlasDataSources.datasets.tflIbus.manifest || 'manifest.json')
+    : new URL('../../data/tfl-ibus/manifest.json', import.meta.url).toString()
 });
 const authoritativeTimetable = createAuthoritativeBusTimetableAdapter({
   tflAdapter: tflTimetable,
   tflIbusOperatorAdapter,
-  tflIbusProfile: optionalIbusPreview ? 'optional-preview' : 'required',
+  tflIbusProfile: optionalIbusPreview || optionalIbusUnavailable ? 'optional-preview' : 'required',
   nationalAdapter: preparedBusData,
   londonSupplementAdapter: preparedBusData
 });
@@ -140,9 +168,14 @@ function selectedResult() {
 async function refreshDataStatus() {
   const message = $('dataStatusMessage');
   try {
-    const response = await fetch(isV2Review ? `${v2DataBaseUrl}status/manifest.json` : 'data/status/manifest.json', { cache: 'no-store' });
-    if (!response.ok) throw new Error('status unavailable');
-    const status = await response.json();
+    if (runtimeDataError) throw runtimeDataError;
+    let status;
+    if (runtimePublishedApplication) status = runtimeDataPublication.status;
+    else {
+      const response = await fetch(isV2Review ? `${v2DataBaseUrl}status/manifest.json` : 'data/status/manifest.json', { cache: 'no-store' });
+      if (!response.ok) throw new Error('status unavailable');
+      status = await response.json();
+    }
     $('preparedDataDate').textContent = formatTime(status.successfulRefreshAt);
     const sourceMessage = (outcome, noun = 'data') => ({ UPDATED: `Updated successfully — new ${noun} detected`, CHECKED_NO_CHANGE: 'Checked successfully — no changes detected', FAILED: 'Refresh failed — last validated data remains in use', LIVE: 'Live source — checked when a London assessment is run' }[outcome] || 'Status not supplied');
     $('naptanDataState').textContent = sourceMessage(status.sources?.naptan?.outcome, 'stop data');
@@ -1198,6 +1231,10 @@ function confirmAssessmentPoint() {
 }
 
 async function loadStops(forceRefresh, mode = lastAssessmentMode, { skipScope = false, discoveryOverride = null } = {}) {
+  if (runtimeDataError) {
+    setCallout($('stopStatus'), `Assessment is unavailable because ATLAS could not verify the active national data publication: ${runtimeDataError.message}`, 'error');
+    return;
+  }
   activateWorkflowStage(4);
   lastAssessmentMode = mode === 'nearest' ? 'nearest' : 'full';
   if (!skipScope || lastAssessmentMode !== 'full') {

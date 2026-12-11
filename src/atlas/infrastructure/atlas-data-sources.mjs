@@ -19,7 +19,7 @@ function datasetConfig(config, key) {
 }
 
 export function createAtlasDataSourceResolver(config = atlasDataSources) {
-  const keys = ['bus', 'tnds', ...(config?.datasets?.nptg?.baseUrl ? ['nptg'] : [])];
+  const keys = ['bus', 'tnds', ...(config?.datasets?.nptg?.baseUrl ? ['nptg'] : []), ...(config?.datasets?.tflIbus?.baseUrl ? ['tflIbus'] : [])];
   const datasets = new Map(keys.map(key => [key, datasetConfig(config, key)]));
   function getDataset(key) {
     const dataset = datasets.get(key);
@@ -31,11 +31,15 @@ export function createAtlasDataSourceResolver(config = atlasDataSources) {
     const dataset = getDataset(key);
     const path = normaliseRelativePath(relativePath);
     const exact = dataset.pathMap?.[path];
-    if (exact) return new URL(path, normaliseBaseUrl(exact)).toString();
+    if (exact) return pinPublication(new URL(path, normaliseBaseUrl(exact))).toString();
     const root = [...(dataset.pathRoots ?? [])]
       .filter(item => item?.prefix && item?.baseUrl && path.startsWith(String(item.prefix)))
       .sort((left, right) => String(right.prefix).length - String(left.prefix).length)[0];
-    return new URL(path, normaliseBaseUrl(root?.baseUrl ?? dataset.baseUrl)).toString();
+    return pinPublication(new URL(path, normaliseBaseUrl(root?.baseUrl ?? dataset.baseUrl))).toString();
+  }
+  function pinPublication(url) {
+    if (config?.runtimePinnedRequests && config.publicationVersion) url.searchParams.set('_atlas_data', String(config.publicationVersion));
+    return url;
   }
   return Object.freeze({
     baseUrl,

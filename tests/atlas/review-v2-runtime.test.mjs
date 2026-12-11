@@ -27,7 +27,7 @@ try {
   assert.match(defaultConfig, /"nptg": null/);
   const app = await readFile(new URL('../../atlas/assets/js/app.mjs', import.meta.url), 'utf8');
   assert.match(app, /searchParams\.get\('review'\) === 'v2'/);
-  assert.match(app, /tnds: \{ \.\.\.atlasDataSources\.datasets\.tnds, baseUrl: `\$\{v2DataBaseUrl\}bus-tnds\/` \}/, 'review mode restores supplementary TNDS from the frozen v2 candidate');
+  assert.match(app, /tnds: \{ \.\.\.configuredAtlasDataSources\.datasets\.tnds, baseUrl: `\$\{v2DataBaseUrl\}bus-tnds\/` \}/, 'review mode restores supplementary TNDS from the frozen v2 candidate');
   assert.match(app, /tndsBaseUrl: atlasData\.baseUrl\('tnds'\)/, 'review mode must not disable candidate TNDS');
   assert.match(app, /querySelectorAll\('body \[data-atlas-test-build\]'\)/, 'Build identity updates must not include the body metadata marker.');
   const requiredAssets = [

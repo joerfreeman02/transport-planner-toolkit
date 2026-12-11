@@ -160,28 +160,37 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
         raise ValueError("NPTG independent manifest has missing or extra locality shard descriptors.")
     source_record(sources, "nptg")
 
-    ibus = read_json(ibus_path)
-    index_path = data / "tfl-ibus" / str(ibus.get("indexPath", ""))
-    if ibus.get("schema") != "tfl-ibus-operator-index-manifest-v1" or not index_path.is_file():
-        raise ValueError("Candidate has no complete date-valid official iBus index.")
-    if digest(index_path) != ibus.get("indexSha256"):
-        raise ValueError("Candidate iBus index SHA-256 does not match its manifest.")
-    index = read_json(index_path)
-    if (index.get("schema") != "tfl-ibus-operator-index-v1"
-            or index.get("baseVersion") != ibus.get("baseVersion") or index.get("validFrom") != ibus.get("validFrom")
-            or index.get("validTo") != ibus.get("validTo")
-            or index.get("source", {}).get("serviceLineSelection", {}).get("selectionMode") != "all-official-Service_Line_No"
-            or not index.get("serviceLines") or not index.get("patterns")
-            or index.get("source", {}).get("scheduleArchiveCount", 0) < 1
-            or any(not isinstance(pattern.get("orderedStopPointIds"), list)
-                   or not pattern["orderedStopPointIds"]
-                   or any(not isinstance(stop_id, str) or not stop_id for stop_id in pattern["orderedStopPointIds"])
-                   for pattern in index.get("patterns", []))):
-        raise ValueError("Candidate iBus coverage, validity or mapping-completeness evidence is incomplete.")
-    assessment_date = dt.date.fromisoformat(index.get("assessmentDate", ""))
-    valid_from, valid_to = dt.datetime.fromisoformat(ibus["validFrom"]), dt.datetime.fromisoformat(ibus["validTo"])
-    if not (valid_from.date() <= assessment_date < valid_to.date()):
-        raise ValueError("Candidate iBus index is outside its official Base_Version validity window.")
+    ibus_state = {"state": "unavailable", "reason": "optional iBus enrichment files are absent"}
+    ibus_hash = None
+    ibus_dir = data / "tfl-ibus"
+    if ibus_dir.exists() and not ibus_path.exists() and any(item.is_file() for item in ibus_dir.rglob("*")):
+        raise ValueError("Optional iBus directory contains source files without its identity manifest.")
+    if ibus_path.exists():
+        ibus = read_json(ibus_path)
+        index_path = data / "tfl-ibus" / str(ibus.get("indexPath", ""))
+        if ibus.get("schema") != "tfl-ibus-operator-index-manifest-v1" or not index_path.is_file():
+            raise ValueError("Optional iBus manifest is present but its operator index is missing or malformed.")
+        if digest(index_path) != ibus.get("indexSha256"):
+            raise ValueError("Optional iBus index SHA-256 does not match its manifest.")
+        index = read_json(index_path)
+        if (index.get("schema") != "tfl-ibus-operator-index-v1"
+                or index.get("baseVersion") != ibus.get("baseVersion") or index.get("validFrom") != ibus.get("validFrom")
+                or index.get("validTo") != ibus.get("validTo")
+                or index.get("source", {}).get("serviceLineSelection", {}).get("selectionMode") != "all-official-Service_Line_No"
+                or not index.get("serviceLines") or not index.get("patterns")
+                or index.get("source", {}).get("scheduleArchiveCount", 0) < 1
+                or any(not isinstance(pattern.get("orderedStopPointIds"), list)
+                       or not pattern["orderedStopPointIds"]
+                       or any(not isinstance(stop_id, str) or not stop_id for stop_id in pattern["orderedStopPointIds"])
+                       for pattern in index.get("patterns", []))):
+            raise ValueError("Optional iBus identity is corrupt or its mapping-completeness evidence is contradictory.")
+        assessment_date = dt.date.fromisoformat(index.get("assessmentDate", ""))
+        valid_from, valid_to = dt.datetime.fromisoformat(ibus["validFrom"]), dt.datetime.fromisoformat(ibus["validTo"])
+        if valid_from.date() > assessment_date:
+            raise ValueError("Optional iBus manifest has a contradictory future validity interval.")
+        ibus_state = ({"state": "expired", "reason": f"optional iBus enrichment expired at {ibus['validTo']}"}
+                      if assessment_date >= valid_to.date() else {"state": "available", "reason": "valid optional iBus identity supplied"})
+        ibus_hash = digest(ibus_path)
 
     proposed = capacity.get("proposedPublication", {})
     roots = proposed.get("roots", [])
@@ -195,8 +204,8 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             or capacity.get("tnds", {}).get("projectedBlueGreenFitsSafeLimit") is not True
             or not isinstance(capacity.get("nptg", {}).get("fileCount"), int) or capacity["nptg"]["fileCount"] < 1
             or capacity.get("combinedBusAndNptg", {}).get("fitsSafeLimit") is not True
-            or not isinstance(capacity.get("tflIbus", {}).get("fileCount"), int) or capacity["tflIbus"]["fileCount"] < 1
-            or capacity.get("tflIbus", {}).get("fitsSafeLimit") is not True
+            or (ibus_state["state"] == "available" and (not isinstance(capacity.get("tflIbus", {}).get("fileCount"), int)
+                or capacity["tflIbus"]["fileCount"] < 1 or capacity.get("tflIbus", {}).get("fitsSafeLimit") is not True))
             or proposed.get("bankRootCount") != 5
             or proposed.get("allRootsFitSafeLimit") is not True
             or len(roots) != 5 or len(root_ids) != 5 or len(set(root_ids)) != 5
@@ -204,7 +213,7 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             or not isinstance(maximum_file_bytes, int) or maximum_file_bytes < 1
             or not isinstance(git_blob_limit_bytes, int) or git_blob_limit_bytes <= 0
             or maximum_file_bytes > git_blob_limit_bytes):
-        raise ValueError("Candidate capacity evidence does not prove Bus, complete TNDS, NPTG, complete iBus, individual-file, blue/green, and five-root safe fit.")
+        raise ValueError("Candidate capacity evidence does not prove Bus, complete TNDS, NPTG, available optional-iBus, individual-file, blue/green, and five-root safe fit.")
 
     evidence = {
         "schema": "atlas-planner-eligibility-evidence-v2", "state": "passed",
@@ -217,7 +226,8 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             "deterministicAtlasSuite": {"state": "passed", "githubEvidenceSha256": digest(run_evidence_path), "testLogSha256": run_evidence["testLogSha256"]},
             "boundedPublicationCapacity": {"state": "passed", "reportSha256": digest(measurement)},
             "mandatorySourceCoverageAndValidity": {"state": "passed", "busRegions": sorted(actual_bods), "tndsRegions": sorted(TNDS_REGIONS),
-                                                    "nptgManifestSha256": digest(nptg_path), "ibusManifestSha256": digest(ibus_path)},
+                                                    "nptgManifestSha256": digest(nptg_path)},
+            "optionalEnrichment": {"tflIbus": {**ibus_state, "manifestSha256": ibus_hash}},
         },
     }
     status["successfulRefreshAt"] = generated_at

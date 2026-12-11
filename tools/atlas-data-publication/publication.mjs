@@ -97,7 +97,7 @@ export function buildAtlasDataSources({ publicationVersion, generatedAt, busSite
   const resolvedBusUrl = busBaseUrl ?? (busSiteUrl ? slotUrl(busSiteUrl, busSlot) : null);
   const resolvedTndsUrl = tndsBaseUrl ?? roots[0]?.baseUrl ?? (tndsSiteUrl ? snapshotUrl(tndsSiteUrl) : null);
   const bus = { baseUrl: resolvedBusUrl ? normaliseBaseUrl(resolvedBusUrl) : null, slot: busSlot ?? null, manifest: 'manifest.json', publicationManifest: 'publication-manifest.json', pathRoots: [], pathMap: {} };
-  const tnds = { baseUrl: resolvedTndsUrl ? normaliseBaseUrl(resolvedTndsUrl) : null, slot: tndsSlot ?? null, activeBank: activeBankId, activeRoots: roots, rollbackBank, banks: tndsBanks, manifest: 'manifest.json', publicationManifest: 'publication-manifest.json', pathRoots: tndsPathRoots, pathMap: tndsPathMap, roots };
+  const tnds = { baseUrl: resolvedTndsUrl ? normaliseBaseUrl(resolvedTndsUrl) : null, slot: tndsSlot ?? null, activeBank: activeBankId, allocationMode: 'service-shard-balanced-v1', activeRoots: roots, rollbackBank, banks: tndsBanks.map(bank => ({ ...bank, allocationMode: bank.allocationMode ?? 'service-shard-balanced-v1' })), manifest: 'manifest.json', publicationManifest: 'publication-manifest.json', pathRoots: tndsPathRoots, pathMap: tndsPathMap, roots };
   return { schema: 'atlas-data-sources-v2', publicationVersion, generatedAt, rollbackPublication, datasets: { bus, tnds, nptg: nptgDataset } };
 }
 

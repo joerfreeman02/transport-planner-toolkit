@@ -39,6 +39,22 @@ const optionalIbusPreview = isLoopbackReview
   && new URLSearchParams(window.location.search).get('ibus-preview') === 'optional'
   && document.body.dataset.atlasIbusProfile === 'optional-preview';
 document.body.dataset.atlasIbusRuntimeProfile = optionalIbusPreview ? 'intentionally-omitted-preview' : 'required';
+if (optionalIbusPreview) {
+  const information = document.getElementById('optionalIbusInformation');
+  if (information) {
+    information.textContent = 'Supplementary TfL iBus operator information is unavailable. Operator names are provided where confirmed by available sources.';
+    information.hidden = false;
+  }
+}
+if (isLoopbackReview && declaredTestBuild) {
+  const identity = document.getElementById('reviewCandidateIdentity');
+  if (identity) {
+    const sha = document.body.dataset.atlasCandidateSha || 'unavailable';
+    const dirty = document.body.dataset.atlasWorktreeDirty;
+    identity.textContent = `Review candidate source: ${sha} · worktree ${dirty === 'true' ? 'contains local changes' : dirty === 'false' ? 'clean' : 'state unavailable'}.`;
+    identity.hidden = false;
+  }
+}
 document.querySelectorAll('body [data-atlas-test-build]').forEach(element => {
   element.textContent = declaredTestBuild ? `Development/Test build · ${declaredTestBuild}` : 'Development/Test build · not declared';
 });

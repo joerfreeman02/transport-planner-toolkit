@@ -772,16 +772,13 @@ export function createAuthoritativeBusTimetableAdapter({ tflAdapter, nationalAda
         const operator = text(service.operator);
         const hasNamedOperator = Boolean(operator) && !/^operator (?:unresolved|not supplied)/i.test(operator);
         if (hasNamedOperator) continue;
-        const qualification = 'Operator attribution is unresolved for this TfL service because iBus operator enrichment is intentionally omitted in this non-production preview; no operator has been inferred.';
         composed[index] = {
           ...service,
-          source: { ...(service.source ?? {}), operatorProvenance: Object.freeze({ provider: 'TfL iBus Static Data', tier: 'intentionally-omitted', state: 'deliberate-preview-omission' }) },
-          sourceWarnings: Object.freeze([...new Set([...(service.sourceWarnings ?? []), qualification])])
+          source: { ...(service.source ?? {}), operatorProvenance: Object.freeze({ provider: 'TfL iBus Static Data', tier: 'intentionally-omitted', state: 'deliberate-preview-omission' }) }
         };
       }
     }
     const tflIbusState = tflIbusOperatorAdapter?.resolveOperator ? 'configured' : tflIbusProfile === 'optional-preview' ? 'intentionally-omitted' : 'not-configured';
-    if (tflIbusProfile === 'optional-preview' && tflIbusState === 'intentionally-omitted') warnings.push('TfL iBus operator enrichment was intentionally omitted in this non-production preview. Timetable evidence remains TfL-primary; operator attribution may remain unresolved where no other authoritative source identifies an operator. Review this qualification before formal use.');
     const routeMetadataRequests = routeMetadata && routeMetadata.cache?.status !== 'hit' ? 1 : 0;
     const provenance = {
       source: insideLondon ? 'TfL scheduled timetable authority; BODS/TNDS controlled supplementary evidence' : 'TfL StopPoint authority with national BODS/TNDS evidence',

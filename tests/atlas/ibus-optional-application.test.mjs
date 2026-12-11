@@ -40,8 +40,9 @@ assert.equal(result.serviceSummaries[0].routeNumber, '313');
 assert.deepEqual(result.serviceSummaries[0].departuresByDay.monday, [420, 450, 480]);
 assert.deepEqual(result.serviceSummaries[0].calendarEvidence[0].daysOfWeek, ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']);
 assert.equal(result.serviceSummaries[0].operator, 'Operator not supplied in the timetable');
-assert.ok(result.reviewItems.some(item => item.route === '313' && /iBus operator enrichment is intentionally omitted/.test(item.message)));
-assert.ok(result.warnings.some(message => /intentionally omitted in this non-production preview/.test(message)));
+assert.equal(result.reviewItems.some(item => /iBus operator enrichment/i.test(item.message)), false, 'optional operator enrichment alone must not create a review gate');
+assert.equal(result.warnings.some(message => /intentionally omitted in this non-production preview/i.test(message)), false, 'optional operator enrichment alone must not create an assessment-wide warning');
+assert.equal(result.provenance.timetables.tflIbusSourceState, 'intentionally-omitted', 'technical provenance remains available');
 const bodsOperator = { servicesForStops: async () => ({ ok: true, data: [{
   id: 'bods:313:operator-control', routeNumber: '313', operator: 'Independent Bus Operator', direction: 'outbound',
   stopSchedules: { '490001063D': week }, source: { provider: 'BODS' }, timetableSource: 'BODS'
@@ -59,6 +60,8 @@ const wordTables = buildBusWordTables(result);
 const wordText = wordTables.flatMap(table => table.rows ?? []).map(row => Array.isArray(row) ? row.join(' ') : String(row?.text ?? '')).join(' ');
 assert.match(wordText, /Dame Alice Owen/);
 assert.match(wordText, /Operator not supplied/);
+assert.match(wordText, /Supplementary TfL iBus operator information is unavailable/);
+assert.match(wordText, /intentionally omitted from this non-production review preview/);
 const extent = buildAssessmentMapExtent({ site: { latitude: 51.633, longitude: 0.0 }, stops: [stop], radiusMetres: 700 });
 assert.equal(extent.length, 2);
 const a3 = buildAssessmentMapPdf(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), 1200, 800);

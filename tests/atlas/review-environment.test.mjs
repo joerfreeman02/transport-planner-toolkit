@@ -25,7 +25,7 @@ try {
     ? /^http:\/\/127\.0\.0\.1:\d+\/atlas\/\?review=v2#modules$/
     : /^http:\/\/127\.0\.0\.1:\d+\/atlas\/#modules$/);
   assert.equal(existsSync(stateFile), true);
-  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).version, '2.0.0-beta.1');
+  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).version, '2.0.0-beta.2');
   pass('starts on an available loopback address');
 
   const atlas = await fetch(review.url);
@@ -41,10 +41,12 @@ try {
   assert.match(identity.applicationCodeSha256, /^[0-9a-f]{64}$/i);
   assert.ok(identity.applicationCodeFileCount > 0);
   assert.ok(atlasHtml.includes(`data-atlas-test-build="${identity.buildMarker}"`), 'The rendered review marker must identify the exact application-code fingerprint, including a dirty worktree.');
+  assert.ok(atlasHtml.includes(`data-atlas-candidate-sha="${identity.gitRevision}"`), 'The review page exposes the candidate source revision.');
+  assert.ok(atlasHtml.includes('data-atlas-worktree-dirty='), 'The review page exposes whether local changes are present.');
   assert.equal((await (await fetch(new URL('/__atlas-review/status', review.url))).json()).applicationCodeSha256, identity.applicationCodeSha256);
   assert.match(atlasHtml, /ATLAS — Transport and Location Assessment/);
-  assert.match(atlasHtml, /2\.0\.0-beta\.1/);
-  assert.match(atlasHtml, /ATLAS-2\.0\.0-beta\.1-20261025/);
+  assert.match(atlasHtml, /2\.0\.0-beta\.2/);
+  assert.match(atlasHtml, /ATLAS-2\.0\.0-beta\.2-20261211/);
   const headerStart = atlasHtml.indexOf('<header');
   const headerEnd = atlasHtml.indexOf('</header>', headerStart);
   assert.notEqual(headerStart, -1);

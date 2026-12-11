@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const APP_ID = 'eas-atlas-review-v1';
-const APP_VERSION = '2.0.0-beta.1';
+const APP_VERSION = '2.0.0-beta.2';
 const UPDATE_BUS_DATA_PATH = path.join('tools', 'atlas-bus-data', 'UPDATE ATLAS BUS DATA.bat');
 const STATUS_PATH = '/__atlas-review/status';
 const IDENTITY_PATH = '/__atlas-review/identity';
@@ -332,7 +332,7 @@ function createRequestHandler({ rootDir, rootId, v2DataRoot = null, v2RootId = n
     const injectedHtml = testBuildMarker
       ? (await readFile(resolved.file, 'utf8')).replace(
           /<body\b[^>]*>/i,
-          tag => `${tag.slice(0, -1)} data-atlas-test-build="${testBuildMarker}" data-atlas-ibus-profile="${identity.tflIbusProfile}">`,
+          tag => `${tag.slice(0, -1)} data-atlas-test-build="${testBuildMarker}" data-atlas-candidate-sha="${identity.gitRevision ?? ''}" data-atlas-worktree-dirty="${identity.worktreeDirty === null ? 'unknown' : identity.worktreeDirty ? 'true' : 'false'}" data-atlas-ibus-profile="${identity.tflIbusProfile}">`,
         )
       : null;
     const contentLength = injectedHtml === null ? resolved.size : Buffer.byteLength(injectedHtml);

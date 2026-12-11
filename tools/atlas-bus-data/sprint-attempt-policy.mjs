@@ -2,13 +2,14 @@ function reject(message) {
   throw new Error(message);
 }
 
-export function evaluateSprintAttempt({ authorizeSprint14, authorizeSprint15, runAttempt, reservedAttempts }) {
+export function evaluateSprintAttempt({ authorizeSprint14, authorizeSprint15, authorizeSprint16, runAttempt, reservedAttempts }) {
   const sprint14 = authorizeSprint14 === true;
   const sprint15 = authorizeSprint15 === true;
-  if (sprint14 === sprint15) reject('Exactly one Sprint 14 or Sprint 15 authorization must be true.');
+  const sprint16 = authorizeSprint16 === true;
+  if ([sprint14, sprint15, sprint16].filter(Boolean).length !== 1) reject('Exactly one Sprint 14, Sprint 15 or Sprint 16 authorization must be true.');
   if (Number(runAttempt) !== 1) reject('Hosted qualification reruns are not authorized.');
-  const sprint = sprint15 ? 'sprint15' : 'sprint14';
-  const maximumHostedAttempts = sprint15 ? 1 : 2;
+  const sprint = sprint16 ? 'sprint16' : sprint15 ? 'sprint15' : 'sprint14';
+  const maximumHostedAttempts = sprint14 ? 2 : 1;
   const alreadyReserved = Number(reservedAttempts);
   if (!Number.isInteger(alreadyReserved) || alreadyReserved < 0) reject('Hosted attempt reservation count must be a non-negative integer.');
   if (alreadyReserved >= maximumHostedAttempts) reject(`All ${maximumHostedAttempts} ${sprint} hosted attempt(s) are already reserved.`);
@@ -23,11 +24,12 @@ export function evaluateSprintAttempt({ authorizeSprint14, authorizeSprint15, ru
 }
 
 if (process.argv[1]?.endsWith('sprint-attempt-policy.mjs')) {
-  const [, , auth14, auth15, runAttempt, reservedAttempts] = process.argv;
+  const [, , auth14, auth15, auth16, runAttempt, reservedAttempts] = process.argv;
   try {
     const decision = evaluateSprintAttempt({
       authorizeSprint14: auth14 === 'true',
       authorizeSprint15: auth15 === 'true',
+      authorizeSprint16: auth16 === 'true',
       runAttempt,
       reservedAttempts,
     });

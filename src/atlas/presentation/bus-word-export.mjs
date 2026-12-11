@@ -150,7 +150,7 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
       else if (plannerFacingServiceNote(service.routeGroupNote)) serviceRows.push(noteRow(`Service note: ${plannerFacingServiceNote(service.routeGroupNote)}`));
     }
   });
-  return [
+  const tables = [
     {
       caption: 'Table 3.2 - Bus Stop Summary',
       headers: [...(includeMap ? ['Map reference'] : []), 'Stop name', 'Direction', 'Walking distance / time', 'Cycling distance / time', 'Routes recorded or matched at stop'],
@@ -167,6 +167,21 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
       widths: hasPlannerSummary ? [6, 12, 17, 17, 22, 13, 13] : [7, 14, 22, 25, 17, 15]
     }
   ];
+  if (result.provenance?.timetables?.tflIbusSourceState === 'intentionally-omitted') {
+    tables.push({
+      caption: 'Table 3.4 - Bus Data Details',
+      headers: ['Source qualification', 'Information'],
+      rows: [[
+        'Supplementary operator information',
+        'Supplementary TfL iBus operator information is unavailable. Operator names are provided where confirmed by available sources.'
+      ], [
+        'Technical source provenance',
+        'TfL iBus Static Data operator enrichment was intentionally omitted from this non-production review preview; this does not indicate a timetable acquisition or source-integrity failure.'
+      ]],
+      widths: [30, 70]
+    });
+  }
+  return tables;
 }
 
 export function busWordFilename(site) {

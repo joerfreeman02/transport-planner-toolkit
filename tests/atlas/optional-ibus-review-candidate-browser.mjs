@@ -224,7 +224,10 @@ try {
   await page.locator('#sourceChecksDetails').waitFor({ state: 'visible' });
   await page.locator('#sourceChecksDetails > summary').click();
   sourcesAndChecks = (await page.locator('#sourceChecksDetails').innerText()).trim();
-  const missingOperatorQualificationVisible = /(?:TfL|Transport for London) iBus operator enrichment was intentionally omitted[\s\S]*?operator attribution may remain unresolved/i.test(sourcesAndChecks);
+  await page.locator('#dataStatusDetails > summary').click();
+  const optionalIbusInformation = (await page.locator('#optionalIbusInformation').innerText()).trim();
+  const missingOperatorInformationVisible = /Supplementary TfL iBus operator information is unavailable\. Operator names are provided where confirmed by available sources\./.test(optionalIbusInformation);
+  const optionalIbusCreatedReviewItem = /(?:review topic|assessment-wide)[^\n]*iBus|iBus[^\n]*(?:needs checking|review)/i.test(sourcesAndChecks);
   await Promise.all(tflResponseReads);
   const tflTimetableResponses = tflResponses.filter(item => /arrivals|timetable/i.test(item.endpoint));
   const tflTimetableEvidenceObserved = tflTimetableResponses.some(item => item.status >= 200 && item.status < 300
@@ -252,7 +255,8 @@ try {
   const unresolvedOperatorRows = renderedRows.filter(row => !String(row.Operator ?? '').trim() || /unknown|unresolved|not identified/i.test(String(row.Operator)));
   if (process.env.ATLAS_OPTIONAL_BROWSER_OFFLINE_TFL_FIXTURE !== '1' && browserScenario.requireTfLOperatorEvidence) {
     if (!knownOperatorRows.length) qualificationFailures.push('No identified operator was exercised in rendered service rows.');
-    if (tflTimetableEvidenceObserved && unresolvedOperatorRows.length > 0 && !missingOperatorQualificationVisible) qualificationFailures.push('TfL timetable evidence was returned for an unresolved-operator service but its intentionally omitted iBus qualification is absent from Sources & Checks.');
+    if (tflTimetableEvidenceObserved && unresolvedOperatorRows.length > 0 && !missingOperatorInformationVisible) qualificationFailures.push('TfL timetable evidence was returned for a service without operator attribution but the neutral iBus information is absent from Bus data details.');
+    if (optionalIbusCreatedReviewItem) qualificationFailures.push('Optional iBus omission was incorrectly presented as an assessment review item.');
     if (!tflTimetableEvidenceObserved) qualificationFailures.push('No positive live TfL timetable response was observed, so the unresolved-operator case was not exercised.');
     if (tflHttpFailureObserved && !tflUnavailableQualificationVisible) qualificationFailures.push('A live TfL timetable request failed but its source limitation is absent from Sources & Checks.');
   }
@@ -272,6 +276,8 @@ try {
   assert.ok(wordBytes.subarray(0, 2).equals(Buffer.from('PK')), 'Word export must be a DOCX archive.');
   assert.ok(wordBytes.includes(Buffer.from('word/media/assessment-map.png')), 'Word export must preserve the default-on assessment map.');
   const wordXml = zipEntry(wordBytes, 'word/document.xml');
+  const wordOptionalIbusInformationVisible = /Supplementary TfL iBus operator information is unavailable/.test(wordXml);
+  if (tflTimetableEvidenceObserved && unresolvedOperatorRows.length > 0 && !wordOptionalIbusInformationVisible) qualificationFailures.push('The neutral optional-iBus information is absent from the professional Word export.');
   const wordRoutes = wordRouteNumbers(wordXml);
   const wordRows = wordServiceRows(wordXml);
   assert.deepEqual(wordRoutes, browserRoutes, 'Candidate Browser and Word service route rows must be in parity.');
@@ -294,15 +300,24 @@ try {
     await mkdir(path.dirname(interactionScreenshot), { recursive: true });
     await page.screenshot({ path: interactionScreenshot, fullPage: true });
   }
+  await page.getByRole('button', { name: 'About' }).click();
+  const releaseIdentity = (await page.locator('[data-view-panel="about"]').innerText()).trim();
+  assert.match(releaseIdentity, /ATLAS Bus · Release candidate - internal qualification/);
+  assert.match(releaseIdentity, /2\.0\.0-beta\.2/);
+  assert.match(releaseIdentity, /ATLAS-2\.0\.0-beta\.2-20261211/);
+  const candidateIdentity = (await page.locator('#reviewCandidateIdentity').innerText()).trim();
+  assert.ok(candidateIdentity.includes(identity.gitRevision), 'About must disclose the exact source revision served by this review environment.');
+  assert.match(candidateIdentity, /worktree contains local changes/);
   report = {
     outcome: qualificationFailures.length ? 'FAIL' : 'PASS', failures: qualificationFailures, profile: identity.tflIbusProfile, sourceState: identity.tflIbusSourceState,
     busSchema: busManifest.schema, tndsSchema: tndsManifest.schema,
     browser: {
       title: await page.title(), scenario: browserScenario, selectedSite, siteConfirmedThroughUi: true, assessmentSettingsReachedThroughUi: true,
       assessmentDate: candidateAssessmentDate, dateQualification: candidateDateQualification, assessmentPhase, assessedStops, sourcesAndChecksVisible: sourcesAndChecks.length > 0,
+      releaseIdentity: { product: 'ATLAS Bus', version: '2.0.0-beta.2', build: 'ATLAS-2.0.0-beta.2-20261211', status: 'Release candidate - internal qualification', sourceRevision: identity.gitRevision, worktreeDirty: identity.worktreeDirty },
       sourcesAndChecks, renderedRows, browserRoutes, knownOperatorRows: knownOperatorRows.length,
       tflEvidence: { responseCount: tflResponses.length, timetableResponseCount: tflTimetableResponses.length, positiveTimetableEvidenceObserved: tflTimetableEvidenceObserved, httpFailureObserved: tflHttpFailureObserved, emptyTimetableResponseObserved: tflEmptyTimetableResponseObserved, unavailableQualificationVisible: tflUnavailableQualificationVisible, responses: tflResponses, timetableResponses: tflTimetableResponses },
-      missingOperatorQualificationVisible, acknowledgementRequiredAndCompleted: acknowledged,
+      missingOperatorInformationVisible, optionalIbusCreatedReviewItem, wordOptionalIbusInformationVisible, acknowledgementRequiredAndCompleted: acknowledged,
       wordExport: { filename: wordDownload.suggestedFilename(), validDocxArchive: true, includesAssessmentMap: true, wordRoutes, serviceRows: wordRows.length, parityFields },
       standaloneMap: { filename: mapDownload.suggestedFilename(), validPdf: true, page: 'A3 landscape' }, interactionScreenshot,
       pageErrors, ibusRequests

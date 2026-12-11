@@ -35,7 +35,7 @@ try {
   assert.equal(await page.getByRole('heading', { name: 'Choose an assessment tool', exact: true }).isVisible(), true);
   await page.getByRole('button', { name: 'About' }).click();
   assert.equal(await page.getByRole('heading', { name: 'ATLAS — Automated Transport & Location Assessment System' }).isVisible(), true);
-  assert.equal(await page.getByText('2.0.0-beta.1', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('2.0.0-beta.2', { exact: true }).isVisible(), true);
   assert.equal(await page.getByRole('heading', { name: 'Joe Freeman', exact: true }).isVisible(), true);
   assert.equal(await page.getByAltText('Portrait of Joe Freeman').isVisible(), true);
   await page.getByRole('button', { name: 'Modules' }).click();
@@ -61,7 +61,7 @@ try {
   assert.ok(await page.locator('#serviceRows tr:not(.service-note)').count() > 0);
   assert.equal(await page.locator('.bus-service-summary thead th').count(), 9);
   assert.match(await page.locator('.bus-service-summary').innerText(), /Served at/);
-  assert.equal(await page.locator('#taskStatusMessage').innerText(), 'Assessment complete');
+  assert.equal(await page.locator('#taskStatusMessage').innerText(), 'Assessment execution complete · professional evidence review required');
   const resultMapIdentity = await page.locator('#siteMap').evaluate(element => element._leaflet_id);
   await page.waitForFunction(() => {
     const layout = window.__ATLAS_BUS_UI__?.getMapLayout?.();

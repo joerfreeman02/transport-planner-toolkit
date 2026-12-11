@@ -13,6 +13,11 @@ on:
         required: true
         type: boolean
         default: false
+      authorize_sprint16:
+        description: Authorize the single Sprint 16 retained-evidence qualification; no acquisition or production execution
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       authorize_sprint14:
@@ -20,6 +25,10 @@ on:
         type: boolean
         default: false
       authorize_sprint15:
+        required: false
+        type: boolean
+        default: false
+      authorize_sprint16:
         required: false
         type: boolean
         default: false
@@ -37,7 +46,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && ((inputs.authorize_sprint14 == true && inputs.authorize_sprint15 != true) || (inputs.authorize_sprint15 == true && inputs.authorize_sprint14 != true)) && github.run_attempt == 1
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && ((inputs.authorize_sprint14 == true && inputs.authorize_sprint15 != true && inputs.authorize_sprint16 != true) || (inputs.authorize_sprint15 == true && inputs.authorize_sprint14 != true && inputs.authorize_sprint16 != true) || (inputs.authorize_sprint16 == true && inputs.authorize_sprint14 != true && inputs.authorize_sprint15 != true)) && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -60,6 +69,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
           AUTHORIZE_SPRINT14: ${{ inputs.authorize_sprint14 }}
           AUTHORIZE_SPRINT15: ${{ inputs.authorize_sprint15 }}
+          AUTHORIZE_SPRINT16: ${{ inputs.authorize_sprint16 }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'joerfreeman02/transport-planner-toolkit'
@@ -69,14 +79,21 @@ jobs:
             *) echo "Unsupported qualification event: $GITHUB_EVENT_NAME" >&2; exit 1 ;;
           esac
           test "$GITHUB_RUN_ATTEMPT" = 1
-          if [ "$AUTHORIZE_SPRINT15" = true ] && [ "$AUTHORIZE_SPRINT14" != true ]; then
+          if [ "$AUTHORIZE_SPRINT16" = true ] && [ "$AUTHORIZE_SPRINT14" != true ] && [ "$AUTHORIZE_SPRINT15" != true ]; then
+            RESERVATION_KIND=sprint16
+            RESERVATION_MAX=1
+            RESERVATION_SCHEMA=atlas-sprint16-attempt-reservation-v1
+            RESERVATION_PREFIX=atlas-sprint16-attempt-reservation-
+            RESERVATION_FILE="$RUNNER_TEMP/sprint16-reservations.txt"
+            RESERVATION_DIR=sprint16-reservation
+          elif [ "$AUTHORIZE_SPRINT15" = true ] && [ "$AUTHORIZE_SPRINT14" != true ] && [ "$AUTHORIZE_SPRINT16" != true ]; then
             RESERVATION_KIND=sprint15
             RESERVATION_MAX=1
             RESERVATION_SCHEMA=atlas-sprint15-attempt-reservation-v1
             RESERVATION_PREFIX=atlas-sprint15-attempt-reservation-
             RESERVATION_FILE="$RUNNER_TEMP/sprint15-reservations.txt"
             RESERVATION_DIR=sprint15-reservation
-          elif [ "$AUTHORIZE_SPRINT14" = true ] && [ "$AUTHORIZE_SPRINT15" != true ]; then
+          elif [ "$AUTHORIZE_SPRINT14" = true ] && [ "$AUTHORIZE_SPRINT15" != true ] && [ "$AUTHORIZE_SPRINT16" != true ]; then
             RESERVATION_KIND=sprint14
             RESERVATION_MAX=2
             RESERVATION_SCHEMA=atlas-sprint14-attempt-reservation-v1
@@ -84,7 +101,7 @@ jobs:
             RESERVATION_FILE="$RUNNER_TEMP/sprint14-reservations.txt"
             RESERVATION_DIR=sprint14-reservation
           else
-            echo 'Exactly one Sprint 14 or Sprint 15 authorization must be true.' >&2
+            echo 'Exactly one Sprint 14, Sprint 15 or Sprint 16 authorization must be true.' >&2
             exit 1
           fi
           test "$(git rev-parse origin/main)" = '8f1d8ae50405ec4acf38dd66d6c8f60896a5649e'
@@ -92,14 +109,14 @@ jobs:
           gh api --paginate "repos/$GH_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.expired == false and (.name | startswith(\"$RESERVATION_PREFIX\"))) | .name" > "$RESERVATION_FILE"
           count=$(wc -l < "$RESERVATION_FILE" | tr -d ' ')
           if [ "$count" -ge "$RESERVATION_MAX" ]; then echo "All $RESERVATION_MAX $RESERVATION_KIND hosted attempt(s) are already reserved." >&2; exit 1; fi
-          node tools/atlas-bus-data/sprint-attempt-policy.mjs "$AUTHORIZE_SPRINT14" "$AUTHORIZE_SPRINT15" "$GITHUB_RUN_ATTEMPT" "$count" > "$RUNNER_TEMP/sprint15-reservation-policy.json"
+          node tools/atlas-bus-data/sprint-attempt-policy.mjs "$AUTHORIZE_SPRINT14" "$AUTHORIZE_SPRINT15" "$AUTHORIZE_SPRINT16" "$GITHUB_RUN_ATTEMPT" "$count" > "$RUNNER_TEMP/qualification-reservation-policy.json"
           mkdir -p "$RUNNER_TEMP/$RESERVATION_DIR"
           export RESERVATION_KIND RESERVATION_MAX RESERVATION_SCHEMA RESERVATION_FILE RESERVATION_DIR
           python - <<'PY'
           import json,os
           from pathlib import Path
           root=Path(os.environ['RUNNER_TEMP'],os.environ['RESERVATION_DIR']); root.mkdir(parents=True,exist_ok=True)
-          value=json.loads(Path(os.environ['RUNNER_TEMP'],'sprint15-reservation-policy.json').read_text())
+          value=json.loads(Path(os.environ['RUNNER_TEMP'],'qualification-reservation-policy.json').read_text())
           value.update({'runId':os.environ['GH_RUN_ID'],'commitSha':os.environ['GH_SHA'],'ref':os.environ['GH_REF']})
           Path(root,'attempt.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
           PY
@@ -128,8 +145,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.authorize_sprint15 && 'atlas-sprint15-attempt-reservation-' || 'atlas-sprint14-attempt-reservation-' }}${{ github.run_id }}
-          path: ${{ runner.temp }}/${{ inputs.authorize_sprint15 && 'sprint15' || 'sprint14' }}-reservation/attempt.json
+          name: ${{ inputs.authorize_sprint16 && 'atlas-sprint16-attempt-reservation-' || inputs.authorize_sprint15 && 'atlas-sprint15-attempt-reservation-' || 'atlas-sprint14-attempt-reservation-' }}${{ github.run_id }}
+          path: ${{ runner.temp }}/${{ inputs.authorize_sprint16 && 'sprint16' || inputs.authorize_sprint15 && 'sprint15' || 'sprint14' }}-reservation/attempt.json
           if-no-files-found: error
           overwrite: false
           retention-days: 90
@@ -291,8 +308,12 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          for scenario in waltham pipers chingford; do
-            if ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$ATLAS_SPRINT15_DEMO_ASSESSMENT_DATE" ATLAS_OPTIONAL_BROWSER_SCENARIO="$scenario" node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$RUNNER_TEMP/sprint14-diagnostics/browser-$scenario.json" 2>&1 | tee "$RUNNER_TEMP/sprint14-diagnostics/browser-$scenario.log"; then echo "$scenario=success; assessmentDate=$ATLAS_SPRINT15_DEMO_ASSESSMENT_DATE" >> "$RUNNER_TEMP/sprint14-diagnostics/browser-outcomes.txt"; else echo "$scenario=failure; assessmentDate=$ATLAS_SPRINT15_DEMO_ASSESSMENT_DATE" >> "$RUNNER_TEMP/sprint14-diagnostics/browser-outcomes.txt"; status=1; fi
+          for assessment_date in "$ATLAS_SPRINT15_CURRENT_ASSESSMENT_DATE" "$ATLAS_SPRINT15_DEMO_ASSESSMENT_DATE"; do
+            for scenario in waltham pipers chingford; do
+              report="$RUNNER_TEMP/sprint14-diagnostics/browser-${assessment_date}-${scenario}.json"
+              log="$RUNNER_TEMP/sprint14-diagnostics/browser-${assessment_date}-${scenario}.log"
+              if ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE="$assessment_date" ATLAS_OPTIONAL_BROWSER_SCENARIO="$scenario" node tests/atlas/optional-ibus-review-candidate-browser.mjs candidate-site/atlas/data "$report" 2>&1 | tee "$log"; then echo "$scenario=success; assessmentDate=$assessment_date" >> "$RUNNER_TEMP/sprint14-diagnostics/browser-outcomes.txt"; else echo "$scenario=failure; assessmentDate=$assessment_date" >> "$RUNNER_TEMP/sprint14-diagnostics/browser-outcomes.txt"; status=1; fi
+            done
           done
           exit "$status"
       - name: Run real prepared-candidate runtime audit

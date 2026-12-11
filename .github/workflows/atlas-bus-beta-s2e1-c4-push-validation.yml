@@ -111,9 +111,11 @@ jobs:
 
   optional-ibus-qualification-wrapper:
     if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && inputs.authorize_optional_ibus_qualification == true
-    uses: ./.github/workflows/atlas-au3-optional-ibus-qualification.yml
+    uses: ./.github/workflows/atlas-sprint14-release-qualification.yml
     with:
-      authorize_optional_ibus_qualification: true
+      authorize_sprint16: true
+    secrets:
+      ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
     permissions:
       actions: read
       contents: read

@@ -139,9 +139,17 @@ The exact-once five-root capacity allocation remains measured below the
 Local contract and lifecycle checks cover isolated publication and independent
 rollback, but Sprint 15's zero-job hosted attempt did not exercise operational
 publication, authenticated infrastructure, or a weekly production update. The
-Sprint 14 infrastructure report's invalid-JSON preflight result therefore
-remains unadjudicated by a successful hosted gate. No production publication,
-activation, deployment, refresh, or routing change occurred.
+Sprint 14 job log identifies the empty preflight output's cause: the repository
+secret exists, but the historical Sprint 13 caller did not forward it to the
+Sprint 14 reusable workflow and that callee did not declare it. The child thus
+received no `ATLAS_REFERENCE_DATA_TOKEN`; the old probe threw before writing
+JSON. The current caller explicitly forwards the optional secret, the reusable
+workflow declares it, and the probe converts an absent credential into a
+structured `MISSING_PUBLICATION_CREDENTIAL` result. That negative case was
+verified locally without a credential or network access. Actual Pages/repository
+write access remains unverified until the corrected hosted gate runs.
+No production publication, activation, deployment, refresh, or routing change
+occurred.
 
 The loopback-only optional-iBus preview is available at
 `http://127.0.0.1:8769/atlas/?review=v2&ibus-preview=optional#modules`. It uses

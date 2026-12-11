@@ -23,6 +23,9 @@ on:
         required: false
         type: boolean
         default: false
+    secrets:
+      ATLAS_REFERENCE_DATA_TOKEN:
+        required: false
 
 permissions:
   actions: read

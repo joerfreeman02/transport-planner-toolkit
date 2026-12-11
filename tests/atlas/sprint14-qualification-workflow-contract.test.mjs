@@ -13,6 +13,7 @@ assert.match(workflow, /workflow_dispatch:[\s\S]*?authorize_sprint14:[\s\S]*?def
 assert.match(workflow, /authorize_sprint15:[\s\S]*?default:\s*false/);
 assert.match(workflow, /workflow_call:[\s\S]*?authorize_sprint14:[\s\S]*?type:\s*boolean/);
 assert.match(workflow, /workflow_call:[\s\S]*?authorize_sprint15:[\s\S]*?default:\s*false/);
+assert.match(workflow, /workflow_call:[\s\S]*?secrets:[\s\S]*?ATLAS_REFERENCE_DATA_TOKEN:[\s\S]*?required:\s*false/);
 assert.match(dispatcher, /authorize_sprint14:[\s\S]*?default:\s*false/);
 assert.match(dispatcher, /sprint14_retained_qualification:[\s\S]*?inputs\.authorize_sprint14 == true[\s\S]*?inputs\.authorize_sprint13 != true[\s\S]*?uses: \.\/\.github\/workflows\/atlas-sprint14-release-qualification\.yml/);
 assert.match(dispatcher, /authorize_sprint15:[\s\S]*?default:\s*false/);

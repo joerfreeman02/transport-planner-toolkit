@@ -773,7 +773,7 @@ jobs:
           subprocess.run(['git','cat-file','-e',app['commitSha']+'^{commit}'],check=True)
           subprocess.run(['git','merge-base','--is-ancestor',app['commitSha'],'origin/main'],check=True)
           data=identity.get('data') or {}
-          for key in ('publicationVersion','dataSourcesSha256','busManifestSha256','tndsManifestSha256','ibusManifestSha256','ibusIndexSha256'):
+          for key in ('publicationVersion','dataSourcesSha256','busManifestSha256','tndsManifestSha256'):
               if not data.get(key): raise SystemExit('Published application/data identity is incomplete: '+key)
           import hashlib
           def digest(value): return hashlib.sha256((json.dumps(value,indent=2)+'\n').encode()).hexdigest()
@@ -784,9 +784,16 @@ jobs:
           tnds=[]
           for p in (base/'bus-tnds').rglob('manifest.json'): tnds.append(json.loads(p.read_text()))
           if sorted(map(digest,tnds))!=sorted(data['tndsManifestSha256']): raise SystemExit('Live TNDS manifest identities differ from the published release identity.')
-          ibus=json.loads((base/'tfl-ibus/manifest.json').read_text())
-          index=json.loads((base/'tfl-ibus'/ibus['indexPath']).read_text())
-          if digest(ibus)!=data['ibusManifestSha256'] or digest(index)!=data['ibusIndexSha256']: raise SystemExit('Live iBus identity differs from the published release identity.')
+          im,ii=data.get('ibusManifestSha256'),data.get('ibusIndexSha256')
+          if bool(im)!=bool(ii): raise SystemExit('Published optional iBus identity is partial.')
+          ibus_state=(data.get('optionalSources') or {}).get('tflIbus',{}).get('state') or ('available' if im else 'unavailable')
+          if ibus_state not in ('available','expired','unavailable','unsuitable'): raise SystemExit('Published optional iBus state is unsupported.')
+          if im:
+              ibus=json.loads((base/'tfl-ibus/manifest.json').read_text())
+              index=json.loads((base/'tfl-ibus'/ibus['indexPath']).read_text())
+              if digest(ibus)!=im or digest(index)!=ii: raise SystemExit('Live optional iBus identity differs from the published release identity.')
+          elif ibus_state not in ('unavailable','unsuitable'):
+              raise SystemExit('Published optional iBus state requires source identity files.')
           import os
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write('app_sha='+app['commitSha']+'\nversion='+app['version']+'\nbuild='+app['build']+'\n')
@@ -860,7 +867,7 @@ jobs:
           test -n "${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}"
       - name: Obtain last-known-good deployed metadata
         run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good
-      - name: Restore the approved app identity, current configuration and iBus snapshot into the full-site base
+      - name: Restore the approved app identity, current configuration and optional iBus snapshot into the full-site base
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true
         run: |
           cp last-known-good/atlas/config/atlas-data-sources.json pages-site/atlas/config/atlas-data-sources.json
@@ -869,7 +876,7 @@ jobs:
           mkdir -p pages-site/atlas/data/status
           cp last-known-good/atlas/data/status/manifest.json pages-site/atlas/data/status/manifest.json
           rm -rf pages-site/atlas/data/tfl-ibus
-          cp -a last-known-good/atlas/data/tfl-ibus pages-site/atlas/data/tfl-ibus
+          if [ -d last-known-good/atlas/data/tfl-ibus ]; then cp -a last-known-good/atlas/data/tfl-ibus pages-site/atlas/data/tfl-ibus; fi
           node --input-type=module -e "import fs from 'node:fs'; import {renderAtlasDataSourcesModule} from './tools/atlas-data-publication/publication.mjs'; const c=JSON.parse(fs.readFileSync('last-known-good/atlas/config/atlas-data-sources.json')); fs.writeFileSync('pages-site/atlas/config/atlas-data-sources.mjs',renderAtlasDataSourcesModule(c));"
           node --input-type=module -e "import fs from 'node:fs'; const a=JSON.parse(fs.readFileSync('pages-site/atlas/config/atlas-release-identity.json')); const p='pages-site/atlas/index.html'; let h=fs.readFileSync(p,'utf8'); h=h.replaceAll('ATLAS-2.0.0-beta.1-20261025',a.application.build).replaceAll('2.0.0-beta.1',a.application.version); fs.writeFileSync(p,h);"
       - name: Restore exact verified candidate checkpoint
@@ -1125,10 +1132,9 @@ jobs:
           for n in $(seq 1 30); do curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-release-identity.json' -o "$RUNNER_TEMP/identity.json" && break; sleep 10; done
           curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-data-sources.json' -o "$RUNNER_TEMP/config.json"
           curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/data/status/manifest.json' -o "$RUNNER_TEMP/status.json"
-          curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/data/tfl-ibus/manifest.json' -o "$RUNNER_TEMP/ibus.json"
-          python - "$RUNNER_TEMP/identity.json" "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/status.json" "$RUNNER_TEMP/ibus.json" <<'PY'
+          python - "$RUNNER_TEMP/identity.json" "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/status.json" <<'PY'
           import hashlib,json,os,sys,urllib.parse,urllib.request
-          identity=json.load(open(sys.argv[1])); config=json.load(open(sys.argv[2])); status=json.load(open(sys.argv[3])); ibus=json.load(open(sys.argv[4]))
+          identity=json.load(open(sys.argv[1])); config=json.load(open(sys.argv[2])); status=json.load(open(sys.argv[3]))
           app=identity.get('application') or {}; data=identity.get('data') or {}
           if (app.get('commitSha'),app.get('version'),app.get('build'))!=(os.environ['EXPECTED_SHA'],os.environ['EXPECTED_VERSION'],os.environ['EXPECTED_BUILD']): raise SystemExit('Live application identity changed during data refresh.')
           if data.get('publicationVersion')!=os.environ['EXPECTED_PUBLICATION']: raise SystemExit('Live data publication version differs from the assembled artifact.')
@@ -1144,8 +1150,14 @@ jobs:
           tnds=config['datasets']['tnds']; roots=tnds.get('activeRoots') or tnds.get('roots') or []
           manifests=sorted(digest(get_json(urllib.parse.urljoin(urllib.parse.urljoin(cfgbase,x['baseUrl']),tnds.get('manifest','manifest.json')))) for x in roots)
           if manifests!=sorted(data.get('tndsManifestSha256') or []): raise SystemExit('Live TNDS root manifests mismatch.')
-          if digest(ibus)!=data.get('ibusManifestSha256'): raise SystemExit('Live iBus manifest mismatch.')
-          if digest(get_json(urllib.parse.urljoin(base+'data/tfl-ibus/',ibus['indexPath'])))!=data.get('ibusIndexSha256'): raise SystemExit('Live iBus index mismatch.')
+          im,ii=data.get('ibusManifestSha256'),data.get('ibusIndexSha256')
+          if bool(im)!=bool(ii): raise SystemExit('Live optional iBus identity is partial.')
+          ibus_state=(data.get('optionalSources') or {}).get('tflIbus',{}).get('state') or ('available' if im else 'unavailable')
+          if im:
+              ibus=get_json(urllib.parse.urljoin(base+'data/tfl-ibus/','manifest.json'))
+              if digest(ibus)!=im: raise SystemExit('Live optional iBus manifest mismatch.')
+              if digest(get_json(urllib.parse.urljoin(base+'data/tfl-ibus/',ibus['indexPath'])))!=ii: raise SystemExit('Live optional iBus index mismatch.')
+          elif ibus_state not in ('unavailable','unsuitable'): raise SystemExit('Live optional iBus status has no matching source identity.')
           if not identity.get('artifactTreeSha256'): raise SystemExit('Live release identity has no artifact tree digest.')
           print('Live application and refreshed data identities match the validated Pages artifact.')
           PY

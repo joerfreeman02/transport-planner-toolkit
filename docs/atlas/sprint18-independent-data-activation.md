@@ -14,7 +14,7 @@ The review and local-development paths retain their existing bundled/V2 configur
 
 iBus is optional in the candidate eligibility record, data identity and app-only preflight. Absence is recorded as `unavailable`; a present but expired source is recorded as `expired`; malformed or partial files still fail closed. The source is copied into an app-only artifact only when a complete verified pair exists. Mandatory Bus, TNDS and NPTG requirements remain intact. The publication configuration builder now labels every TNDS bank with `service-shard-balanced-v1`.
 
-The scheduled refresh workflow still contains mandatory iBus identity checks and still prepares and deploys a full application Pages artifact. Those remaining workflow contracts must be changed and validated before the optional-source policy is consistent in production or routine data refreshes are independent of app deployment.
+The scheduled refresh and app-only release workflows now verify optional iBus identities conditionally: a complete present pair is hash-checked, absent/unsuitable states may omit it, and partial pairs fail. The scheduled refresh still assembles and deploys a full application Pages artifact; the app-only flow also publishes a Pages artifact. Neither workflow yet uses the independent runtime pointer to maintain data without application deployment. Thus the optional-source contract is integrated farther into workflow validation, but the independent weekly updater objective remains incomplete.
 
 ## Evidence
 

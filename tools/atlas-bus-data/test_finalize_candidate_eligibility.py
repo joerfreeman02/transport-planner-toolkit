@@ -101,7 +101,7 @@ class CandidateEligibilityTests(unittest.TestCase):
             status = json.loads((site / "atlas/data/status/manifest.json").read_text())
             self.assertTrue(status["plannerEligible"])
             self.assertEqual(evidence["state"], "passed")
-            self.assertEqual(set(evidence["checks"]), {"sourceAndStructuralValidation", "deterministicAtlasSuite", "boundedPublicationCapacity", "mandatorySourceCoverageAndValidity"})
+            self.assertEqual(set(evidence["checks"]), {"sourceAndStructuralValidation", "deterministicAtlasSuite", "boundedPublicationCapacity", "mandatorySourceCoverageAndValidity", "optionalEnrichment"})
 
     def test_review_only_candidate_never_becomes_eligible(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -119,14 +119,29 @@ class CandidateEligibilityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "GitHub deterministic-run evidence"):
                 finalize(site, validation, run_evidence, measurement)
 
-    def test_nptg_and_ibus_capacity_are_mandatory(self):
-        for key in ("nptg", "tflIbus"):
-            with self.subTest(key=key), tempfile.TemporaryDirectory() as temporary:
-                site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
-                report = json.loads(measurement.read_text()); report.pop(key); write_json(measurement, report)
-                with self.assertRaisesRegex(ValueError, "capacity evidence"):
-                    finalize(site, validation, run_evidence, measurement)
-                self.assertIsNone(json.loads((site / "atlas/data/status/manifest.json").read_text())["plannerEligible"])
+    def test_nptg_capacity_remains_mandatory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            report = json.loads(measurement.read_text()); report.pop("nptg"); write_json(measurement, report)
+            with self.assertRaisesRegex(ValueError, "capacity evidence"):
+                finalize(site, validation, run_evidence, measurement)
+            self.assertIsNone(json.loads((site / "atlas/data/status/manifest.json").read_text())["plannerEligible"])
+
+    def test_omitted_ibus_is_recorded_as_optional_and_does_not_require_capacity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            import shutil
+            shutil.rmtree(site / "atlas/data/tfl-ibus")
+            report = json.loads(measurement.read_text()); report.pop("tflIbus"); write_json(measurement, report)
+            evidence = finalize(site, validation, run_evidence, measurement)
+            self.assertEqual(evidence["checks"]["optionalEnrichment"]["tflIbus"]["state"], "unavailable")
+
+    def test_available_ibus_still_requires_capacity_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            report = json.loads(measurement.read_text()); report.pop("tflIbus"); write_json(measurement, report)
+            with self.assertRaisesRegex(ValueError, "capacity evidence"):
+                finalize(site, validation, run_evidence, measurement)
 
     def test_nptg_source_and_locality_shard_identity_must_match(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -152,7 +167,7 @@ class CandidateEligibilityTests(unittest.TestCase):
             index = site / "atlas/data/tfl-ibus" / manifest["indexPath"]
             content = json.loads(index.read_text()); content["patterns"][0]["orderedStopPointIds"] = []
             write_json(index, content); manifest["indexSha256"] = sha(index); write_json(site / "atlas/data/tfl-ibus/manifest.json", manifest)
-            with self.assertRaisesRegex(ValueError, "iBus coverage"):
+            with self.assertRaisesRegex(ValueError, "mapping-completeness"):
                 finalize(site, validation, run_evidence, measurement)
 
 

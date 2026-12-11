@@ -215,7 +215,7 @@ jobs:
           rm -rf "$CANDIDATE_SITE/atlas/data/nptg"
           cp -a last-known-good/atlas/data/nptg "$CANDIDATE_SITE/atlas/data/nptg"
           rm -rf "$CANDIDATE_SITE/atlas/data/tfl-ibus"
-          cp -a last-known-good/atlas/data/tfl-ibus "$CANDIDATE_SITE/atlas/data/tfl-ibus"
+          if [ -d last-known-good/atlas/data/tfl-ibus ]; then cp -a last-known-good/atlas/data/tfl-ibus "$CANDIDATE_SITE/atlas/data/tfl-ibus"; fi
       - name: Assemble application-only artifact and record proposed Beta.2 identity
         id: identity
         working-directory: application
@@ -236,16 +236,33 @@ jobs:
           const manifests=[];
           async function walk(dir){for(const ent of await fs.readdir(dir,{withFileTypes:true})){const p=path.join(dir,ent.name);if(ent.isDirectory())await walk(p);else if(ent.name==='manifest.json')manifests.push(JSON.parse(await fs.readFile(p,'utf8')));}}
           await walk(tndsRoot);
-          const ibusManifest=await read('atlas/data/tfl-ibus/manifest.json');
-          const ibusIndex=await read(path.join('atlas/data/tfl-ibus',ibusManifest.indexPath));
+          let ibusManifest=null,ibusIndex=null;
+          let ibusStatus;
+          try {
+            ibusManifest=await read('atlas/data/tfl-ibus/manifest.json');
+            if(ibusManifest.schema!=='tfl-ibus-operator-index-manifest-v1'||!ibusManifest.indexPath) throw new Error('Present optional iBus manifest is malformed.');
+            ibusIndex=await read(path.join('atlas/data/tfl-ibus',ibusManifest.indexPath));
+            const bytes=await fs.readFile(path.join(root,'atlas/data/tfl-ibus',ibusManifest.indexPath));
+            if(createHash('sha256').update(bytes).digest('hex')!==ibusManifest.indexSha256||ibusIndex.baseVersion!==ibusManifest.baseVersion) throw new Error('Present optional iBus identity is corrupt.');
+            const start=new Date(ibusManifest.validFrom),end=new Date(ibusManifest.validTo),now=new Date();
+            if(Number.isNaN(start.getTime())||Number.isNaN(end.getTime())||start>now) throw new Error('Present optional iBus validity interval is invalid.');
+            ibusStatus=dataStatus.optionalSources?.tflIbus|| (end<now?{state:'expired',reason:`optional iBus enrichment expired at ${ibusManifest.validTo}`}:{state:'available',reason:'valid optional iBus enrichment identity supplied'});
+          } catch(error) {
+            if(error.code!=='ENOENT') throw error;
+            if(ibusManifest||ibusIndex) throw new Error('Present optional iBus files are incomplete.');
+            const dir=path.join(root,'atlas/data/tfl-ibus');
+            try { if((await fs.readdir(dir)).length) throw new Error('Optional iBus files exist without their manifest.'); }
+            catch(e) { if(e.code!=='ENOENT') throw e; }
+            ibusStatus=dataStatus.optionalSources?.tflIbus||{state:'unavailable',reason:'optional iBus enrichment files are not present in the approved data snapshot'};
+          }
           const dataSources=await read('atlas/config/atlas-data-sources.json');
           const busManifest=await read('atlas/data/bus/manifest.json');
           const dataStatus=await read('atlas/data/status/manifest.json');
           const nptgManifest=await read('atlas/data/nptg/manifest.json');
           const canonicalHash=value=>createHash('sha256').update(`${JSON.stringify(value,null,2)}\n`).digest('hex');
-          const liveIdentity=dataPublicationIdentity({dataSources,dataStatus,busManifestSha256:canonicalHash(busManifest),tndsManifestSha256:manifests.map(canonicalHash),nptgManifestSha256:canonicalHash(nptgManifest),ibusManifestSha256:canonicalHash(ibusManifest),ibusIndexSha256:canonicalHash(ibusIndex)});
+          const liveIdentity=dataPublicationIdentity({dataSources,dataStatus,busManifestSha256:canonicalHash(busManifest),tndsManifestSha256:manifests.map(canonicalHash),nptgManifestSha256:canonicalHash(nptgManifest),ibusManifestSha256:ibusManifest?canonicalHash(ibusManifest):null,ibusIndexSha256:ibusIndex?canonicalHash(ibusIndex):null,ibusStatus});
           assertApprovedLiveDataIdentity(liveIdentity,process.env.APPROVED_LIVE_DATA_IDENTITY_SHA256);
-          await assembleAppOnlyArtifact({appRoot:'.',snapshotRoot:root,outputRoot:'pages-site',expectedApplicationSha:process.env.APP_SHA,version:'2.0.0-beta.2',build:process.env.BUILD,dataSources,dataStatus,busManifest,tndsManifests:manifests,nptgManifest,ibusManifest,ibusIndex});
+          await assembleAppOnlyArtifact({appRoot:'.',snapshotRoot:root,outputRoot:'pages-site',expectedApplicationSha:process.env.APP_SHA,version:'2.0.0-beta.2',build:process.env.BUILD,dataSources,dataStatus,busManifest,tndsManifests:manifests,nptgManifest,ibusManifest,ibusIndex,ibusStatus});
           const artifactIdentity=JSON.parse(await fs.readFile('pages-site/atlas/config/atlas-release-identity.json','utf8'));
           if(artifactIdentity.application.commitSha!==process.env.APP_SHA) throw new Error('Assembled Pages artifact application SHA differs from the tested checkout.');
           if(JSON.stringify(artifactIdentity.data)!==JSON.stringify(liveIdentity)) throw new Error('Assembled Pages artifact data identity differs from the separately approved live data identity.');
@@ -290,10 +307,9 @@ jobs:
           curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-data-sources.json' -o "$RUNNER_TEMP/live-config.json"
           curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-release.json' -o "$RUNNER_TEMP/live-release.json"
           curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/data/status/manifest.json' -o "$RUNNER_TEMP/live-status.json"
-          curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/data/tfl-ibus/manifest.json' -o "$RUNNER_TEMP/live-ibus-manifest.json"
-          python - "$RUNNER_TEMP/release-identity.json" "$RUNNER_TEMP/live-config.json" "$RUNNER_TEMP/live-status.json" "$RUNNER_TEMP/live-ibus-manifest.json" "$RUNNER_TEMP/live-release.json" <<'PY'
+          python - "$RUNNER_TEMP/release-identity.json" "$RUNNER_TEMP/live-config.json" "$RUNNER_TEMP/live-status.json" "$RUNNER_TEMP/live-release.json" <<'PY'
           import hashlib,json,os,sys,urllib.parse,urllib.request
-          identity=json.load(open(sys.argv[1])); config=json.load(open(sys.argv[2])); status=json.load(open(sys.argv[3])); ibus=json.load(open(sys.argv[4])); release=json.load(open(sys.argv[5]))
+          identity=json.load(open(sys.argv[1])); config=json.load(open(sys.argv[2])); status=json.load(open(sys.argv[3])); release=json.load(open(sys.argv[4]))
           app=identity.get('application') or {}; data=identity.get('data') or {}
           if app.get('commitSha')!=os.environ['EXPECTED_SHA'] or app.get('build')!=os.environ['EXPECTED_BUILD'] or app.get('version')!='2.0.0-beta.2': raise SystemExit('Published application identity differs from the authorized candidate.')
           if release.get('version')!=app['version'] or release.get('build')!=app['build']: raise SystemExit('Published About/runtime version metadata differs from the release identity.')
@@ -311,12 +327,17 @@ jobs:
           roots=config['datasets']['tnds'].get('activeRoots') or config['datasets']['tnds'].get('roots') or []
           actual=sorted(digest(get_json(urllib.parse.urljoin(urllib.parse.urljoin(cfgbase,x['baseUrl']),config['datasets']['tnds'].get('manifest','manifest.json')))) for x in roots)
           if actual!=sorted(data.get('tndsManifestSha256') or []): raise SystemExit('Published TNDS manifest identities changed during app-only release.')
-          if digest(ibus)!=data.get('ibusManifestSha256'): raise SystemExit('Published iBus manifest changed during app-only release.')
-          index=get_json(urllib.parse.urljoin(base+'data/tfl-ibus/',ibus['indexPath']))
-          if digest(index)!=data.get('ibusIndexSha256'): raise SystemExit('Published iBus index changed during app-only release.')
+          im,ii=data.get('ibusManifestSha256'),data.get('ibusIndexSha256')
+          if bool(im)!=bool(ii): raise SystemExit('Published optional iBus identity is partial.')
+          ibus_state=(data.get('optionalSources') or {}).get('tflIbus',{}).get('state')
+          if im:
+              ibus=get_json(urllib.parse.urljoin(base+'data/tfl-ibus/','manifest.json'))
+              if digest(ibus)!=im: raise SystemExit('Published optional iBus manifest changed during app-only release.')
+              if digest(get_json(urllib.parse.urljoin(base+'data/tfl-ibus/',ibus['indexPath'])))!=ii: raise SystemExit('Published optional iBus index changed during app-only release.')
+          elif ibus_state not in ('unavailable','unsuitable'): raise SystemExit('Published optional iBus status has no matching source identity.')
           nptg=config.get('datasets',{}).get('nptg') or {}
           if not nptg.get('baseUrl'): raise SystemExit('Published NPTG dataset is missing from the production configuration.')
           nptg_manifest=get_json(urllib.parse.urljoin(urllib.parse.urljoin(cfgbase,nptg['baseUrl']),nptg.get('manifest','manifest.json')))
           if digest(nptg_manifest)!=data.get('nptgManifestSha256'): raise SystemExit('Published NPTG manifest changed during app-only release.')
-          print('Published application and preserved Bus/TNDS/NPTG/iBus identities match the authorized release manifest.')
+          print('Published application and preserved Bus/TNDS/NPTG plus optional-iBus identities match the authorized release manifest.')
           PY

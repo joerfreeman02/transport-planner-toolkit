@@ -83,3 +83,68 @@ The over-capacity result was traced to the allocation unit: the South West was t
 The prior A2 HTTP 503 was a transient availability outcome. Bounded retries improve resilience to temporary Pages propagation while preserving a hard failure on persistent outages and identity/authentication problems. This work does not change production state or show that a weekly production update has run.
 
 Potential UK-SPEC evidence themes are: investigation and diagnosis of a cross-layer storage limit; selection and validation of a deterministic partitioning design; risk control through preserved ceilings, exact source lineage and isolated rollback; and communication through machine-readable gates and reproducible evidence. Any competence claim requires Joe's own review, decisions and demonstration of understanding; AI-assisted changes alone are not personal evidence.
+
+## Sprint 15 local continuation — 11 December 2026
+
+The single Sprint 15 hosted attempt is run `48757587481`, attempt 1, against
+`7b0ac58e46f9c975cb505761713f3cf2b31fe8fd`. GitHub returned
+`startup_failure` with zero jobs and no logs because the registered dispatcher
+is absent from frozen `main`; the authority is consumed and no retry is made.
+The failure did not run or qualify any downstream gate.
+
+The retained S14 review candidate (artifact `16429774913`, digest
+`sha256:3191923f33fc15edae79314dbc7833eb9103016b2d7e9ff05fe65a060d1b17fe`)
+was used locally without regenerating or replacing national data. A headless
+runtime audit on 11 December passed **37/37 controls**, including all eight
+TNDS regions, Pipers, Waltham, Chingford, Route 657's current GTFS calendar,
+Word route parity, and browser request/error controls. It read 464 prepared
+candidate files; acquisition, publication and deployment were all false. The
+detailed report is retained at
+`.s15-evidence-48523279592/review-candidate-48584500054/runtime-audit-2026-12-11-final.json`.
+
+The Route 230 loss was in runtime shard selection: TNDS uses a five-character
+StopPoint prefix while BODS uses three characters. Selection now compares each
+TNDS prefix directly with selected physical StopPoint IDs. Both authentic
+Route 230 stop-prefix shards are loaded, their TNDS record is attached once to
+the BODS-primary service, and BODS departures remain unchanged. An assertion
+that had demanded a separate TNDS Route 230 planner row was corrected to
+require retained TNDS provenance on the merged service. A regression confirms
+that two copies returned by separate stop-prefix shards create one supplementary
+source record and no duplicate departures.
+
+The candidate Bus snapshot is dated 10 December and its configured freshness
+window runs through 18 December. The 11 December Pipers and Chingford UI replays
+and 14 December Pipers, Waltham and Chingford demo-date replays completed actual
+site selection, confirmation, assessment, Sources & Checks, acknowledgement,
+Word export and standalone A3 map export. Chingford's 11 December replay received
+current TfL timetable responses for Route 657. The candidate TNDS manifest has
+no dataset-wide timetable validity interval; this is recorded as **not
+declared**, not represented as verified. Individual timetable calendars remain
+the relevant date evidence. Route 657's retained GTFS calendar is valid from
+10 December 2026 to 10 September 2027, runs on weekdays, and carries its
+date-specific exceptions. 30 November is outside that current calendar's
+validity, so the historic no-service expectation remains a historical control
+rather than a requirement imposed on the newer source snapshot.
+
+The focused prepared-data and date-qualification checks pass. The full local
+`bus-timetable-merge.test.mjs` replay could not complete because its immutable
+Run #75 input is not mounted in this worktree; using the newer S14 candidate
+correctly fails the test's historical source-date assertion and is not a
+substitute. The complete Run #75 suite passed in the S14 hosted run before this
+local-only continuation; it has not been rerun on this continuation SHA. The
+retained S14 candidate and historic Run #75 remain separate.
+
+The exact-once five-root capacity allocation remains measured below the
+900,000,000-byte ceiling, with minimum measured headroom of 76,192,831 bytes.
+Local contract and lifecycle checks cover isolated publication and independent
+rollback, but Sprint 15's zero-job hosted attempt did not exercise operational
+publication, authenticated infrastructure, or a weekly production update. The
+Sprint 14 infrastructure report's invalid-JSON preflight result therefore
+remains unadjudicated by a successful hosted gate. No production publication,
+activation, deployment, refresh, or routing change occurred.
+
+The loopback-only optional-iBus preview is available at
+`http://127.0.0.1:8769/atlas/?review=v2&ibus-preview=optional#modules`. It uses
+the retained candidate and intentionally omits iBus operator enrichment.
+Exact report files remain in `.s15-evidence-48523279592`. Candidate review does
+not imply Product Owner acceptance or release readiness.

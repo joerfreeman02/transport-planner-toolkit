@@ -59,6 +59,14 @@ const duplicate = mergeBusTimetableSources({ bods: [service('bods:230')], tnds: 
 assert.equal(duplicate.length, 1, 'same family with exact physical pattern yields one planner input');
 assert.equal(duplicate[0].timetableSource, 'BODS');
 assert.deepEqual(duplicate[0].stopSchedules.LOCAL.monday, [420, 480], 'duplicate provider evidence cannot double-count local departures');
+const duplicateShardEvidence = mergeBusTimetableSources({
+  bods: [service('bods:230')],
+  tnds: [service('tnds:230'), service('tnds:230')]
+});
+assert.equal(duplicateShardEvidence.length, 1, 'two TNDS stop-prefix shard copies remain one planner service');
+assert.equal(duplicateShardEvidence[0].sourceRecordIds.filter(id => id === 'tnds:230').length, 1, 'source record IDs are unique across shard copies');
+assert.equal(duplicateShardEvidence[0].supplementarySourceRecords.length, 1, 'the same TNDS provenance record is recorded once across stop-prefix shard copies');
+assert.deepEqual(duplicateShardEvidence[0].stopSchedules.LOCAL.monday, [420, 480], 'shard copies cannot double-count primary departures');
 
 const differentLocalStop = mergeBusTimetableSources({
   bods: [service('bods:12', { routeNumber: '12' })],

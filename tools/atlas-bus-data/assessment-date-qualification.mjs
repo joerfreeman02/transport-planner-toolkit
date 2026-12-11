@@ -26,18 +26,26 @@ export function qualifyCandidateAssessmentDate(assessmentDate, busManifest, tnds
     fail(`Assessment date ${assessmentDate} is outside the prepared Bus snapshot window ${snapshotDate} through ${refreshThrough}.`);
   }
 
-  const validFrom = dayOnly(tndsManifest?.validFrom, 'TNDS validFrom');
-  const validTo = dayOnly(tndsManifest?.validTo, 'TNDS validTo');
-  if (assessmentDate < validFrom || assessmentDate > validTo) {
-    fail(`Assessment date ${assessmentDate} is outside prepared TNDS validity ${validFrom} through ${validTo}.`);
+  const hasTndsStart = tndsManifest?.validFrom !== undefined && tndsManifest?.validFrom !== null && tndsManifest?.validFrom !== '';
+  const hasTndsEnd = tndsManifest?.validTo !== undefined && tndsManifest?.validTo !== null && tndsManifest?.validTo !== '';
+  if (hasTndsStart !== hasTndsEnd) fail('TNDS validity interval is incomplete.');
+  let timetableValidity = { status: 'not-declared-in-manifest' };
+  if (hasTndsStart) {
+    const validFrom = dayOnly(tndsManifest.validFrom, 'TNDS validFrom');
+    const validTo = dayOnly(tndsManifest.validTo, 'TNDS validTo');
+    if (assessmentDate < validFrom || assessmentDate > validTo) {
+      fail(`Assessment date ${assessmentDate} is outside prepared TNDS validity ${validFrom} through ${validTo}.`);
+    }
+    timetableValidity = { status: 'verified', validFrom, validTo };
   }
 
   return {
     assessmentDate,
     busSnapshotDate: snapshotDate,
     busRefreshThrough: refreshThrough,
-    tndsValidity: { validFrom, validTo },
-    withinPreparedSnapshotAndTimetableValidity: true,
+    timetableValidity,
+    withinPreparedSnapshotWindow: true,
+    withinPreparedSnapshotAndTimetableValidity: timetableValidity.status === 'verified' ? true : null,
   };
 }
 

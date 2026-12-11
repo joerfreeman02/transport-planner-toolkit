@@ -201,7 +201,13 @@ export function mergeBusTimetableSources({ bods = [], tnds = [] } = {}) {
       equivalent.sourceRecordIds = [...new Set([...(equivalent.sourceRecordIds ?? [equivalent.id]), ...(service.sourceRecordIds ?? [service.id])].map(String).filter(Boolean))];
       equivalent.sourceProviders = [...new Set([...(equivalent.sourceProviders ?? ['BODS']), provider])];
       equivalent.sourceAuthorities = [...new Set([...(equivalent.sourceAuthorities ?? ['BODS']), provider])];
-      equivalent.supplementarySourceRecords = [...(equivalent.supplementarySourceRecords ?? []), sourceRecord];
+      const supplementarySourceRecords = equivalent.supplementarySourceRecords ?? [];
+      const sourceRecordIdentity = record => record.id
+        ? `${String(record.provider ?? '').toLowerCase()}|${String(record.id).toLowerCase()}`
+        : JSON.stringify(record);
+      if (!supplementarySourceRecords.some(record => sourceRecordIdentity(record) === sourceRecordIdentity(sourceRecord))) {
+        equivalent.supplementarySourceRecords = [...supplementarySourceRecords, sourceRecord];
+      }
       if (hasScheduleVariation) {
         const note = 'Supplementary timetable variants are retained in source provenance; the BODS departure population remains primary and is not double-counted.';
         equivalent.serviceNotes = [...new Set([...(equivalent.serviceNotes ?? []), note])];

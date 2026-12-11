@@ -7,6 +7,7 @@ import { inflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { startReviewServer } from '../../tools/atlas-review/review-server.mjs';
+import { qualifyCandidateAssessmentDate } from '../../tools/atlas-bus-data/assessment-date-qualification.mjs';
 import { mockAccessRouting, mockMapTiles } from './browser-test-helpers.mjs';
 
 const [candidateDataArg, reportArg] = process.argv.slice(2);
@@ -98,8 +99,8 @@ try {
   assert.ok(['atlas-prepared-bus-data-v1', 'atlas-prepared-bus-data-v2'].includes(busManifest.schema));
   assert.ok(['atlas-prepared-bus-tnds-v1', 'atlas-prepared-bus-tnds-v2'].includes(tndsManifest.schema));
   const candidateAssessmentDate = process.env.ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE || busManifest.representativeDates?.wednesday;
-  assert.match(String(candidateAssessmentDate), /^\d{4}-\d{2}-\d{2}$/, 'Candidate assessment must use a source-derived representative date.');
-  if (busManifest.representativeDates) assert.ok(Object.values(busManifest.representativeDates).includes(candidateAssessmentDate), 'Candidate assessment date is absent from Bus source representative dates.');
+  const candidateDateQualification = qualifyCandidateAssessmentDate(candidateAssessmentDate, busManifest, tndsManifest);
+  assert.equal(candidateDateQualification.withinPreparedSnapshotWindow, true, 'Candidate assessment date must be inside the prepared Bus freshness window.');
 
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage();
@@ -298,7 +299,7 @@ try {
     busSchema: busManifest.schema, tndsSchema: tndsManifest.schema,
     browser: {
       title: await page.title(), scenario: browserScenario, selectedSite, siteConfirmedThroughUi: true, assessmentSettingsReachedThroughUi: true,
-      assessmentDate: candidateAssessmentDate, assessmentPhase, assessedStops, sourcesAndChecksVisible: sourcesAndChecks.length > 0,
+      assessmentDate: candidateAssessmentDate, dateQualification: candidateDateQualification, assessmentPhase, assessedStops, sourcesAndChecksVisible: sourcesAndChecks.length > 0,
       sourcesAndChecks, renderedRows, browserRoutes, knownOperatorRows: knownOperatorRows.length,
       tflEvidence: { responseCount: tflResponses.length, timetableResponseCount: tflTimetableResponses.length, positiveTimetableEvidenceObserved: tflTimetableEvidenceObserved, httpFailureObserved: tflHttpFailureObserved, emptyTimetableResponseObserved: tflEmptyTimetableResponseObserved, unavailableQualificationVisible: tflUnavailableQualificationVisible, responses: tflResponses, timetableResponses: tflTimetableResponses },
       missingOperatorQualificationVisible, acknowledgementRequiredAndCompleted: acknowledged,

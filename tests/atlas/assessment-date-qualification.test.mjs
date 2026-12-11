@@ -6,6 +6,10 @@ const tnds = { validFrom: '2026-12-10T00:00:00Z', validTo: '2027-09-10T23:59:59Z
 
 assert.equal(qualifyCandidateAssessmentDate('2026-12-11', bus, tnds).withinPreparedSnapshotAndTimetableValidity, true);
 assert.equal(qualifyCandidateAssessmentDate('2026-12-14', bus, tnds).withinPreparedSnapshotAndTimetableValidity, true);
+const legacyTndsQualification = qualifyCandidateAssessmentDate('2026-12-11', bus, { generatedAt: '2026-12-10T10:22:35Z' });
+assert.equal(legacyTndsQualification.withinPreparedSnapshotWindow, true);
+assert.equal(legacyTndsQualification.withinPreparedSnapshotAndTimetableValidity, null);
+assert.equal(legacyTndsQualification.timetableValidity.status, 'not-declared-in-manifest');
 assert.throws(() => qualifyCandidateAssessmentDate('2026-12-09', bus, tnds), /Bus snapshot window/);
 assert.throws(() => qualifyCandidateAssessmentDate('2026-12-19', bus, tnds), /Bus snapshot window/);
 assert.throws(() => qualifyCandidateAssessmentDate('2026-12-09', bus, { ...tnds, validFrom: '2026-12-10' }), /Bus snapshot window/);

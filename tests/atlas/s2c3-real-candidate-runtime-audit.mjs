@@ -9,6 +9,7 @@ import { createBusAssessment } from '../../src/atlas/application/bus-assessment.
 import { createSite, confirmSite } from '../../src/atlas/domain/site.mjs';
 import { buildBusWordTables } from '../../src/atlas/presentation/bus-word-export.mjs';
 import { partialTimetableQualification } from '../../src/atlas/domain/bus-source-presentation.mjs';
+import { gtfsCalendarRunsOnDate, qualifyCandidateAssessmentDate } from '../../tools/atlas-bus-data/assessment-date-qualification.mjs';
 import { launchAtlasBrowser } from './playwright-launch.mjs';
 import { findRepresentativeRegionSample } from './region-runtime-sample.mjs';
 
@@ -19,10 +20,9 @@ const repositoryRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.
 const busRoot = path.join(candidateRoot, 'atlas', 'data', 'bus');
 const tndsRoot = path.join(candidateRoot, 'atlas', 'data', 'bus-tnds');
 const candidateBusManifest = JSON.parse(await readFile(path.join(busRoot, 'manifest.json'), 'utf8'));
+const candidateTndsManifest = JSON.parse(await readFile(path.join(tndsRoot, 'manifest.json'), 'utf8'));
 const candidateAssessmentDate = process.env.ATLAS_OPTIONAL_CANDIDATE_ASSESSMENT_DATE || candidateBusManifest.representativeDates?.wednesday;
-if (!/^\d{4}-\d{2}-\d{2}$/.test(String(candidateAssessmentDate)) || !Object.values(candidateBusManifest.representativeDates ?? {}).includes(candidateAssessmentDate)) {
-  throw new Error('Candidate runtime audit requires an assessment date from the candidate Bus manifest representativeDates.');
-}
+const assessmentDateQualification = qualifyCandidateAssessmentDate(candidateAssessmentDate, candidateBusManifest, candidateTndsManifest);
 const requested = [];
 let blockedRelative = null;
 let activeControlId = null;
@@ -243,11 +243,16 @@ const chingford657 = results['normanshire-drive'].serviceRows.filter(row => row.
 const chingford657Calendar = chingford657.flatMap(row => row.calendarEvidence ?? []);
 const chingford657WeekdayCalendar = chingford657Calendar.find(calendar => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'].every(day => (calendar.daysOfWeek ?? []).includes(day))
   && !(calendar.daysOfWeek ?? []).includes('saturday') && !(calendar.daysOfWeek ?? []).includes('sunday'));
-check('chingford-657-source-calendar-retained', Boolean(chingford657WeekdayCalendar)
-  && chingford657WeekdayCalendar.validFrom === '2026-11-27'
-  && chingford657WeekdayCalendar.validTo === '2027-08-27'
-  && chingford657WeekdayCalendar.dateExceptionDetails?.some(item => item.date === '2026-11-30' && item.exceptionType === 2),
-'Route 657 must retain the original weekday GTFS calendar, its validity interval, and the no-service exception for 2026-11-30.');
+const chingford657RunsOnAssessmentDate = gtfsCalendarRunsOnDate(chingford657WeekdayCalendar, candidateAssessmentDate);
+check('chingford-657-current-source-calendar-retained', Boolean(chingford657WeekdayCalendar)
+  && chingford657WeekdayCalendar.resolutionStatus === 'resolved'
+  && Array.isArray(chingford657WeekdayCalendar.dateExceptionDetails)
+  && chingford657WeekdayCalendar.validFrom <= candidateAssessmentDate
+  && chingford657WeekdayCalendar.validTo >= candidateAssessmentDate
+  && chingford657WeekdayCalendar.daysOfWeek.includes('monday')
+  && chingford657WeekdayCalendar.daysOfWeek.includes('friday')
+  && chingford657RunsOnAssessmentDate,
+`Route 657 current GTFS weekday calendar must cover ${candidateAssessmentDate}, retain its validity and calendar exceptions, and show service only when the selected weekday is active.`);
 check('chingford-657-no-unsupported-school-only-claim', chingford657.length > 0 && chingford657.every(row => !row.schoolDayOnly),
 'Route 657 must not be labelled school-day-only from a school-named headsign alone.');
 check('pe1-call-eligible-stops', pe1CallEligibleStops.length > 0, 'PE1 has no timetable-call-eligible stops.');
@@ -273,6 +278,7 @@ const report = {
   schema: 'atlas-s2d1-real-candidate-runtime-audit-v1',
   candidateRoot,
   candidateAssessmentDate,
+  assessmentDateQualification,
   candidateBusSnapshotDate: candidateBusManifest.snapshotDate ?? null,
   candidateBusGeneratedAt: candidateBusManifest.generatedAt ?? null,
   sourceAcquisition: false,

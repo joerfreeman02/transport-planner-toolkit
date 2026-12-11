@@ -258,6 +258,36 @@ test('TNDS bounded subshards fetch only matching StopPoints and decode through t
   assert.equal(result.provenance.tndsServing, 'stop-prefix-subshards');
 });
 
+test('TNDS bounded subshards match selected StopPoints when BODS and TNDS prefix lengths differ', async () => {
+  const calls = [];
+  const selectedStop = { ...stop, id: '210013517', routes: ['230'] };
+  const bodsManifest = { ...manifest, serviceShardKeyLength: 3, serviceShards: { '210': ['services/210-bods.json'] } };
+  const tndsService = { id: 'tnds:SE:route230', routeNumber: '230', operator: 'Example TNDS', origin: 'Lyons Community Centre', destination: 'Caddington Woods', stopSchedules: { '210013517': { monday: [370, 400] } } };
+  const payload = { schema: 'atlas-prepared-bus-tnds-v2', stopPrefix: '21001', services: [tndsService] };
+  const compressed = gzipSync(JSON.stringify(payload));
+  const tndsManifest = {
+    schema: 'atlas-prepared-bus-tnds-v2', generatedAt: '2026-12-10T10:22:35Z', regions: ['SE'],
+    serviceCount: 1, serviceShardKeyLength: 5, runtimeShardMaxBytes: 8 * 1024 * 1024,
+    serviceShards: { '21001': [{ path: 'services/21001-se-0001.json.gz', stopIds: ['210013517'], uncompressedBytes: Buffer.byteLength(JSON.stringify(payload)), compressedBytes: compressed.length }], '21002': [{ path: 'services/21002-se-0001.json.gz', stopIds: ['210028151'], uncompressedBytes: 200, compressedBytes: 100 }] }
+  };
+  const fetchDifferentPrefixes = async url => {
+    const pathname = new URL(url).pathname;
+    calls.push(pathname);
+    if (pathname === '/data/manifest.json') return new Response(JSON.stringify(bodsManifest), { status: 200 });
+    if (pathname === '/data/services/210-bods.json') return new Response(JSON.stringify({ schema: 'atlas-prepared-bus-data-v1', services: [] }), { status: 200 });
+    if (pathname === '/tnds/manifest.json') return new Response(JSON.stringify(tndsManifest), { status: 200 });
+    if (pathname === '/tnds/services/21001-se-0001.json.gz') return new Response(compressed, { status: 200, headers: { 'content-type': 'application/gzip' } });
+    return new Response('', { status: 404 });
+  };
+  const adapter = createPreparedBusDataAdapter({ fetchImpl: fetchDifferentPrefixes, baseUrl: 'https://atlas.example/data/', tndsBaseUrl: 'https://atlas.example/tnds/' });
+  const result = await adapter.servicesForStops([selectedStop]);
+  assert.equal(result.ok, true);
+  assert.ok(result.data.some(row => row.id === tndsService.id), 'the matching five-character TNDS prefix is selected');
+  assert.ok(calls.includes('/tnds/services/21001-se-0001.json.gz'));
+  assert.equal(calls.includes('/tnds/services/21002-se-0001.json.gz'), false, 'unselected TNDS prefixes remain bounded');
+  assert.equal(result.provenance.tndsShardRequests, 1);
+});
+
 test('supplementary TNDS failure preserves BODS services and remains unresolved', async () => {
   const fetchWithBrokenTnds = async url => {
     const pathname = new URL(url).pathname;

@@ -578,7 +578,10 @@ export function createPreparedBusDataAdapter({
             break;
           }
           if (boundedManifest) {
-            const selectedStopIds = new Set(stopIdsByShardKey.get(key) ?? []);
+            // BODS and TNDS may use different prefix lengths. Match the TNDS
+            // prefix against the selected physical stop IDs directly rather
+            // than reusing the BODS shard-key map.
+            const selectedStopIds = new Set([...stopIds].filter(stopId => stopId.startsWith(key)));
             for (const descriptor of configured) {
               if (!descriptor || typeof descriptor.path !== 'string' || !Array.isArray(descriptor.stopIds) || !Number.isSafeInteger(descriptor.uncompressedBytes) || descriptor.uncompressedBytes < 1 || descriptor.uncompressedBytes > MAX_TNDS_RUNTIME_SHARD_BYTES) {
                 failSupplementary('invalid_response', 'Prepared supplementary timetable shard index was malformed or exceeded its bounded runtime size.', { endpoint: resolveTndsUrl('manifest.json') });

@@ -59,7 +59,8 @@ assert.match(routeEvidence, /load_and_verify\(primary_root\)/);
 assert.match(routeEvidence, /load_and_verify_tnds_snapshot\(tnds_root\)/);
 assert.match(routeEvidence, /tnds_route_evidence\(tnds_root, tnds, output_dir\)/);
 assert.match(routeEvidence, /bods_evidence\(primary_root, primary, assessment_date\)/);
-assert.match(routeEvidence, /producer\.get\("repositoryCommitSha"\) != expected_commit/);
+assert.match(routeEvidence, /raw_commit != expected_commit/);
+assert.match(routeEvidence, /if verified_lineage is None:[\s\S]*?producer\.get\("repository"\) != expected_repository[\s\S]*?producer\.get\("ref"\) != expected_ref/);
 
 for (const step of workflow.split(/(?=^      - name:)/m)) {
   if (/^\s+run:/m.test(step) && /\|\s*tee\b/.test(step)) {

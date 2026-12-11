@@ -9,6 +9,9 @@ const PROPOSED_A = ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => ({ id })).map(root =
   siteUrl: `https://joerfreeman02.github.io/atlas-tnds-${root.id.toLowerCase()}/`
 }));
 
+async function main() {
+try {
+
 function repoFromRoot(root) {
   if (typeof root.repository === 'string' && root.repository.includes('/')) return root.repository;
   const value = root.baseUrl ?? root.siteUrl;
@@ -94,3 +97,26 @@ console.log(JSON.stringify({
   })),
   warnings: result.warnings
 }, null, 2));
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const blockerCode = message.includes('ATLAS_REFERENCE_DATA_TOKEN is required')
+    ? 'MISSING_PUBLICATION_CREDENTIAL'
+    : message.includes('existing Bus data repository/site variables are required')
+      ? 'MISSING_BUS_PUBLICATION_CONFIGURATION'
+      : /HTTP 401|HTTP 403|write permission/i.test(message)
+        ? 'PUBLICATION_ACCESS_DENIED'
+        : /HTTP 5\d\d|fetch failed|timed out|ECONNRESET|ENOTFOUND/i.test(message)
+          ? 'TRANSIENT_ORIGIN_UNAVAILABLE'
+          : 'PREFLIGHT_FAILED';
+  process.stdout.write(`${JSON.stringify({
+    schema: 'atlas-au3-readonly-preflight-v1',
+    ok: false,
+    blockerCode,
+    error: message,
+    productionEligible: false
+  }, null, 2)}\n`);
+  process.exitCode = 1;
+}
+}
+
+await main();

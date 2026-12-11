@@ -13,6 +13,11 @@ on:
         required: true
         type: boolean
         default: false
+      authorize_sprint15:
+        description: Authorize the single Sprint 15 retained-evidence qualification with zero acquisition
+        required: true
+        type: boolean
+        default: false
       reuse_retained_sources:
         description: For a second attempt only, restore the exact raw source artifacts already retained from the single authorized acquisition
         required: false
@@ -600,10 +605,25 @@ jobs:
           overwrite: false
           retention-days: 90
   sprint14_retained_qualification:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.event_name == 'workflow_dispatch' && inputs.authorize_sprint14 == true && inputs.authorize_sprint13 != true
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.event_name == 'workflow_dispatch' && inputs.authorize_sprint14 == true && inputs.authorize_sprint13 != true && inputs.authorize_sprint15 != true
     uses: ./.github/workflows/atlas-sprint14-release-qualification.yml
     with:
       authorize_sprint14: ${{ inputs.authorize_sprint14 }}
+      authorize_sprint15: false
     permissions:
       actions: read
       contents: read
+    secrets:
+      ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
+
+  sprint15_retained_qualification:
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/codex/atlas-auto-updater-au3-c3-20261130' && github.event_name == 'workflow_dispatch' && inputs.authorize_sprint15 == true && inputs.authorize_sprint14 != true && inputs.authorize_sprint13 != true
+    uses: ./.github/workflows/atlas-sprint14-release-qualification.yml
+    with:
+      authorize_sprint14: false
+      authorize_sprint15: true
+    permissions:
+      actions: read
+      contents: read
+    secrets:
+      ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}

@@ -127,6 +127,28 @@ def csv_select(archive: zipfile.ZipFile, name: str, predicate) -> list[dict]:
         return [row for row in csv.DictReader(text_stream) if predicate(row)]
 
 
+def calendar_status_for_date(service_ids: list[str] | set[str], calendars: list[dict],
+                             exceptions: list[dict], assessment_date: str) -> dict[str, bool]:
+    target = date.fromisoformat(assessment_date)
+    service_dates = {str(service_id): False for service_id in service_ids}
+    for calendar in calendars:
+        service_id = str(calendar.get("service_id", ""))
+        if service_id not in service_dates:
+            continue
+        active = False
+        try:
+            start = date(int(calendar["start_date"][:4]), int(calendar["start_date"][4:6]), int(calendar["start_date"][6:8]))
+            end = date(int(calendar["end_date"][:4]), int(calendar["end_date"][4:6]), int(calendar["end_date"][6:8]))
+            active = start <= target <= end and calendar[target.strftime("%A").lower()] == "1"
+        except (KeyError, ValueError):
+            pass
+        for exception in exceptions:
+            if exception.get("service_id") == service_id and exception.get("date") == target.strftime("%Y%m%d"):
+                active = exception.get("exception_type") == "1"
+        service_dates[service_id] = active
+    return service_dates
+
+
 def gtfs_route_evidence(inner_zip: Path, route_number: str, stop_ids: set[str], assessment_date: str) -> dict:
     with zipfile.ZipFile(inner_zip) as archive:
         routes = [row for row in csv_rows(archive, "routes.txt")
@@ -149,21 +171,7 @@ def gtfs_route_evidence(inner_zip: Path, route_number: str, stop_ids: set[str], 
         stop_times = csv_select(archive, "stop_times.txt", lambda row: row.get("trip_id") in selected_trip_ids)
         all_stop_names = {row.get("stop_id"): row.get("stop_name") for row in csv_rows(archive, "stops.txt") if row.get("stop_id")}
 
-    target = date.fromisoformat(assessment_date)
-    service_dates = {service_id: False for service_id in selected_service_ids}
-    for calendar in calendars:
-        service_id = calendar["service_id"]
-        active = False
-        try:
-            start = date(int(calendar["start_date"][:4]), int(calendar["start_date"][4:6]), int(calendar["start_date"][6:8]))
-            end = date(int(calendar["end_date"][:4]), int(calendar["end_date"][4:6]), int(calendar["end_date"][6:8]))
-            active = start <= target <= end and calendar[target.strftime("%A").lower()] == "1"
-        except (KeyError, ValueError):
-            pass
-        for exception in exceptions:
-            if exception.get("service_id") == service_id and exception.get("date") == target.strftime("%Y%m%d"):
-                active = exception.get("exception_type") == "1"
-        service_dates[service_id] = active
+    service_dates = calendar_status_for_date(selected_service_ids, calendars, exceptions, assessment_date)
     return {
         "routeNumber": route_number, "rawRoutes": routes, "agencyRows": agencies,
         "matchedStopIds": sorted(stop_ids), "rawStopRows": stop_rows,

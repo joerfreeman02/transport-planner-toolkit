@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { assembleAppOnlyArtifact, artifactTreeSha256, assertApplicationPinned, assertAppOnlyPreservesData, createReleaseIdentity } from '../../tools/atlas-release/release-identity.mjs';
+import { assembleAppOnlyArtifact, assembleIsolatedTestAppArtifact, artifactTreeSha256, assertApplicationPinned, assertAppOnlyPreservesData, createReleaseIdentity } from '../../tools/atlas-release/release-identity.mjs';
 
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-release-contract-'));
 try {
@@ -33,6 +33,21 @@ try {
   /rejects isolated-test attestations and configurations/);
   await assert.rejects(assembleAppOnlyArtifact({ ...args, outputRoot: path.join(temp, 'isolated-config'),
     dataSources: { ...sources, qualificationMode: 'isolated-test' } }), /rejects isolated-test attestations and configurations/);
+  const qualificationRoot = path.join(temp, 'isolated-qualification');
+  await fs.mkdir(qualificationRoot, { recursive: true });
+  await write(qualificationRoot, '.atlas-isolated-test-qualification-root.json', JSON.stringify({ schema: 'atlas-isolated-test-qualification-root-v1', mode: 'isolated-test' }));
+  const isolatedEvidence = { schema: 'atlas-isolated-test-eligibility-evidence-v1', state: 'passed', mode: 'isolated-test', publicationVersion: sources.publicationVersion,
+    checks: { sourceAndStructuralValidation: { state: 'passed' }, deterministicAtlasSuite: { state: 'passed' }, boundedPublicationCapacity: { state: 'passed' }, mandatorySourceCoverageAndValidity: { state: 'passed' }, optionalEnrichment: { tflIbus: { state: 'unavailable' } } } };
+  const isolatedStatus = { ...status, diagnosticOnly: true, reviewOnly: true, productionEligible: false, publicationEligible: false, plannerEligible: false, isolatedTestQualification: isolatedEvidence };
+  await write(snapshot, 'atlas/data/status/manifest.json', `${JSON.stringify(isolatedStatus, null, 2)}\n`);
+  const isolatedArgs = { ...args, outputRoot: path.join(qualificationRoot, 'application-a'), dataStatus: isolatedStatus };
+  const isolatedIdentity = await assembleIsolatedTestAppArtifact({ ...isolatedArgs, qualificationRoot, attestation: isolatedEvidence });
+  assert.equal(isolatedIdentity.qualification.mode, 'isolated-test');
+  assert.equal(isolatedIdentity.application.commitSha, args.expectedApplicationSha);
+  assert.equal(JSON.parse(await fs.readFile(path.join(isolatedArgs.outputRoot, 'atlas/config/atlas-isolated-test-artifact.json'), 'utf8')).publicationVersion, sources.publicationVersion);
+  await assert.rejects(assembleIsolatedTestAppArtifact({ ...isolatedArgs, qualificationRoot, outputRoot: path.join(temp, 'outside'), attestation: isolatedEvidence }), /must remain beneath/);
+  await assert.rejects(assembleAppOnlyArtifact({ ...isolatedArgs, outputRoot: path.join(temp, 'production-from-isolated') }), /rejects isolated-test attestations/);
+  await write(snapshot, 'atlas/data/status/manifest.json', `${JSON.stringify(status, null, 2)}\n`);
   assert.equal(await fs.readFile(path.join(output, 'index.html'), 'utf8'), 'app root');
   assert.equal(await fs.readFile(path.join(output, 'atlas/assets/js/app.mjs'), 'utf8'), 'candidate app');
   await assert.rejects(fs.access(path.join(output, 'atlas/data/bus/manifest.json')));

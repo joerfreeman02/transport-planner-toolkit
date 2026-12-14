@@ -2,6 +2,7 @@
 import unittest
 import subprocess
 import re
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
@@ -65,10 +66,11 @@ class TndsWorkflowContractTests(unittest.TestCase):
         self.assertIn("normal expected snapshot ID is valid only with an explicit frozen source producer run ID", self.dispatcher)
 
     def test_default_branch_contains_tnds_trust_dispatcher_and_reusable_callee(self):
-        dispatcher = subprocess.run(["git", "show", "origin/main:.github/workflows/atlas-bus-data-refresh.yml"],
-                                    cwd=ROOT, check=True, capture_output=True, text=True).stdout
-        callee = subprocess.run(["git", "show", "origin/main:.github/workflows/atlas-bus-tnds-trust-diagnostic.yml"],
-                                cwd=ROOT, capture_output=True, text=True)
+        git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_CONFIG_")}
+        dispatcher = subprocess.run(["git", "-C", str(ROOT), "show", "origin/main:.github/workflows/atlas-bus-data-refresh.yml"],
+                                    check=True, capture_output=True, text=True, env=git_env).stdout
+        callee = subprocess.run(["git", "-C", str(ROOT), "show", "origin/main:.github/workflows/atlas-bus-tnds-trust-diagnostic.yml"],
+                                capture_output=True, text=True, env=git_env)
         self.assertIn("name: ATLAS Bus data refresh", dispatcher)
         self.assertIn("uses: ./.github/workflows/atlas-bus-tnds-trust-diagnostic.yml", dispatcher)
         self.assertEqual(callee.returncode, 0)
@@ -135,10 +137,16 @@ class TndsWorkflowContractTests(unittest.TestCase):
         self.assertIn("Cross-run checkpoint resume is allowed only from refs/heads/main", generic_resume_guard)
 
     def test_all_trust_modes_skip_primary_acquisition_and_production_jobs(self):
-        for job in ("freshness", "build-validate", "deploy", "freshness-no-op", "reference-source", "reference-diagnostic",
+        for job in ("freshness", "application-pin", "build-validate", "verify-live", "freshness-no-op", "reference-source", "reference-diagnostic",
                     "tnds-trust-offline-preflight", "tnds-trust-live-diagnostic"):
             block = workflow_job_block(self.dispatcher, job)
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+            if job in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, job)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+        self.assertNotIn("\n  deploy:\n", self.dispatcher)
+        self.assertNotIn("upload-pages-artifact", self.dispatcher)
+        self.assertNotIn("deploy-pages", self.dispatcher)
         for job, mode in (("tnds-trust-browser-offline-preflight", "offline_preflight"),
                           ("tnds-trust-browser-live", "c3_live_trust")):
             block = workflow_job_block(self.dispatcher, job)

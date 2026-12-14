@@ -1,10 +1,18 @@
 from pathlib import Path
+import re
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/atlas-bus-beta-candidate.yml"
 DISPATCHER = ROOT / ".github/workflows/atlas-bus-data-refresh.yml"
+
+
+def workflow_job_block(workflow_text, job_name):
+    match = re.search(rf"(?ms)^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)", workflow_text)
+    if not match:
+        raise AssertionError(f"Workflow job not found: {job_name}")
+    return match.group(1)
 
 
 class ReviewCandidateWorkflowContractTests(unittest.TestCase):
@@ -80,8 +88,14 @@ class ReviewCandidateWorkflowContractTests(unittest.TestCase):
         self.assertIn("refs/heads/codex/atlas-bus-beta-s2b-c2-primary-restore-topology", offline)
         candidate_job = self.dispatcher.split("\n  s2a-c1-review-candidate:\n", 1)[1]
         self.assertNotIn("refs/heads/codex/atlas-bus-beta-s2b-c2-primary-restore-topology", candidate_job)
-        for marker, next_marker in (("freshness", "build-validate"), ("build-validate", "deploy"), ("deploy", "freshness-no-op")):
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", self.dispatcher.split(f"\n  {marker}:\n", 1)[1].split(f"\n  {next_marker}:\n", 1)[0])
+        for job in ("freshness", "application-pin", "build-validate", "verify-live", "freshness-no-op"):
+            block = workflow_job_block(self.dispatcher, job)
+            if job in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, job)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+        self.assertNotIn("\n  deploy:\n", self.dispatcher)
+        self.assertNotIn("deploy-pages", self.dispatcher)
 
     def test_s2c1_branch_accepts_only_exact_zero_download_final_sha_preflight(self):
         selector = self.dispatcher.split("- name: Resolve S2C-1 exact zero-download offline preflight selector", 1)[1].split("- name: Resolve S2C-2 exact offline preflight or pinned Run #53 compose selector", 1)[0]
@@ -101,9 +115,14 @@ class ReviewCandidateWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("refs/heads/codex/atlas-bus-beta-s2c-1-national-runtime-scale", live)
         candidate = self.dispatcher.split("\n  s2a-c1-review-candidate:\n", 1)[1]
         self.assertNotIn("refs/heads/codex/atlas-bus-beta-s2c-1-national-runtime-scale", candidate)
-        for marker, next_marker in (("freshness", "build-validate"), ("build-validate", "deploy"), ("deploy", "freshness-no-op")):
-            block = self.dispatcher.split(f"\n  {marker}:\n", 1)[1].split(f"\n  {next_marker}:\n", 1)[0]
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", block)
+        for job in ("freshness", "application-pin", "build-validate", "verify-live", "freshness-no-op"):
+            block = workflow_job_block(self.dispatcher, job)
+            if job in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, job)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+        self.assertNotIn("\n  deploy:\n", self.dispatcher)
+        self.assertNotIn("deploy-pages", self.dispatcher)
 
     def test_s2c2_selector_and_candidate_route_are_narrowly_pinned(self):
         selector = self.dispatcher.split("- name: Resolve S2C-2 exact offline preflight or pinned Run #53 compose selector", 1)[1].split("- name: Resolve exact-branch TRUST browser selector", 1)[0]
@@ -117,9 +136,14 @@ class ReviewCandidateWorkflowContractTests(unittest.TestCase):
         self.assertIn("refs/heads/codex/atlas-bus-beta-s2c-2-candidate-replay-authority", candidate_job)
         live = self.dispatcher.split("  tnds-trust-browser-live:", 1)[1].split("\n  c3-primary-source:", 1)[0]
         self.assertNotIn("refs/heads/codex/atlas-bus-beta-s2c-2-candidate-replay-authority", live)
-        for marker, next_marker in (("freshness", "build-validate"), ("build-validate", "deploy"), ("deploy", "freshness-no-op")):
-            block = self.dispatcher.split(f"\n  {marker}:\n", 1)[1].split(f"\n  {next_marker}:\n", 1)[0]
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", block)
+        for job in ("freshness", "application-pin", "build-validate", "verify-live", "freshness-no-op"):
+            block = workflow_job_block(self.dispatcher, job)
+            if job in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, job)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+        self.assertNotIn("\n  deploy:\n", self.dispatcher)
+        self.assertNotIn("deploy-pages", self.dispatcher)
 
     def test_s2b_c3_accepts_only_exact_offline_preflight_or_pinned_run53_compose(self):
         selector = self.dispatcher.split("- name: Resolve S2B-C3 exact offline preflight or Run #53 compose selector", 1)[1].split("- name: Resolve exact-branch TRUST browser selector", 1)[0]
@@ -163,9 +187,14 @@ class ReviewCandidateWorkflowContractTests(unittest.TestCase):
         self.assertIn("refs/heads/codex/atlas-bus-beta-s2b-c3-run53-replay-authority", offline)
         live = self.dispatcher.split("  tnds-trust-browser-live:", 1)[1].split("\n  c3-primary-source:", 1)[0]
         self.assertNotIn("refs/heads/codex/atlas-bus-beta-s2b-c3-run53-replay-authority", live)
-        for marker, next_marker in (("freshness", "build-validate"), ("build-validate", "deploy"), ("deploy", "freshness-no-op")):
-            block = self.dispatcher.split(f"\n  {marker}:\n", 1)[1].split(f"\n  {next_marker}:\n", 1)[0]
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", block)
+        for job in ("freshness", "application-pin", "build-validate", "verify-live", "freshness-no-op"):
+            block = workflow_job_block(self.dispatcher, job)
+            if job in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, job)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+        self.assertNotIn("\n  deploy:\n", self.dispatcher)
+        self.assertNotIn("deploy-pages", self.dispatcher)
         compose_branch = selector.split("elif [[ \"$CANDIDATE_MODE\" == 'compose' ]]", 1)[1].split("else\n            echo '::error::S2B-C3 accepts only", 1)[0]
         self.assertNotIn("review_candidate_mode=restore_candidate", compose_branch)
         self.assertIn("actions: read", self.workflow)
@@ -208,9 +237,14 @@ class ReviewCandidateWorkflowContractTests(unittest.TestCase):
         self.assertIn("refs/heads/codex/atlas-bus-beta-s2a-c3-c2-compose-authority", self.dispatcher.split("  s2a-c1-review-candidate:", 1)[1])
         self.assertIn("needs.main-guard.outputs.trust_mode == 'review_candidate'", self.dispatcher)
         self.assertIn("needs.main-guard.outputs.trust_mode == ''", self.dispatcher)
-        for marker, next_marker in (("freshness", "build-validate"), ("build-validate", "deploy"), ("deploy", "freshness-no-op")):
-            block = self.dispatcher.split(f"\n  {marker}:\n", 1)[1].split(f"\n  {next_marker}:\n", 1)[0]
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", block)
+        for job in ("freshness", "application-pin", "build-validate", "verify-live", "freshness-no-op"):
+            block = workflow_job_block(self.dispatcher, job)
+            if job in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, job)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, job)
+        self.assertNotIn("\n  deploy:\n", self.dispatcher)
+        self.assertNotIn("deploy-pages", self.dispatcher)
         self.assertIn("Require successful unexpired exact-SHA offline preflight before source acquisition", self.workflow)
         self.assertIn("if: inputs.mode == 'compose'", self.workflow)
         self.assertIn("head_sha", self.workflow)

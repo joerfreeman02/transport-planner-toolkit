@@ -101,11 +101,11 @@ async function copyOverlay(source, target, prefix = '') {
   }
 }
 
-export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoot, expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest = null, ibusIndex = null, ibusStatus = null }) {
+async function assembleAppArtifact({ appRoot, snapshotRoot, outputRoot, expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest = null, ibusIndex = null, ibusStatus = null }, mode) {
   if (!validCommit(expectedApplicationSha)) throw new Error('Expected application SHA is required.');
-  if (dataStatus?.isolatedTestQualification !== undefined
+  if (mode === 'production' && (dataStatus?.isolatedTestQualification !== undefined
       || dataSources?.qualificationMode === 'isolated-test'
-      || dataSources?.isolatedTestQualification !== undefined)
+      || dataSources?.isolatedTestQualification !== undefined))
     throw new Error('Production app-only assembly rejects isolated-test attestations and configurations.');
   const identity = createReleaseIdentity({ applicationSha: expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest, ibusManifest, ibusIndex, ibusStatus });
   await fs.rm(outputRoot, { recursive: true, force: true });
@@ -174,9 +174,47 @@ export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoo
     }
   }
   await audit();
+  if (mode === 'isolated-test') {
+    identity.qualification = { mode: 'isolated-test', attestationSha256: sha256(normaliseJson(dataStatus.isolatedTestQualification)) };
+    await fs.writeFile(path.join(outputRoot, 'atlas/config/atlas-isolated-test-artifact.json'), normaliseJson({
+      schema: 'atlas-isolated-test-application-artifact-v1', mode: 'isolated-test',
+      applicationCommitSha: expectedApplicationSha.toLowerCase(), publicationVersion: dataSources.publicationVersion,
+      attestationSha256: identity.qualification.attestationSha256
+    }));
+  }
   identity.artifactTreeSha256 = await artifactTreeSha256(outputRoot);
   await fs.writeFile(path.join(outputRoot, 'atlas/config/atlas-release-identity.json'), normaliseJson(identity));
   return identity;
+}
+
+export async function assembleAppOnlyArtifact(args) {
+  return assembleAppArtifact(args, 'production');
+}
+
+export async function assembleIsolatedTestAppArtifact({ qualificationRoot, attestation, ...args }) {
+  const root = path.resolve(qualificationRoot ?? '');
+  const output = path.resolve(args.outputRoot ?? '');
+  const markerPath = path.join(root, '.atlas-isolated-test-qualification-root.json');
+  let rootMarker;
+  try { rootMarker = JSON.parse(await fs.readFile(markerPath, 'utf8')); }
+  catch { throw new Error('Isolated-test app assembly requires a marked qualification-only root.'); }
+  if (rootMarker?.schema !== 'atlas-isolated-test-qualification-root-v1' || rootMarker.mode !== 'isolated-test'
+      || output === root || !output.startsWith(`${root}${path.sep}`))
+    throw new Error('Isolated-test app output must remain beneath its marked qualification-only root.');
+  const status = args.dataStatus;
+  const evidence = status?.isolatedTestQualification;
+  if (status?.diagnosticOnly !== true || status?.reviewOnly !== true || status?.productionEligible !== false
+      || status?.publicationEligible !== false || status?.plannerEligible !== false
+      || evidence?.schema !== 'atlas-isolated-test-eligibility-evidence-v1' || evidence.state !== 'passed'
+      || evidence.mode !== 'isolated-test' || evidence.publicationVersion !== args.dataSources?.publicationVersion
+      || JSON.stringify(evidence) !== JSON.stringify(attestation))
+    throw new Error('Isolated-test app assembly requires matching, passed, review-only eligibility evidence.');
+  const checks = evidence.checks;
+  if (!checks || !Object.entries(checks).length || Object.entries(checks).some(([key, check]) => key === 'optionalEnrichment'
+      ? !['available', 'unavailable', 'expired', 'unsuitable'].includes(check?.tflIbus?.state)
+      : check?.state !== 'passed'))
+    throw new Error('Isolated-test app assembly requires passed mandatory qualification checks and a truthful optional-source state.');
+  return assembleAppArtifact(args, 'isolated-test');
 }
 
 export { sha256 };

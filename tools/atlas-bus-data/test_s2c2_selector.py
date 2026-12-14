@@ -91,9 +91,14 @@ class S2C2SelectorTests(unittest.TestCase):
         self.assertIn(branch, candidate)
         self.assertIn("needs.main-guard.outputs.trust_mode == 'review_candidate'", candidate)
         self.assertNotIn(branch, workflow.split("\n  tnds-trust-browser-live:\n", 1)[1].split("\n  c3-primary-source:\n", 1)[0])
-        for marker, next_marker in (("freshness", "build-validate"), ("build-validate", "deploy"), ("deploy", "freshness-no-op")):
+        for marker, next_marker in (("freshness", "application-pin"), ("application-pin", "build-validate"), ("build-validate", "verify-live"), ("verify-live", "freshness-no-op")):
             block = workflow.split(f"\n  {marker}:\n", 1)[1].split(f"\n  {next_marker}:\n", 1)[0]
-            self.assertIn("needs.main-guard.outputs.trust_mode == ''", block)
+            if marker in {"application-pin", "verify-live"}:
+                self.assertIn("github.ref == 'refs/heads/main'", block, marker)
+            else:
+                self.assertIn("needs.main-guard.outputs.trust_mode == ''", block, marker)
+        self.assertNotIn("\n  deploy:\n", workflow)
+        self.assertNotIn("deploy-pages", workflow)
         candidate_workflow = (ROOT / ".github/workflows/atlas-bus-beta-candidate.yml").read_text(encoding="utf-8")
         self.assertNotIn("pages: write", candidate_workflow)
         self.assertNotIn("deploy-pages", candidate_workflow)

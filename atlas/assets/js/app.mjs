@@ -69,6 +69,9 @@ if (runtimePublishedApplication) {
   }
 }
 const configuredAtlasDataSources = runtimeDataPublication?.config ?? atlasDataSources;
+if (runtimeDataPublication?.pointer?.publicationVersion) {
+  $('activeDataPublication').textContent = runtimeDataPublication.pointer.publicationVersion;
+}
 const runtimeIbusState = runtimeDataPublication?.status?.optionalSources?.tflIbus?.state ?? 'unavailable';
 const optionalIbusUnavailable = runtimePublishedApplication && runtimeIbusState !== 'available';
 if (optionalIbusUnavailable) {

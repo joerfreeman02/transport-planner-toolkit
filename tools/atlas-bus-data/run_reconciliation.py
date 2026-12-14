@@ -5,6 +5,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import tempfile
@@ -55,10 +56,16 @@ def _read_metadata(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
 def _assert_commit_ancestor(producer_commit: str, current_commit: str, repository_root: Path) -> None:
     if len(producer_commit) != 40 or len(current_commit) != 40:
         raise ValueError("Checkpoint producer/current commit identity is malformed")
-    result = subprocess.run(["git", "merge-base", "--is-ancestor", producer_commit, current_commit],
-                            cwd=repository_root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if result.returncode != 0:
+    # Host environments may inject a partial GIT_CONFIG_COUNT array (for
+    # example, a blank credential-helper value). These checks are local and
+    # must not depend on that injected configuration or on credential helpers.
+    git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_CONFIG_")}
+    result = subprocess.run(["git", "-C", str(repository_root), "merge-base", "--is-ancestor", producer_commit, current_commit],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False, env=git_env)
+    if result.returncode == 1:
         raise ValueError("Checkpoint producer commit is not an ancestor of this controlled branch commit")
+    if result.returncode != 0:
+        raise RuntimeError(f"Could not verify checkpoint Git ancestry (exit {result.returncode}): {result.stderr.strip()}")
 
 
 def validate_checkpoint_lineage(manifest: dict[str, Any], *, branch: str, commit: str, repository: str,
@@ -367,8 +374,13 @@ def run(primary_path: Path, tnds_path: Path, primary_expected: dict, tnds_expect
     for manifest in (primary_manifest, tnds_manifest):
         if manifest.get("checkpointProducerRunId") != str(producer_run_id):
             raise ValueError("Checkpoint producer run mismatch")
+        # Lineage is a property of this checkout, not of the caller's current
+        # directory. Test discovery and other supported invocations may run
+        # the command from a nested directory, so anchor Git ancestry checks
+        # to this script's repository root.
+        repository_root = Path(__file__).resolve().parents[2]
         validate_checkpoint_lineage(manifest, branch=branch, commit=commit,
-                                    repository=repository, repository_root=Path.cwd())
+                                    repository=repository, repository_root=repository_root)
     if primary_manifest.get("sourceSnapshotId") != PRIMARY_SNAPSHOT:
         raise ValueError("Primary checkpoint source snapshot mismatch")
     if tnds_manifest.get("sourceSnapshotId") != TNDS_SNAPSHOT:

@@ -49,7 +49,7 @@ assert.match(app, /const reviewRequired = \(currentBusResult\?\.reviewItems\?\.l
 assert.match(html, /atlas-mark-node-one[\s\S]*atlas-mark-path-three[\s\S]*atlas-mark-complete/);
 assert.match(workspaceCss, /atlas-a-stage-one[\s\S]*atlas-a-stage-complete/);
 assert.match(workspaceCss, /#taskStatus\[aria-busy="true"\]/);
-for (const id of ['dataStatusMessage', 'preparedDataDate', 'naptanDataState', 'bodsDataState', 'tndsDataDate', 'tflDataState', 'updateBusData', 'refreshDataStatus', 'recommendedSelection', 'selectAllRows', 'clearAllRows', 'toggleDetailedEvidence', 'serviceDetailPanel', 'assessmentScope', 'radius', 'taskStatus', 'taskStatusMessage', 'taskStatusProgress', 'taskStatusProgressText', 'taskStatusStages', 'serviceSummaryMethodology']) assert.match(html, new RegExp(`id="${id}"`));
+for (const id of ['dataStatusMessage', 'activeDataPublication', 'preparedDataDate', 'naptanDataState', 'bodsDataState', 'tndsDataDate', 'tflDataState', 'updateBusData', 'refreshDataStatus', 'recommendedSelection', 'selectAllRows', 'clearAllRows', 'toggleDetailedEvidence', 'serviceDetailPanel', 'assessmentScope', 'radius', 'taskStatus', 'taskStatusMessage', 'taskStatusProgress', 'taskStatusProgressText', 'taskStatusStages', 'serviceSummaryMethodology']) assert.match(html, new RegExp(`id="${id}"`));
 assert.match(html, /<progress id="taskStatusProgress"/);
 assert.equal((html.match(/data-task-stage=/g) ?? []).length, 5);
 assert.match(app, /progressElement:\s*\$\('taskStatusProgress'\)/);

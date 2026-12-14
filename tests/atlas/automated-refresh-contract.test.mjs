@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const workflow = fs.readFileSync(path.join(root, '.github/workflows/atlas-bus-data-refresh.yml'), 'utf8');
+const balancedMeasure = fs.readFileSync(path.join(root, 'tools/atlas-data-publication/measure-both-banks.mjs'), 'utf8');
 const frozenDiagnostic = fs.readFileSync(path.join(root, '.github/workflows/atlas-reference-data-diagnostic.yml'), 'utf8');
 const publication = fs.readFileSync(path.join(root, 'tools/atlas-data-publication/publication.mjs'), 'utf8');
 const validator = fs.readFileSync(path.join(root, 'tools/atlas-data-publication/validate-publication.mjs'), 'utf8');
@@ -95,6 +96,11 @@ assert.match(workflow, /ATLAS_CANDIDATE_CACHE_KEY: atlas-verified-candidate-chec
 assert.doesNotMatch(workflow, /restore-keys:/);
 assert.match(workflow, /candidate-checkpoint\.mjs --restore/);
 assert.match(workflow, /candidate-checkpoint\.mjs --create/);
+assert.match(workflow, /measure-both-banks\.mjs[\s\S]*--primary-output pages-site\/atlas\/config\/atlas-candidate-measurement\.json[\s\S]*--alternate-output "\$RUNNER_TEMP\/atlas-alternate-candidate-measurement\.json"/);
+assert.match(workflow, /finalize_candidate_eligibility\.py[\s\S]*--alternate-measurement "\$RUNNER_TEMP\/atlas-alternate-candidate-measurement\.json"/);
+assert.match(balancedMeasure, /service-shard-balanced-v1/);
+assert.match(balancedMeasure, /ten unique root identities/);
+assert.match(balancedMeasure, /same TNDS candidate payload/);
 assert.match(workflow, /--gate-candidate-validation passed/);
 assert.match(workflow, /--gate-deterministic-checks passed/);
 assert.match(workflow, /--gate-capacity-measurement passed/);

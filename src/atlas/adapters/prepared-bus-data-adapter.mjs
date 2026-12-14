@@ -231,6 +231,8 @@ async function requestPreparedJson({ url, fetchImpl, timeoutMs, maxDecompressedB
   try {
     const response = await fetchImpl(url, { signal: controller.signal, headers: { Accept: 'application/json, application/gzip' } });
     if (!response.ok) return { ok: false, code: 'http_failure', status: response.status, message: `Source returned HTTP ${response.status}.` };
+    let rawBytes = null;
+    try { rawBytes = await response.clone().arrayBuffer(); } catch { /* Runtime identity checks fail closed if exact bytes are unavailable. */ }
     let body;
     const declaredBytes = Number(response.headers?.get?.('content-length'));
     if (maxDecompressedBytes && Number.isFinite(declaredBytes) && declaredBytes > maxDecompressedBytes) return { ok: false, code: 'invalid_response', status: response.status, message: 'Prepared supplementary timetable shard exceeds its bounded runtime size.' };
@@ -276,7 +278,7 @@ async function requestPreparedJson({ url, fetchImpl, timeoutMs, maxDecompressedB
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     body = new TextDecoder().decode(bytes);
-    try { return { ok: true, status: response.status, data: JSON.parse(body) }; }
+    try { return { ok: true, status: response.status, data: JSON.parse(body), rawBytes }; }
     catch { return { ok: false, code: 'invalid_response', status: response.status, message: 'Prepared bus data was not valid JSON.' }; }
   } catch (error) {
     return { ok: false, code: error?.name === 'AbortError' ? 'timeout' : 'unavailable_source', status: null, message: error?.name === 'AbortError' ? 'Prepared bus data timed out.' : 'Prepared bus data could not be loaded.' };
@@ -323,6 +325,7 @@ export function createPreparedBusDataAdapter({
   busFileUrl = null,
   tndsFileUrl = null,
   nptgFileUrl = null,
+  fileIntegrity = null,
   clock = () => new Date(),
   timeoutMs = 20000
 } = {}) {
@@ -334,11 +337,32 @@ export function createPreparedBusDataAdapter({
   let nptgManifestPromise = null;
   const documentPromises = new Map();
 
+  async function verifyFileIntegrity(dataset, relativePath, response) {
+    if (!response?.ok || typeof fileIntegrity !== 'function') return response;
+    const expected = fileIntegrity(dataset, relativePath);
+    if (!expected || !/^[0-9a-f]{64}$/i.test(String(expected.sha256 ?? ''))
+        || !(response.rawBytes instanceof ArrayBuffer || response.rawBytes instanceof Uint8Array))
+      return { ok: false, code: 'integrity_mismatch', message: 'The selected national data file has no usable identity in the pinned publication.' };
+    const bytes = response.rawBytes instanceof Uint8Array ? response.rawBytes : new Uint8Array(response.rawBytes);
+    if (expected.bytes !== null && expected.bytes !== undefined && bytes.byteLength !== expected.bytes)
+      return { ok: false, code: 'integrity_mismatch', message: 'The selected national data file size differs from the pinned publication.' };
+    if (!globalThis.crypto?.subtle)
+      return { ok: false, code: 'integrity_unavailable', message: 'This browser cannot verify the selected national data file identity.' };
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+    const actual = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+    return actual === expected.sha256.toLowerCase()
+      ? response
+      : { ok: false, code: 'integrity_mismatch', message: 'The selected national data file differs from the pinned publication.' };
+  }
+
   async function loadJson(relativePath, forceRefresh = false) {
     if (forceRefresh) documentPromises.delete(relativePath);
-    if (!documentPromises.has(relativePath)) documentPromises.set(relativePath, relativePath.endsWith('.gz')
-      ? requestPreparedJson({ url: resolveBusUrl(relativePath), fetchImpl, timeoutMs })
-      : requestJson({ url: resolveBusUrl(relativePath), fetchImpl, timeoutMs }));
+    if (!documentPromises.has(relativePath)) documentPromises.set(relativePath, (async () => {
+      const response = await (relativePath.endsWith('.gz')
+        ? requestPreparedJson({ url: resolveBusUrl(relativePath), fetchImpl, timeoutMs })
+        : requestJson({ url: resolveBusUrl(relativePath), fetchImpl, timeoutMs }));
+      return verifyFileIntegrity('bus', relativePath, response);
+    })());
     const response = await documentPromises.get(relativePath);
     if (!response.ok) documentPromises.delete(relativePath);
     return response;
@@ -625,7 +649,8 @@ export function createPreparedBusDataAdapter({
       for (const selected of [...new Map(shardPaths.map(row => [row.descriptor.path, row])).values()]) {
         if (supplementaryFailure) break;
         const file = selected.descriptor.path;
-        const response = await (file.endsWith('.gz') ? requestPreparedJson({ url: resolveTndsUrl(file), fetchImpl, timeoutMs, maxDecompressedBytes: MAX_TNDS_RUNTIME_SHARD_BYTES }) : requestJson({ url: resolveTndsUrl(file), fetchImpl, timeoutMs }));
+        const fetched = await (file.endsWith('.gz') ? requestPreparedJson({ url: resolveTndsUrl(file), fetchImpl, timeoutMs, maxDecompressedBytes: MAX_TNDS_RUNTIME_SHARD_BYTES }) : requestJson({ url: resolveTndsUrl(file), fetchImpl, timeoutMs }));
+        const response = await verifyFileIntegrity('tnds', file, fetched);
         if (!response.ok) {
           failSupplementary(response.code || 'unavailable_source', `Prepared supplementary timetable shard could not be loaded: ${file}.`, { endpoint: resolveTndsUrl(file), failedShard: file });
           continue;

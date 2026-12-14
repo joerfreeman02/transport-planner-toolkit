@@ -455,7 +455,16 @@ export async function preparePublications({ candidateSite, busRepository, tndsRe
   for (const root of allocation.roots) { const source = candidateBank.roots.find(item => item.id === root.id); for (const file of root.files.filter(item => item.path.toLowerCase().startsWith('services/'))) tndsPathMap[file.path] = snapshotUrl(source.siteUrl); }
   const rollbackRoots = previousConfig?.datasets?.tnds?.activeRoots ?? previousConfig?.datasets?.tnds?.roots ?? [];
   const nptgDataset = nptg ? { baseUrl: nptg.baseUrl, slot: nptg.slot, manifest: 'manifest.json', publicationManifest: null, sourceSha256: nptg.manifest.source.sha256, schema: nptg.manifest.schema } : null;
-  const config = buildAtlasDataSources({ publicationVersion, generatedAt, busSiteUrl, tndsSiteUrl, busSlot: bus.candidateSlot, tndsBaseUrl: configRoots[0]?.baseUrl, tndsPathMap, tndsPublicationRoots: configRoots, activeTndsBank: candidateBank.id, rollbackTndsBank: activeTndsBank ? { id: String(activeTndsBank), roots: rollbackRoots } : null, rollbackPublication: createRollbackPublicationSnapshot(previousConfig), tndsBanks: banks.map(bank => ({ id: bank.id, rootIds: bank.roots.map(root => root.id), allocationMode: bank.allocationMode })), nptgDataset });
+  const runtimeBanks = banks.map(bank => ({
+    id: bank.id,
+    allocationMode: bank.allocationMode,
+    roots: bank.roots.map(root => ({
+      id: root.id,
+      baseUrl: snapshotUrl(root.siteUrl),
+      regions: root.regions ?? []
+    }))
+  }));
+  const config = buildAtlasDataSources({ publicationVersion, generatedAt, busSiteUrl, tndsSiteUrl, busSlot: bus.candidateSlot, tndsBaseUrl: configRoots[0]?.baseUrl, tndsPathMap, tndsPublicationRoots: configRoots, activeTndsBank: candidateBank.id, rollbackTndsBank: activeTndsBank ? { id: String(activeTndsBank), roots: rollbackRoots } : null, rollbackPublication: createRollbackPublicationSnapshot(previousConfig), tndsBanks: runtimeBanks, nptgDataset });
   await fs.mkdir(path.dirname(configOutput), { recursive: true }); await fs.writeFile(configOutput, renderAtlasDataSourcesModule(config)); await fs.writeFile(configOutput.replace(/\.mjs$/i, '.json'), `${JSON.stringify(config, null, 2)}\n`);
   return { config, bus, nptg, tnds, tndsAllocation: allocation, candidateBank, banks, safetyLimitBytes: SAFE_PUBLICATION_LIMIT_BYTES, pagesLimitBytes: PAGES_DATASET_LIMIT_BYTES, safetyMarginBytes: PUBLICATION_SAFETY_MARGIN_BYTES };
 }

@@ -110,6 +110,7 @@ permissions:
 env:
   ATLAS_BUS_DATA_REPOSITORY: ${{ vars.ATLAS_BUS_DATA_REPOSITORY }}
   ATLAS_BUS_DATA_SITE_URL: ${{ vars.ATLAS_BUS_DATA_SITE_URL }}
+  ATLAS_RUNTIME_DATA_ENDPOINT: https://joerfreeman02.github.io/atlas-bus-data/active.json
   ATLAS_TNDS_BANKS_JSON: ${{ vars.ATLAS_TNDS_BANKS_JSON }}
   ATLAS_REFERENCE_DATA_BRANCH: ${{ vars.ATLAS_REFERENCE_DATA_BRANCH || 'pages-publish' }}
 
@@ -729,8 +730,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.x'
-      - name: Obtain deployed last-known-good configuration and manifests
-        run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good
+      - name: Obtain the active runtime data publication independently of the application
+        run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good "$ATLAS_RUNTIME_DATA_ENDPOINT"
       - name: Decide whether a full refresh is required
         id: decision
         env:
@@ -761,7 +762,7 @@ jobs:
       - name: Fetch current release identity and fail closed on legacy or invalid publication
         id: pin
         run: |
-          node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good
+          node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good "$ATLAS_RUNTIME_DATA_ENDPOINT"
           python - <<'PY'
           import json,re,subprocess
           from pathlib import Path
@@ -769,31 +770,17 @@ jobs:
           app=identity.get('application') or {}
           if identity.get('schema')!='atlas-release-identity-v1': raise SystemExit('Published release identity schema is missing or unsupported; stopping before refresh/acquisition.')
           if not re.fullmatch(r'[0-9a-f]{40}',str(app.get('commitSha',''))): raise SystemExit('Published application commit identity is invalid.')
-          if app.get('version') not in ('2.0.0-beta.1','2.0.0-beta.2') or not app.get('build'): raise SystemExit('Published application version/build is unsupported.')
+          if app.get('version') != '2.0.0-beta.2' or not app.get('build'): raise SystemExit('Independent runtime data activation requires the compatible ATLAS Bus 2.0.0-beta.2 application.')
           subprocess.run(['git','cat-file','-e',app['commitSha']+'^{commit}'],check=True)
           subprocess.run(['git','merge-base','--is-ancestor',app['commitSha'],'origin/main'],check=True)
-          data=identity.get('data') or {}
-          for key in ('publicationVersion','dataSourcesSha256','busManifestSha256','tndsManifestSha256'):
-              if not data.get(key): raise SystemExit('Published application/data identity is incomplete: '+key)
-          import hashlib
-          def digest(value): return hashlib.sha256((json.dumps(value,indent=2)+'\n').encode()).hexdigest()
-          base=Path('last-known-good/atlas/data')
+          app_source=subprocess.run(['git','show',app['commitSha']+':atlas/assets/js/app.mjs'],check=True,capture_output=True,text=True).stdout
+          endpoint_source=subprocess.run(['git','show',app['commitSha']+':atlas/config/atlas-runtime-data-endpoint.mjs'],check=True,capture_output=True,text=True).stdout
+          if 'loadRuntimeDataSources' not in app_source or 'atlas-bus-data/active.json' not in endpoint_source:
+              raise SystemExit('Published Beta.2 application commit does not contain the approved independent runtime data loader.')
+          pointer=json.loads(Path('last-known-good/active-runtime-pointer.json').read_text())
           sources=json.loads(Path('last-known-good/atlas/config/atlas-data-sources.json').read_text())
-          if digest(sources)!=data['dataSourcesSha256']: raise SystemExit('Live data-source configuration differs from the published release identity.')
-          if digest(json.loads((base/'bus/manifest.json').read_text()))!=data['busManifestSha256']: raise SystemExit('Live Bus manifest differs from the published release identity.')
-          tnds=[]
-          for p in (base/'bus-tnds').rglob('manifest.json'): tnds.append(json.loads(p.read_text()))
-          if sorted(map(digest,tnds))!=sorted(data['tndsManifestSha256']): raise SystemExit('Live TNDS manifest identities differ from the published release identity.')
-          im,ii=data.get('ibusManifestSha256'),data.get('ibusIndexSha256')
-          if bool(im)!=bool(ii): raise SystemExit('Published optional iBus identity is partial.')
-          ibus_state=(data.get('optionalSources') or {}).get('tflIbus',{}).get('state') or ('available' if im else 'unavailable')
-          if ibus_state not in ('available','expired','unavailable','unsuitable'): raise SystemExit('Published optional iBus state is unsupported.')
-          if im:
-              ibus=json.loads((base/'tfl-ibus/manifest.json').read_text())
-              index=json.loads((base/'tfl-ibus'/ibus['indexPath']).read_text())
-              if digest(ibus)!=im or digest(index)!=ii: raise SystemExit('Live optional iBus identity differs from the published release identity.')
-          elif ibus_state not in ('unavailable','unsuitable'):
-              raise SystemExit('Published optional iBus state requires source identity files.')
+          if pointer.get('publicationVersion') != sources.get('publicationVersion'):
+              raise SystemExit('Active runtime pointer and independently published data configuration do not match.')
           import os
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write('app_sha='+app['commitSha']+'\nversion='+app['version']+'\nbuild='+app['build']+'\n')
@@ -813,8 +800,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pages: write
-      id-token: write
     env:
       ATLAS_DIAGNOSTIC_ONLY: ${{ inputs.measure_only || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
       ATLAS_PINNED_APPLICATION_SHA: ${{ needs.application-pin.outputs.app_sha }}
@@ -866,7 +851,7 @@ jobs:
           test -n "$ATLAS_TNDS_BANKS_JSON"
           test -n "${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}"
       - name: Obtain last-known-good deployed metadata
-        run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good
+        run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good "$ATLAS_RUNTIME_DATA_ENDPOINT"
       - name: Restore the approved app identity, current configuration and optional iBus snapshot into the full-site base
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true
         run: |
@@ -1044,6 +1029,7 @@ jobs:
           ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
         run: |
           node tools/atlas-data-publication/select-bank.mjs --config last-known-good/atlas/config/atlas-data-sources.json --banks-json "$ATLAS_TNDS_BANKS_JSON" --output publication-config/bank-plan.json --repository-root reference-data/tnds
+          node --input-type=module -e "import fs from 'node:fs'; const p=JSON.parse(fs.readFileSync('publication-config/bank-plan.json')); if(p.banks?.length!==2||p.banks.some(b=>b.roots?.length!==5||b.allocationMode!=='service-shard-balanced-v1')) throw new Error('Both TNDS banks must define five roots and service-shard-balanced-v1 allocation.'); const ids=p.banks.flatMap(b=>b.roots.map(r=>r.id)); if(new Set(ids).size!==10) throw new Error('The two TNDS banks must use ten unique root identities.'); console.log('Both five-root TNDS banks use the required shard-balanced allocation.');"
           node tools/atlas-data-publication/checkout-bank.mjs --plan publication-config/bank-plan.json --branch "$ATLAS_REFERENCE_DATA_BRANCH"
       - name: Prepare all bounded publications and candidate application configuration
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true
@@ -1066,6 +1052,14 @@ jobs:
       - name: Validate every candidate root and exact cross-root allocation
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true
         run: node tools/atlas-data-publication/validate-publication.mjs --config publication-config/atlas-data-sources.json
+      - name: Prepare immutable runtime data identity and activation pointer
+        if: github.ref == 'refs/heads/main' && inputs.measure_only != true
+        run: node tools/atlas-data-publication/runtime-activation.mjs --config publication-config/atlas-data-sources.json --status pages-site/atlas/data/status/manifest.json --bus-repository reference-data/bus --bank-plan publication-config/bank-plan.json
+      - name: Publish versioned runtime configuration and activate data only
+        if: github.ref == 'refs/heads/main' && inputs.measure_only != true
+        env:
+          ATLAS_REFERENCE_DATA_TOKEN: ${{ secrets.ATLAS_REFERENCE_DATA_TOKEN }}
+        run: node tools/atlas-data-publication/publish-snapshot.mjs --repository reference-data/bus --branch "$ATLAS_REFERENCE_DATA_BRANCH" --message "Activate ATLAS Bus data snapshot ${{ github.run_id }}"
       - name: Install validated application data-source configuration
         if: github.ref == 'refs/heads/main' && inputs.measure_only != true
         run: |
@@ -1094,74 +1088,35 @@ jobs:
           test -f pages-site/atlas/index.html
           test -f pages-site/atlas/data/status/manifest.json
           if [ "$ATLAS_DIAGNOSTIC_ONLY" != "true" ]; then test -f pages-site/atlas/config/atlas-data-sources.mjs; test -f pages-site/atlas/config/atlas-data-sources.json; else test -f pages-site/atlas/config/atlas-candidate-measurement.json; fi
-      - name: Configure GitHub Pages
-        if: github.ref == 'refs/heads/main' && inputs.measure_only != true
-        uses: actions/configure-pages@v5
-      - name: Upload validated Pages artifact
-        if: github.ref == 'refs/heads/main' && inputs.measure_only != true
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: pages-site
-
-  deploy:
-    name: Deploy validated Pages artifact
-    needs: [main-guard, freshness, build-validate]
-    if: inputs.prepared_schema != 'v2' && needs.main-guard.outputs.trust_mode == '' && needs.freshness.outputs.refresh_required == 'true' && needs.build-validate.result == 'success' && github.ref == 'refs/heads/main' && inputs.measure_only != true
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-    steps:
-      - uses: actions/deploy-pages@v4
-
   verify-live:
-    name: Verify published app pin and data identities
-    needs: [application-pin, build-validate, deploy]
-    if: needs.deploy.result == 'success' && github.ref == 'refs/heads/main' && inputs.measure_only != true
+    name: Verify data-only activation and unchanged application
+    needs: [application-pin, build-validate]
+    if: needs.build-validate.result == 'success' && github.ref == 'refs/heads/main' && inputs.measure_only != true
     runs-on: ubuntu-latest
     steps:
-      - name: Confirm the live app is unchanged and the data publication is exact
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+      - name: Verify active runtime data and unchanged application identity
         env:
           EXPECTED_SHA: ${{ needs.application-pin.outputs.app_sha }}
           EXPECTED_VERSION: ${{ needs.application-pin.outputs.version }}
           EXPECTED_BUILD: ${{ needs.application-pin.outputs.build }}
           EXPECTED_PUBLICATION: ${{ needs.build-validate.outputs.publication_version }}
         run: |
-          for n in $(seq 1 30); do curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-release-identity.json' -o "$RUNNER_TEMP/identity.json" && break; sleep 10; done
-          curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-data-sources.json' -o "$RUNNER_TEMP/config.json"
-          curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/data/status/manifest.json' -o "$RUNNER_TEMP/status.json"
-          python - "$RUNNER_TEMP/identity.json" "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/status.json" <<'PY'
-          import hashlib,json,os,sys,urllib.parse,urllib.request
-          identity=json.load(open(sys.argv[1])); config=json.load(open(sys.argv[2])); status=json.load(open(sys.argv[3]))
-          app=identity.get('application') or {}; data=identity.get('data') or {}
-          if (app.get('commitSha'),app.get('version'),app.get('build'))!=(os.environ['EXPECTED_SHA'],os.environ['EXPECTED_VERSION'],os.environ['EXPECTED_BUILD']): raise SystemExit('Live application identity changed during data refresh.')
-          if data.get('publicationVersion')!=os.environ['EXPECTED_PUBLICATION']: raise SystemExit('Live data publication version differs from the assembled artifact.')
-          def digest(value): return hashlib.sha256((json.dumps(value,indent=2)+'\n').encode()).hexdigest()
-          if digest(config)!=data.get('dataSourcesSha256'): raise SystemExit('Live data-source config differs from the published identity.')
-          if digest(status)!=data.get('dataStatusSha256'): raise SystemExit('Live data-status manifest differs from the published identity.')
-          if (status.get('generatedAt') or status.get('snapshotDate') or status.get('candidateGeneratedAt'))!=data.get('currentness'): raise SystemExit('Live data currentness differs from the published identity.')
-          base='https://joerfreeman02.github.io/transport-planner-toolkit/atlas/'; cfgbase=base+'config/'
-          def get_json(url):
-            with urllib.request.urlopen(url,timeout=45) as response: return json.loads(response.read())
-          bus=config['datasets']['bus']; busbase=urllib.parse.urljoin(cfgbase,bus['baseUrl'])
-          if digest(get_json(urllib.parse.urljoin(busbase,bus.get('manifest','manifest.json'))))!=data.get('busManifestSha256'): raise SystemExit('Live Bus manifest mismatch.')
-          tnds=config['datasets']['tnds']; roots=tnds.get('activeRoots') or tnds.get('roots') or []
-          manifests=sorted(digest(get_json(urllib.parse.urljoin(urllib.parse.urljoin(cfgbase,x['baseUrl']),tnds.get('manifest','manifest.json')))) for x in roots)
-          if manifests!=sorted(data.get('tndsManifestSha256') or []): raise SystemExit('Live TNDS root manifests mismatch.')
-          im,ii=data.get('ibusManifestSha256'),data.get('ibusIndexSha256')
-          if bool(im)!=bool(ii): raise SystemExit('Live optional iBus identity is partial.')
-          ibus_state=(data.get('optionalSources') or {}).get('tflIbus',{}).get('state') or ('available' if im else 'unavailable')
-          if im:
-              ibus=get_json(urllib.parse.urljoin(base+'data/tfl-ibus/','manifest.json'))
-              if digest(ibus)!=im: raise SystemExit('Live optional iBus manifest mismatch.')
-              if digest(get_json(urllib.parse.urljoin(base+'data/tfl-ibus/',ibus['indexPath'])))!=ii: raise SystemExit('Live optional iBus index mismatch.')
-          elif ibus_state not in ('unavailable','unsuitable'): raise SystemExit('Live optional iBus status has no matching source identity.')
-          if not identity.get('artifactTreeSha256'): raise SystemExit('Live release identity has no artifact tree digest.')
-          print('Live application and refreshed data identities match the validated Pages artifact.')
+          node tools/atlas-data-publication/verify-runtime-activation.mjs "$ATLAS_RUNTIME_DATA_ENDPOINT" "$EXPECTED_PUBLICATION"
+          curl --fail --silent --show-error 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/config/atlas-release-identity.json' -o "$RUNNER_TEMP/identity.json"
+          python - "$RUNNER_TEMP/identity.json" <<'PY'
+          import json,os,sys
+          app=json.load(open(sys.argv[1])).get('application') or {}
+          actual=(app.get('commitSha'),app.get('version'),app.get('build'))
+          expected=(os.environ['EXPECTED_SHA'],os.environ['EXPECTED_VERSION'],os.environ['EXPECTED_BUILD'])
+          if actual!=expected: raise SystemExit(f'Application identity changed during data-only publication: {actual!r} != {expected!r}')
+          print('Runtime data pointer is active and application identity is unchanged.')
           PY
-
   freshness-no-op:
     name: Confirm already-fresh Bus data
     needs: [main-guard, freshness, build-validate]

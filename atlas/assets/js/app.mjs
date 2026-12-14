@@ -106,6 +106,9 @@ const preparedBusData = createPreparedBusDataAdapter({
   nptgBaseUrl: nptgConfigured ? atlasData.baseUrl('nptg') : null,
   busFileUrl: relativePath => atlasData.fileUrl('bus', relativePath),
   tndsFileUrl: relativePath => atlasData.fileUrl('tnds', relativePath),
+  fileIntegrity: configuredAtlasDataSources.runtimeFileIntegrity
+    ? (dataset, relativePath) => atlasData.fileIntegrity(dataset, relativePath)
+    : null,
   nptgFileUrl: nptgConfigured ? relativePath => atlasData.fileUrl('nptg', relativePath) : null
 });
 const referenceData = createAtlasReferenceData({ adapter: preparedBusData });

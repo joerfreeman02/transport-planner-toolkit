@@ -9,6 +9,8 @@ await import('./naptan-bus-stop-adapter.test.mjs');
 await import('./bus-stop-discovery.test.mjs');
 await import('./prepared-bus-data-adapter.test.mjs');
 await import('./runtime-data-configuration.test.mjs');
+await import('./runtime-data-file-integrity.test.mjs');
+await import('./runtime-activation.test.mjs');
 await import('./tnds-runtime-shard-browser.test.mjs');
 await import('./bus-timetable-merge.test.mjs');
 await import('./bus-timetable-merge-semantic.test.mjs');

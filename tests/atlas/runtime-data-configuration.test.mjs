@@ -21,8 +21,12 @@ const makeConfig = (version = 's18-data-1', generatedAt = '2026-12-11T10:00:00Z'
 };
 const manifests = {
   [`${origin}${prefix}bus/manifest.json`]: { schema: 'bus', version: 's18-data-1' },
+  [`${origin}${prefix}bus/publication-manifest.json`]: { schema: 'atlas-reference-data-publication-v4', dataset: 'bus', publicationVersion: 's18-data-1', payload: { files: [{ path: 'services/21002.json.gz', bytes: 4, sha256: 'a'.repeat(64) }] } },
   [`${origin}${prefix}nptg/manifest.json`]: { schema: 'nptg', version: 's18-data-1' },
-  ...Object.fromEntries(['a1', 'a2', 'a3', 'a4', 'a5'].map(id => [`${origin}${prefix}tnds/${id}/manifest.json`, { schema: 'tnds', root: id }]))
+  ...Object.fromEntries(['a1', 'a2', 'a3', 'a4', 'a5'].flatMap(id => [
+    [`${origin}${prefix}tnds/${id}/manifest.json`, { schema: 'tnds', root: id }],
+    [`${origin}${prefix}tnds/${id}/publication-manifest.json`, { schema: 'atlas-reference-data-publication-v4', dataset: 'tnds', bankId: 'A', rootId: id, publicationVersion: 's18-data-1', payload: { files: [{ path: `services/EA/${id}.json.gz`, bytes: 4, sha256: id.padEnd(64, 'a').slice(0, 64) }] } }]
+  ]))
 };
 const status = { schema: 'atlas-data-status-v1', publicationVersion: 's18-data-1', diagnosticOnly: false, productionEligible: true, publicationEligible: true, plannerEligible: true,
   optionalSources: { tflIbus: { state: 'unavailable', reason: 'not included in this national candidate' } } };
@@ -36,7 +40,9 @@ async function fixture({ version = 's18-data-1', generatedAt, statusValue, mutat
     configurationPath: `config/versions/${version}.json`, configurationSha256: badConfigHash ? '0'.repeat(64) : await hash(configText),
     applicationCompatibility: { minimumVersion: '2.0.0-beta.2', maximumVersion: '2.0.0-beta.2' }, statusPath: 'data/status/manifest.json',
     manifestIdentity: { busSha256: await hash(manifestTexts[`${origin}${prefix}bus/manifest.json`]),
+      busPublicationSha256: await hash(manifestTexts[`${origin}${prefix}bus/publication-manifest.json`]),
       tndsSha256: await Promise.all(['a1', 'a2', 'a3', 'a4', 'a5'].map(id => hash(manifestTexts[`${origin}${prefix}tnds/${id}/manifest.json`]))),
+      tndsPublicationSha256: await Promise.all(['a1', 'a2', 'a3', 'a4', 'a5'].map(id => hash(manifestTexts[`${origin}${prefix}tnds/${id}/publication-manifest.json`]))),
       nptgSha256: await hash(manifestTexts[`${origin}${prefix}nptg/manifest.json`]), statusSha256: await hash(statusText) }
   };
   mutatePointer?.(pointer);
@@ -64,6 +70,8 @@ assert.throws(() => validateRuntimeDataSources({ ...makeConfig(), datasets: { ..
 const ok = await fixture();
 const loaded = await loadRuntimeDataSources({ endpoint: ok.pointerUrl, locationOrigin: origin, trustedDataPathPrefixes: [prefix], fetchImpl: ok.fetchImpl, now: () => now });
 assert.equal(loaded.config.publicationVersion, 's18-data-1');
+assert.equal(loaded.config.runtimeFileIntegrity.bus['services/21002.json.gz'].sha256, 'a'.repeat(64));
+assert.equal(loaded.config.runtimeFileIntegrity.tnds['services/EA/a1.json.gz'].bytes, 4);
 assert.equal(loaded.status.optionalSources.tflIbus.state, 'unavailable');
 assert.equal(ok.calls[0].options.cache, 'no-store', 'only mutable activation pointer bypasses caches');
 assert.equal(ok.calls.some(call => call.url === ok.configUrl && call.options.cache === 'default'), true, 'version-pinned config can use normal immutable caching');

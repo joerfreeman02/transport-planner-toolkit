@@ -165,8 +165,7 @@ assert.match(source, /reuse:|--mark-frozen-reuse/);
 // excluded from the existing production build, Pages upload, and deployment jobs.
 assert.match(diagnostic, /permissions:\s+actions: read\s+contents: read/);
 assert.match(top, /if: inputs\.prepared_schema != 'v2' && needs\.main-guard\.outputs\.trust_mode == '' && needs\.freshness\.result == 'success'/);
-assert.match(top, /if: inputs\.prepared_schema != 'v2' && needs\.main-guard\.outputs\.trust_mode == '' && needs\.freshness\.outputs\.refresh_required == 'true'.*github\.ref == 'refs\/heads\/main' && inputs\.measure_only != true/);
-assert.match(top, /deploy:[\s\S]*?if: inputs\.prepared_schema != 'v2'[\s\S]*?github\.ref == 'refs\/heads\/main' && inputs\.measure_only != true/);
+assert.match(top, /verify-live:[\s\S]*?if: needs\.build-validate\.result == 'success' && github\.ref == 'refs\/heads\/main' && inputs\.measure_only != true/);
 assert.doesNotMatch(diagnostic, /configure-pages|upload-pages-artifact|deploy-pages|publish-snapshot\.mjs/);
 assert.match(top, /needs\.reference-source\.result == 'success'/);
 
@@ -179,7 +178,8 @@ assert.match(diagnostic, /atlas\/data\/bus\/manifest\.json/);
 assert.doesNotMatch(diagnostic.slice(diagnostic.indexOf('Upload evidence-safe diagnostic artifact')), /source-input\/source-snapshot/);
 assert.match(integrity, /referenced\.length > 700/);
 assert.match(integrity, /shard/);
-assert.match(top, /uses: actions\/upload-pages-artifact@v3[\s\S]*?path: pages-site/);
+assert.match(top, /runtime-activation\.mjs[\s\S]*?publish-snapshot\.mjs[\s\S]*?verify-runtime-activation\.mjs/);
+assert.doesNotMatch(top, /actions\/configure-pages|actions\/upload-pages-artifact|actions\/deploy-pages|pages:\s*write|id-token:\s*write/);
 assert.match(top, /git archive "\$APP_SHA" \| tar -x -C application-source/);
 assert.match(top, /application-source\/\$root\//);
 assert.match(top, /rsync -a --exclude='data\/bus' --exclude='data\/bus-tnds' "application-source\/\$root\/" "pages-site\/\$root\/"/);

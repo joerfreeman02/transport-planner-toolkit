@@ -144,8 +144,9 @@ assert.ok(position('Upload immutable full candidate checkpoint') < position('Exh
 assert.ok(position('Exercise actual candidate composition and browser runtime') < position('Run deterministic Alpha.15 and Bus control tests after checkpoint save'), 'real-candidate runtime audit precedes downstream deterministic acceptance');
 assert.match(step('Upload actual-candidate readiness audit reports'), /retention-days: 90/);
 assert.doesNotMatch(candidate, /actions\/deploy-pages|pages: write|id-token: write/);
-const deploy = dispatcher.slice(dispatcher.indexOf('  deploy:'), dispatcher.indexOf('  freshness-no-op:'));
-assert.match(deploy, /github\.ref == 'refs\/heads\/main'/);
-assert.match(deploy, /needs\.main-guard\.outputs\.trust_mode == ''/);
+const liveVerify = dispatcher.slice(dispatcher.indexOf('  verify-live:'), dispatcher.indexOf('  freshness-no-op:'));
+assert.match(liveVerify, /github\.ref == 'refs\/heads\/main'/);
+assert.match(liveVerify, /runtime-activation\.mjs|verify-runtime-activation\.mjs/);
+assert.doesNotMatch(dispatcher, /  deploy:\s|actions\/deploy-pages/);
 
 console.log('Review-candidate workflow contract suite passed.');

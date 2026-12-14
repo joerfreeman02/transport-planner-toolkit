@@ -25,6 +25,25 @@ function allowedDataUrl(value, { origin, dataPathPrefixes }) {
   return url.href.endsWith('/') ? url.href : `${url.href}/`;
 }
 
+function publicationFileHashes(publication, { dataset, publicationVersion, bankId = null, rootId = null } = {}) {
+  if (publication?.schema !== 'atlas-reference-data-publication-v4'
+      || publication.dataset !== dataset || publication.publicationVersion !== publicationVersion
+      || (bankId && publication.bankId !== bankId) || (rootId && publication.rootId !== rootId)
+      || !Array.isArray(publication.payload?.files) || !publication.payload.files.length)
+    throw new Error(`Active ${dataset} publication manifest has an incompatible identity or no file integrity index.`);
+  const files = {};
+  for (const file of publication.payload.files) {
+    if (!safeRelative(file?.path) || !/^[0-9a-f]{64}$/i.test(String(file?.sha256 ?? ''))
+        || !Number.isSafeInteger(file?.bytes) || file.bytes < 0)
+      throw new Error(`Active ${dataset} publication manifest contains an invalid file integrity record.`);
+    const record = Object.freeze({ bytes: file.bytes, sha256: file.sha256.toLowerCase() });
+    if (files[file.path] && (files[file.path].bytes !== record.bytes || files[file.path].sha256 !== record.sha256))
+      throw new Error(`Active ${dataset} publication roots disagree on shared file ${file.path}.`);
+    files[file.path] = record;
+  }
+  return files;
+}
+
 export function validateRuntimeDataSources(config, { publicationVersion, trustedOrigin, trustedDataPathPrefixes = [] } = {}) {
   if (config?.schema !== 'atlas-data-sources-v2') throw new Error('Active ATLAS data configuration schema is unsupported.');
   if (!publicationVersion || config.publicationVersion !== publicationVersion) throw new Error('Active ATLAS data configuration version does not match its activation pointer.');
@@ -115,6 +134,7 @@ export async function loadRuntimeDataSources({ endpoint, locationOrigin, trusted
   const ageMs = now() - Date.parse(validated.generatedAt ?? '');
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > MAX_AGE_MS) throw new Error('Active ATLAS data configuration has missing or expired national data currentness.');
   if (!pointer.manifestIdentity || !/^[0-9a-f]{64}$/i.test(pointer.manifestIdentity.busSha256 ?? '')
+      || !/^[0-9a-f]{64}$/i.test(pointer.manifestIdentity.busPublicationSha256 ?? '')
       || !/^[0-9a-f]{64}$/i.test(pointer.manifestIdentity.nptgSha256 ?? '')
       || !Array.isArray(pointer.manifestIdentity.tndsSha256) || pointer.manifestIdentity.tndsSha256.length !== 5
       || !/^[0-9a-f]{64}$/i.test(pointer.manifestIdentity.statusSha256 ?? ''))
@@ -131,9 +151,37 @@ export async function loadRuntimeDataSources({ endpoint, locationOrigin, trusted
     if ((await sha256(text)) !== expected.toLowerCase()) throw new Error(`Active ATLAS manifest identity mismatch: ${url}`);
     try { return JSON.parse(text); } catch { throw new Error(`Active ATLAS manifest is malformed: ${url}`); }
   };
-  await verify(dataUrl(validated.datasets.bus.baseUrl, validated.datasets.bus.manifest || 'manifest.json'), pointer.manifestIdentity.busSha256);
+  const busManifestPath = validated.datasets.bus.manifest || 'manifest.json';
+  const busPublicationManifestPath = validated.datasets.bus.publicationManifest || 'publication-manifest.json';
+  await verify(dataUrl(validated.datasets.bus.baseUrl, busManifestPath), pointer.manifestIdentity.busSha256);
+  const busPublicationManifest = await verify(dataUrl(validated.datasets.bus.baseUrl, busPublicationManifestPath), pointer.manifestIdentity.busPublicationSha256);
+  const runtimeFileIntegrity = { bus: publicationFileHashes(busPublicationManifest, { dataset: 'bus', publicationVersion: pointer.publicationVersion }) };
+  runtimeFileIntegrity.bus[busManifestPath] = Object.freeze({ bytes: null, sha256: pointer.manifestIdentity.busSha256.toLowerCase() });
+  runtimeFileIntegrity.bus[busPublicationManifestPath] = Object.freeze({ bytes: null, sha256: pointer.manifestIdentity.busPublicationSha256.toLowerCase() });
   const roots = validated.datasets.tnds.activeRoots;
-  for (let i = 0; i < roots.length; i++) await verify(dataUrl(roots[i].baseUrl, roots[i].manifest || 'manifest.json'), pointer.manifestIdentity.tndsSha256[i]);
+  if (!Array.isArray(pointer.manifestIdentity.tndsPublicationSha256) || pointer.manifestIdentity.tndsPublicationSha256.length !== roots.length
+      || pointer.manifestIdentity.tndsPublicationSha256.some(value => !/^[0-9a-f]{64}$/i.test(String(value ?? ''))))
+    throw new Error('Activation pointer has incomplete TNDS publication-file identities.');
+  runtimeFileIntegrity.tnds = {};
+  for (let i = 0; i < roots.length; i++) {
+    const root = roots[i];
+    const manifestPath = root.manifest || 'manifest.json';
+    const publicationManifestPath = root.publicationManifest || validated.datasets.tnds.publicationManifest || 'publication-manifest.json';
+    const manifest = await verify(dataUrl(root.baseUrl, manifestPath), pointer.manifestIdentity.tndsSha256[i]);
+    const publication = await verify(dataUrl(root.baseUrl, publicationManifestPath), pointer.manifestIdentity.tndsPublicationSha256[i]);
+    const files = publicationFileHashes(publication, { dataset: 'tnds', publicationVersion: pointer.publicationVersion,
+      bankId: validated.datasets.tnds.activeBank, rootId: root.id });
+    for (const [relativePath, descriptor] of Object.entries(files)) {
+      const previous = runtimeFileIntegrity.tnds[relativePath];
+      if (previous && (previous.bytes !== descriptor.bytes || previous.sha256 !== descriptor.sha256))
+        throw new Error(`Active TNDS publication roots disagree on shared file ${relativePath}.`);
+      runtimeFileIntegrity.tnds[relativePath] = descriptor;
+    }
+    if (i === 0) {
+      runtimeFileIntegrity.tnds[manifestPath] = Object.freeze({ bytes: null, sha256: pointer.manifestIdentity.tndsSha256[i].toLowerCase() });
+      runtimeFileIntegrity.tnds[publicationManifestPath] = Object.freeze({ bytes: null, sha256: pointer.manifestIdentity.tndsPublicationSha256[i].toLowerCase() });
+    }
+  }
   await verify(dataUrl(validated.datasets.nptg.baseUrl, validated.datasets.nptg.manifest || 'manifest.json'), pointer.manifestIdentity.nptgSha256);
   const statusUrl = new URL(pointer.statusPath, endpointUrl);
   if (!safeRelative(pointer.statusPath) || statusUrl.origin !== appOrigin || !trustedDataPathPrefixes.some(prefix => pathIsWithin(statusUrl.pathname, prefix)))
@@ -144,5 +192,8 @@ export async function loadRuntimeDataSources({ endpoint, locationOrigin, trusted
   const ibusState = status.optionalSources?.tflIbus?.state;
   if (!['available', 'unavailable', 'expired', 'unsuitable'].includes(ibusState)) throw new Error('Active data status has no truthful optional iBus source state.');
   if (ibusState === 'available' && !validated.datasets.tflIbus?.baseUrl) throw new Error('Active data status marks optional iBus available but its approved dataset root is missing.');
-  return Object.freeze({ config: validated, pointer: Object.freeze(pointer), status: Object.freeze(status), pointerFetchedAt: now() });
+  const configWithIntegrity = Object.freeze({ ...validated, runtimeFileIntegrity: Object.freeze({
+    bus: Object.freeze(runtimeFileIntegrity.bus), tnds: Object.freeze(runtimeFileIntegrity.tnds)
+  }) });
+  return Object.freeze({ config: configWithIntegrity, pointer: Object.freeze(pointer), status: Object.freeze(status), pointerFetchedAt: now() });
 }

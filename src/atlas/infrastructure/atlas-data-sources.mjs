@@ -27,6 +27,10 @@ export function createAtlasDataSourceResolver(config = atlasDataSources) {
     return dataset;
   }
   function baseUrl(key) { return getDataset(key).baseUrl; }
+  function fileIntegrity(key, relativePath) {
+    const path = normaliseRelativePath(relativePath);
+    return config?.runtimeFileIntegrity?.[key]?.[path] ?? null;
+  }
   function fileUrl(key, relativePath) {
     const dataset = getDataset(key);
     const path = normaliseRelativePath(relativePath);
@@ -44,6 +48,7 @@ export function createAtlasDataSourceResolver(config = atlasDataSources) {
   return Object.freeze({
     baseUrl,
     fileUrl,
+    fileIntegrity,
     manifestUrl: key => fileUrl(key, getDataset(key).manifest || 'manifest.json'),
     publicationManifestUrl: key => fileUrl(key, getDataset(key).publicationManifest || 'publication-manifest.json')
   });

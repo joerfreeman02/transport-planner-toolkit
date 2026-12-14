@@ -108,6 +108,13 @@ const configOutput = path.join(temp, 'app', 'atlas', 'config', 'atlas-data-sourc
 const first = await preparePublications({ candidateSite: candidate, busRepository: repo('bus'), tndsBanks: bankDefinitions, candidateTndsBank: 'A', publicationVersion: 'v1', generatedAt: '2026-09-17T00:00:00Z', busSiteUrl: 'https://bus.example.test/', configOutput });
 assert.equal(first.config.datasets.tnds.activeBank, 'A');
 assert.equal(first.config.datasets.tnds.banks.find(bank => bank.id === 'A').allocationMode, 'service-shard-balanced-v1');
+for (const bank of bankDefinitions) {
+  const runtimeBank = first.config.datasets.tnds.banks.find(item => item.id === bank.id);
+  assert.equal(runtimeBank.roots.length, bank.roots.length, `Runtime bank ${bank.id} must retain every configured root.`);
+  assert.deepEqual(runtimeBank.roots.map(root => root.id), bank.roots.map(root => root.id));
+  assert.deepEqual(runtimeBank.roots.map(root => root.baseUrl), bank.roots.map(root => new URL(root.siteUrl).href));
+  assert.equal(runtimeBank.allocationMode, bank.allocationMode, `Runtime bank ${bank.id} must preserve its configured allocation mode.`);
+}
 assert.equal(first.tnds.length, 3);
 for (const root of first.tnds) {
   const manifest = JSON.parse(await fs.readFile(path.join(repo(root.root), 'publication-manifest.json'), 'utf8'));

@@ -1,0 +1,187 @@
+name: ATLAS Bus production candidate qualification only
+
+on:
+  workflow_dispatch:
+    inputs:
+      qualification_only:
+        description: Run source preparation and production eligibility checks without publication or deployment.
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: atlas-bus-production-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  production-qualification:
+    name: Production qualification only
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.qualification_only == true && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+    env:
+      ATLAS_NODE: node
+      QUALIFICATION_RUN_ID: ${{ github.run_id }}
+      QUALIFICATION_RUN_ATTEMPT: ${{ github.run_attempt }}
+      QUALIFICATION_COMMIT: ${{ github.sha }}
+      QUALIFICATION_REF: ${{ github.ref }}
+    steps:
+      - name: Verify exact qualification-only dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "joerfreeman02/transport-planner-toolkit" ]]
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          [[ "${{ inputs.qualification_only }}" == "true" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == "1" ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "Qualification-only run bound to main commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT."
+
+      - name: Check out exact main candidate without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Set up pnpm and Node.js
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: pnpm
+
+      - name: Install locked deterministic-test dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run qualification finalizer, checkpoint and run-evidence unit controls
+        working-directory: tools/atlas-bus-data
+        run: python -m unittest test_finalize_candidate_eligibility test_verify_github_candidate_evidence test_create_qualification_checkpoint
+
+      - name: Require safe runner disk headroom before acquisition
+        shell: bash
+        run: |
+          set -euo pipefail
+          available_kib=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          available_bytes=$((available_kib * 1024))
+          minimum_bytes=$((10 * 1024 * 1024 * 1024))
+          printf 'Runner free bytes before acquisition: %s\n' "$available_bytes"
+          if (( available_bytes < minimum_bytes )); then
+            echo 'Insufficient runner disk headroom for a safe national candidate acquisition.' >&2
+            exit 1
+          fi
+
+      - name: Prepare isolated candidate workspace
+        run: |
+          rm -rf pages-site qualification-evidence
+          mkdir -p pages-site qualification-evidence
+          rsync -a --exclude='.git' --exclude='pages-site' --exclude='atlas/data/**' ./ pages-site/
+
+      - name: Verify all five-root bank identities and public health markers
+        run: node tools/atlas-data-publication/verify-qualification-roots.mjs --banks-file tools/atlas-data-publication/qualification-five-root-banks.json > qualification-evidence/root-health.json
+
+      - name: Obtain read-only deployed baseline metadata
+        run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good
+
+      - name: Acquire and prepare the production-schema national candidate
+        env:
+          TNDS_USERNAME: ${{ secrets.TNDS_USERNAME }}
+          TNDS_PASSWORD: ${{ secrets.TNDS_PASSWORD }}
+        run: python tools/atlas-bus-data/refresh_bus_data.py --site-root pages-site --previous-root last-known-good --prepared-schema v2
+
+      - name: Recheck runner disk headroom after acquisition
+        shell: bash
+        run: |
+          set -euo pipefail
+          available_kib=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          available_bytes=$((available_kib * 1024))
+          minimum_bytes=$((6 * 1024 * 1024 * 1024))
+          printf 'Runner free bytes after acquisition: %s\n' "$available_bytes"
+          if (( available_bytes < minimum_bytes )); then
+            echo 'Runner disk headroom fell below the safe validation and artifact-retention minimum.' >&2
+            exit 1
+          fi
+
+      - name: Validate complete prepared candidate and record exact identity
+        run: python tools/atlas-bus-data/validate_candidate.py --site-root pages-site --report qualification-evidence/candidate-validation.json
+
+      - name: Run deterministic ATLAS checks
+        run: node tests/atlas/run-all.mjs 2>&1 | tee qualification-evidence/deterministic-atlas-suite.log
+
+      - name: Verify deterministic success through this exact GitHub run
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: >-
+          python tools/atlas-bus-data/verify_github_candidate_evidence.py
+          --api-url "$GITHUB_API_URL"
+          --repository "$GITHUB_REPOSITORY"
+          --token "$GH_READ_TOKEN"
+          --run-id "$GITHUB_RUN_ID"
+          --run-attempt "$GITHUB_RUN_ATTEMPT"
+          --commit-sha "$GITHUB_SHA"
+          --ref "$GITHUB_REF"
+          --test-log qualification-evidence/deterministic-atlas-suite.log
+          --workflow-path .github/workflows/atlas-bus-production-qualification.yml
+          --job-name 'Production qualification only'
+          --output qualification-evidence/github-run-evidence.json
+
+      - name: Measure both five-root balanced publication banks
+        run: >-
+          node tools/atlas-data-publication/measure-both-banks.mjs
+          --candidate-site pages-site
+          --config last-known-good/atlas/config/atlas-data-sources.json
+          --banks-file tools/atlas-data-publication/qualification-five-root-banks.json
+          --primary-output qualification-evidence/capacity-primary-bank.json
+          --alternate-output qualification-evidence/capacity-alternate-bank.json
+
+      - name: Finalize candidate technical eligibility
+        shell: bash
+        run: >-
+          python tools/atlas-bus-data/finalize_candidate_eligibility.py
+          --site-root pages-site
+          --validation-report qualification-evidence/candidate-validation.json
+          --run-evidence qualification-evidence/github-run-evidence.json
+          --measurement qualification-evidence/capacity-primary-bank.json
+          --alternate-measurement qualification-evidence/capacity-alternate-bank.json
+          --mode production | tee qualification-evidence/eligibility-evidence.json
+
+      - name: Create isolated qualification checkpoint
+        run: >-
+          python tools/atlas-bus-data/create_qualification_checkpoint.py
+          --site-root pages-site
+          --evidence-root qualification-evidence
+          --banks-file tools/atlas-data-publication/qualification-five-root-banks.json
+          --run-id "$GITHUB_RUN_ID"
+          --run-attempt "$GITHUB_RUN_ATTEMPT"
+          --commit-sha "$GITHUB_SHA"
+          --ref "$GITHUB_REF"
+          --output qualification-evidence/production-qualification-checkpoint.json
+
+      - name: Retain candidate, checkpoint and qualification evidence
+        if: always() && (hashFiles('pages-site/atlas/data/**') != '' || hashFiles('qualification-evidence/**') != '')
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-production-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pages-site/atlas/data
+            pages-site/atlas/config/atlas-release.json
+            qualification-evidence
+          if-no-files-found: warn
+          retention-days: 30

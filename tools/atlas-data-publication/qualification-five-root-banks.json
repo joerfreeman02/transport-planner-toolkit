@@ -1,0 +1,28 @@
+{
+  "schema": "atlas-qualification-five-root-bank-config-v1",
+  "purpose": "read-only candidate capacity qualification; no repository credentials or publication operations",
+  "banks": [
+    {
+      "id": "A",
+      "allocationMode": "service-shard-balanced-v1",
+      "roots": [
+        { "id": "A1", "repository": "joerfreeman02/atlas-tnds-a1", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-a1/" },
+        { "id": "A2", "repository": "joerfreeman02/atlas-tnds-a2", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-a2/" },
+        { "id": "A3", "repository": "joerfreeman02/atlas-tnds-a3", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-a3/" },
+        { "id": "A4", "repository": "joerfreeman02/atlas-tnds-a4", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-a4/" },
+        { "id": "A5", "repository": "joerfreeman02/atlas-tnds-a5", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-a5/" }
+      ]
+    },
+    {
+      "id": "B",
+      "allocationMode": "service-shard-balanced-v1",
+      "roots": [
+        { "id": "B1", "repository": "joerfreeman02/atlas-tnds-b1", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-b1/" },
+        { "id": "B2", "repository": "joerfreeman02/atlas-tnds-b2", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-b2/" },
+        { "id": "B3", "repository": "joerfreeman02/atlas-tnds-b3", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-b3/" },
+        { "id": "B4", "repository": "joerfreeman02/atlas-tnds-b4", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-b4/" },
+        { "id": "B5", "repository": "joerfreeman02/atlas-tnds-b5", "siteUrl": "https://joerfreeman02.github.io/atlas-tnds-b5/" }
+      ]
+    }
+  ]
+}

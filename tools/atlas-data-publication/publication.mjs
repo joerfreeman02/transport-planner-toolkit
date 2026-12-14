@@ -129,12 +129,46 @@ function compareNumberArrays(left, right) { for (let index = 0; index < left.len
 function compareAssignments(left, right) { for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return left[index] - right[index]; return 0; }
 
 /** Allocate complete regions across one TNDS bank using an exact minimax search. */
-export function allocateTndsPublicationRoots(measurement, { expectedRegions = TNDS_REGIONS, rootIds = ['root-1', 'root-2', 'root-3'], allowAdditionalRoots = false, metadataBudgetBytes = PUBLICATION_METADATA_BUDGET_BYTES } = {}) {
+export function allocateTndsPublicationRoots(measurement, { expectedRegions = TNDS_REGIONS, rootIds = ['root-1', 'root-2', 'root-3'], allocationMode = 'region-minimax-v1', allowOverCapacityForDiagnostics = false, allowAdditionalRoots = false, metadataBudgetBytes = PUBLICATION_METADATA_BUDGET_BYTES } = {}) {
   const regional = allocateTndsRegions(measurement, expectedRegions);
   const commonFiles = measurement.files.filter(file => !file.path.toLowerCase().startsWith('services/')).map(file => ({ path: file.path, bytes: file.bytes, sha256: file.sha256 }));
   const commonBytes = commonFiles.reduce((sum, file) => sum + file.bytes, 0);
   let ids = [...new Set(rootIds.map(String))];
   if (!ids.length) ids = ['root-1', 'root-2', 'root-3'];
+  if (allocationMode === 'service-shard-balanced-v1') {
+    if (ids.length !== 5) throw new Error('service-shard-balanced-v1 requires exactly five configured TNDS roots.');
+    const roots = ids.map(id => ({ id, regions: [], files: [...commonFiles], fileCount: commonFiles.length, candidateBytes: commonBytes }));
+    const shards = regional.expectedRegions.flatMap(region => regional.regions[region].files).sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+    const shardToRoot = {};
+    for (const shard of shards) {
+      const ranked = roots.map((root, index) => ({ root, index, projected: root.candidateBytes + shard.bytes + metadataBudgetBytes }))
+        .sort((a, b) => a.projected - b.projected || a.index - b.index);
+      const target = ranked[0];
+      if (!allowOverCapacityForDiagnostics && target.projected > SAFE_PUBLICATION_LIMIT_BYTES) throw new Error(`TNDS service shard ${shard.path} cannot fit any configured root below the safe ${SAFE_PUBLICATION_LIMIT_BYTES}-byte root ceiling; smallest projected requirement is ${target.projected} bytes.`);
+      target.root.files.push(shard);
+      target.root.fileCount += 1;
+      target.root.candidateBytes += shard.bytes;
+      target.root.regions.push(regionFromTndsPath(shard.path));
+      if (shardToRoot[shard.path]) throw new Error(`TNDS shard ${shard.path} was allocated more than once.`);
+      shardToRoot[shard.path] = target.root.id;
+    }
+    const required = shards.map(file => file.path).sort();
+    const allocated = Object.keys(shardToRoot).sort();
+    if (required.length !== allocated.length || required.some((file, index) => file !== allocated[index])) throw new Error('TNDS service-shard allocation is incomplete or duplicated.');
+    for (const root of roots) {
+      root.regions = [...new Set(root.regions)].sort();
+      root.files.sort((a, b) => a.path.localeCompare(b.path));
+      root.projectedCurrentFootprintBytes = root.candidateBytes + metadataBudgetBytes;
+      root.projectedCandidateRollbackOverheadBytes = root.projectedCurrentFootprintBytes;
+      root.projectedTotalPublicationFootprintBytes = root.projectedCurrentFootprintBytes;
+      root.safetyMarginRemainingBytes = SAFE_PUBLICATION_LIMIT_BYTES - root.projectedTotalPublicationFootprintBytes;
+      root.largest = [...root.files].sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)).slice(0, 10);
+      root.fit = root.projectedTotalPublicationFootprintBytes <= SAFE_PUBLICATION_LIMIT_BYTES;
+      if (!allowOverCapacityForDiagnostics && !root.fit) throw new Error(`TNDS service-shard root ${root.id} exceeds the safe root ceiling.`);
+    }
+    return { expectedRegions: regional.expectedRegions, commonFiles, commonBytes, metadataBudgetBytes, roots, shardToRoot, regionAllocation: regional, projectedTotalAcrossRootsBytes: roots.reduce((sum, root) => sum + root.projectedTotalPublicationFootprintBytes, 0), objective: { type: allocationMode, tieBreak: 'largest-shard-first-then-lowest-projected-root-then-configured-root-order', stableAcrossCandidateSizes: false } };
+  }
+  if (allocationMode !== 'region-minimax-v1') throw new Error(`Unsupported TNDS publication allocation mode ${allocationMode}.`);
   if (ids.length > regional.expectedRegions.length && !allowAdditionalRoots) throw new Error(`Configured TNDS publication roots (${ids.length}) exceed the number of authoritative regions (${regional.expectedRegions.length}).`);
   const orderedRegions = regional.expectedRegions.map(region => regional.regions[region]).sort((a, b) => b.bytes - a.bytes || a.region.localeCompare(b.region));
   if (!orderedRegions.length) throw new Error('TNDS publication contains no authoritative service shards.');
@@ -150,7 +184,7 @@ export function allocateTndsPublicationRoots(measurement, { expectedRegions = TN
     for (let rootIndex = 0; rootIndex < ids.length; rootIndex += 1) {
       if (seenLoads.has(loads[rootIndex])) continue;
       seenLoads.add(loads[rootIndex]);
-      if (commonBytes + loads[rootIndex] + region.bytes + metadataBudgetBytes > SAFE_PUBLICATION_LIMIT_BYTES) continue;
+      if (!allowOverCapacityForDiagnostics && commonBytes + loads[rootIndex] + region.bytes + metadataBudgetBytes > SAFE_PUBLICATION_LIMIT_BYTES) continue;
       loads[rootIndex] += region.bytes; assignments[index] = rootIndex; search(index + 1); loads[rootIndex] -= region.bytes; assignments[index] = -1;
     }
   }
@@ -284,9 +318,37 @@ export async function preparePublications({ candidateSite, busRepository, tndsRe
   return { config, bus, tnds, tndsAllocation: allocation, candidateBank, banks, safetyLimitBytes: SAFE_PUBLICATION_LIMIT_BYTES, pagesLimitBytes: PAGES_DATASET_LIMIT_BYTES, safetyMarginBytes: PUBLICATION_SAFETY_MARGIN_BYTES };
 }
 
-export async function measureCandidateDatasets(candidateSite, { measureTree = measurePublicationTree, rootIds = ['root-1', 'root-2', 'root-3'] } = {}) {
-  const candidateData = path.join(candidateSite, 'atlas', 'data'); const bus = await measureTree(path.join(candidateData, 'bus')); const tndsRoot = path.join(candidateData, 'bus-tnds'); const tnds = await measureTree(tndsRoot); const busManifest = await readManifest(path.join(candidateData, 'bus')); const manifest = await readManifest(tndsRoot); const regions = allocateTndsRegions(tnds, TNDS_REGIONS, { allowMissing: true }); const complete = TNDS_REGIONS.every(region => regions.regions[region].fileCount > 0); const rootPlan = complete ? allocateTndsPublicationRoots(tnds, { expectedRegions: TNDS_REGIONS, rootIds }) : { roots: [], shardToRoot: {}, projectedTotalAcrossRootsBytes: 0 }; const proposedGroups = { bus: [{ group: 'national-bus', ...capacitySummary(bus.bytes), files: bus.fileCount }], tnds: [{ group: 'national-tnds', ...capacitySummary(tnds.bytes), files: tnds.fileCount }, ...TNDS_REGIONS.map(region => ({ group: `tnds-${region}`, ...capacitySummary(regions.regions[region].bytes), files: regions.regions[region].fileCount, region }))] };
-  return { diagnosticSchema: 'atlas-publication-capacity-diagnostic-v3', correction: 'BUS-RECOVERY-0D.3A', safetyLimitBytes: SAFE_PUBLICATION_LIMIT_BYTES, pagesLimitBytes: PAGES_DATASET_LIMIT_BYTES, safetyMarginBytes: PUBLICATION_SAFETY_MARGIN_BYTES, bus: { source: 'prepared-candidate', coverage: 'national-bus-candidate', fixtureOrIncomplete: false, generatedAt: busManifest.generatedAt ?? null, candidateBytes: bus.bytes, candidateFiles: bus.fileCount, ...capacitySummary(bus.bytes), projectedCurrentFootprintBytes: bus.bytes, projectedCandidateRollbackOverheadBytes: bus.bytes + PUBLICATION_METADATA_BUDGET_BYTES, projectedTotalPublicationFootprintBytes: 2 * bus.bytes + PUBLICATION_METADATA_BUDGET_BYTES, projectedBlueGreenBytes: bus.bytes * 2, projectedBlueGreenFitsSafeLimit: 2 * bus.bytes + PUBLICATION_METADATA_BUDGET_BYTES <= SAFE_PUBLICATION_LIMIT_BYTES, sha256: bus.sha256, largest: bus.largest, largestShards: bus.largest }, tnds: { source: manifest.source ?? 'unknown', coverage: complete ? 'complete-national-region-set' : 'fixture-or-incomplete-region-set', fixtureOrIncomplete: !complete, freshAcquisitionEvidence: 'This measures the supplied candidate; freshness is established by the acquisition run and is not inferred from bytes.', candidateBytes: tnds.bytes, candidateFiles: tnds.fileCount, ...capacitySummary(tnds.bytes), projectedBlueGreenBytes: 2 * tnds.bytes, projectedBlueGreenFitsSafeLimit: 2 * tnds.bytes + PUBLICATION_METADATA_BUDGET_BYTES <= SAFE_PUBLICATION_LIMIT_BYTES, sha256: tnds.sha256, largest: tnds.largest, largestShards: tnds.largest, regions }, proposedPublication: { bankRootCount: rootIds.length, roots: rootPlan.roots, projectedTotalAcrossRootsBytes: rootPlan.projectedTotalAcrossRootsBytes, allRootsFitSafeLimit: rootPlan.roots.length > 0 && rootPlan.roots.every(root => root.fit), safetyMarginRemainingBytes: rootPlan.roots.reduce((sum, root) => sum + root.safetyMarginRemainingBytes, 0), shardToRoot: rootPlan.shardToRoot }, proposedPublicationGroups: proposedGroups };
+export async function measureCandidateDatasets(candidateSite, { measureTree = measurePublicationTree, rootIds = ['root-1', 'root-2', 'root-3'], allocationMode = 'region-minimax-v1', allowOverCapacityForDiagnostics = false } = {}) {
+  const candidateData = path.join(candidateSite, 'atlas', 'data');
+  const bus = await measureTree(path.join(candidateData, 'bus'));
+  const tndsRoot = path.join(candidateData, 'bus-tnds');
+  const tnds = await measureTree(tndsRoot);
+  const busManifest = await readManifest(path.join(candidateData, 'bus'));
+  const manifest = await readManifest(tndsRoot);
+  const regions = allocateTndsRegions(tnds, TNDS_REGIONS, { allowMissing: true });
+  const complete = TNDS_REGIONS.every(region => regions.regions[region].fileCount > 0);
+  const rootPlan = complete ? allocateTndsPublicationRoots(tnds, { expectedRegions: TNDS_REGIONS, rootIds, allocationMode, allowOverCapacityForDiagnostics }) : { roots: [], shardToRoot: {}, projectedTotalAcrossRootsBytes: 0 };
+  const nptgPath = path.join(candidateData, 'nptg');
+  const tflIbusPath = path.join(candidateData, 'tfl-ibus');
+  const nptg = await exists(nptgPath) ? await measureTree(nptgPath) : null;
+  const tflIbus = await exists(tflIbusPath) ? await measureTree(tflIbusPath) : null;
+  const combinedBusNptgBytes = bus.bytes + (nptg?.bytes ?? 0);
+  const allDataFiles = [...bus.files, ...(nptg?.files ?? []), ...(tflIbus?.files ?? []), ...tnds.files];
+  const maximumFileBytes = allDataFiles.reduce((maximum, file) => Math.max(maximum, file.bytes), 0);
+  const completeCandidateBytes = bus.bytes + (nptg?.bytes ?? 0) + (tflIbus?.bytes ?? 0) + tnds.bytes;
+  const fullBlueGreenBytes = 2 * completeCandidateBytes + PUBLICATION_METADATA_BUDGET_BYTES;
+  const oversizedFiles = allDataFiles.filter(file => file.bytes > SAFE_GIT_BLOB_LIMIT_BYTES).map(file => ({ ...file, excessBytes: file.bytes - SAFE_GIT_BLOB_LIMIT_BYTES }));
+  const proposedGroups = { bus: [{ group: 'national-bus-and-nptg', ...capacitySummary(combinedBusNptgBytes), files: bus.fileCount + (nptg?.fileCount ?? 0) }], tnds: [{ group: 'national-tnds', ...capacitySummary(tnds.bytes), files: tnds.fileCount }, ...TNDS_REGIONS.map(region => ({ group: `tnds-${region}`, ...capacitySummary(regions.regions[region].bytes), files: regions.regions[region].fileCount, region }))] };
+  return { diagnosticSchema: 'atlas-publication-capacity-diagnostic-v3', correction: 'BUS-RECOVERY-0D.3A', safetyLimitBytes: SAFE_PUBLICATION_LIMIT_BYTES, pagesLimitBytes: PAGES_DATASET_LIMIT_BYTES, gitBlobLimitBytes: SAFE_GIT_BLOB_LIMIT_BYTES, safetyMarginBytes: PUBLICATION_SAFETY_MARGIN_BYTES,
+    bus: { source: 'prepared-candidate', coverage: 'national-bus-candidate', fixtureOrIncomplete: false, generatedAt: busManifest.generatedAt ?? null, candidateBytes: bus.bytes, candidateFiles: bus.fileCount, ...capacitySummary(bus.bytes), projectedCurrentFootprintBytes: bus.bytes, projectedCandidateRollbackOverheadBytes: bus.bytes + PUBLICATION_METADATA_BUDGET_BYTES, projectedTotalPublicationFootprintBytes: 2 * bus.bytes + PUBLICATION_METADATA_BUDGET_BYTES, projectedBlueGreenBytes: bus.bytes * 2, projectedBlueGreenFitsSafeLimit: 2 * bus.bytes + PUBLICATION_METADATA_BUDGET_BYTES <= SAFE_PUBLICATION_LIMIT_BYTES, sha256: bus.sha256, largest: bus.largest, largestShards: bus.largest },
+    nptg: nptg ? { bytes: nptg.bytes, fileCount: nptg.fileCount, sha256: nptg.sha256, largest: nptg.largest } : null,
+    combinedBusAndNptg: { bytes: combinedBusNptgBytes, ...capacitySummary(combinedBusNptgBytes) },
+    tflIbus: tflIbus ? { bytes: tflIbus.bytes, fileCount: tflIbus.fileCount, ...capacitySummary(tflIbus.bytes), sha256: tflIbus.sha256, largest: tflIbus.largest, safeGitBlobLimitBytes: SAFE_GIT_BLOB_LIMIT_BYTES, oversizedFiles: tflIbus.files.filter(file => file.bytes > SAFE_GIT_BLOB_LIMIT_BYTES).map(file => ({ ...file, excessBytes: file.bytes - SAFE_GIT_BLOB_LIMIT_BYTES })), allFilesFitSafeGitBlobLimit: tflIbus.files.every(file => file.bytes <= SAFE_GIT_BLOB_LIMIT_BYTES), projectedCurrentFootprintBytes: tflIbus.bytes, projectedRollbackFootprintBytes: 2 * tflIbus.bytes + PUBLICATION_METADATA_BUDGET_BYTES } : null,
+    maximumBusNptgIbusFileBytes: maximumFileBytes,
+    completeCandidate: { currentFootprintBytes: completeCandidateBytes, candidateAndRollbackBytes: fullBlueGreenBytes, duplicatedCandidateBytes: 2 * completeCandidateBytes, metadataAndManifestOverheadBudgetBytes: PUBLICATION_METADATA_BUDGET_BYTES, projectedBlueGreenFitsSafeTotalLimit: fullBlueGreenBytes <= SAFE_PUBLICATION_LIMIT_BYTES, oversizedGitBlobs: oversizedFiles },
+    tnds: { source: manifest.source ?? 'unknown', coverage: complete ? 'complete-national-region-set' : 'fixture-or-incomplete-region-set', fixtureOrIncomplete: !complete, freshAcquisitionEvidence: 'This measures the supplied candidate; freshness is established by the acquisition run and is not inferred from bytes.', candidateBytes: tnds.bytes, candidateFiles: tnds.fileCount, ...capacitySummary(tnds.bytes), projectedBlueGreenBytes: 2 * tnds.bytes, projectedBlueGreenFitsSafeLimit: 2 * tnds.bytes + PUBLICATION_METADATA_BUDGET_BYTES <= SAFE_PUBLICATION_LIMIT_BYTES, sha256: tnds.sha256, largest: tnds.largest, largestShards: tnds.largest, regions },
+    proposedPublication: { bankRootCount: rootIds.length, rootIds: [...rootIds], allocationMode: rootPlan.objective?.type ?? allocationMode, objective: rootPlan.objective ?? null, commonFiles: rootPlan.commonFiles ?? [], commonBytes: rootPlan.commonBytes ?? 0, metadataBudgetBytes: rootPlan.metadataBudgetBytes ?? PUBLICATION_METADATA_BUDGET_BYTES, roots: rootPlan.roots, projectedTotalAcrossRootsBytes: rootPlan.projectedTotalAcrossRootsBytes, allRootsFitSafeLimit: rootPlan.roots.length > 0 && rootPlan.roots.every(root => root.fit), safetyMarginRemainingBytes: rootPlan.roots.reduce((sum, root) => sum + root.safetyMarginRemainingBytes, 0), shardToRoot: rootPlan.shardToRoot },
+    proposedPublicationGroups: proposedGroups };
 }
 
 export async function promoteBoundedPublication({ repository, candidateSlot, publicationVersion }) { const statePath = path.join(repository, 'publication-state.json'); const state = JSON.parse(await fs.readFile(statePath, 'utf8')); if (state.lifecycle !== 'candidate-ready' || state.candidateSlot !== candidateSlot || state.publicationVersion !== publicationVersion) throw new Error('Only the validated Bus candidate can be promoted.'); const promoted = { ...state, lifecycle: 'current', currentSlot: candidateSlot, activeSlot: candidateSlot, previousSlot: state.currentSlot ?? state.activeSlot ?? null, candidateSlot: null, applicationConfigVersion: publicationVersion }; await fs.writeFile(statePath, `${JSON.stringify(promoted, null, 2)}\n`); return promoted; }

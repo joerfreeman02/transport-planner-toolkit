@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from create_qualification_checkpoint import create_checkpoint
+from restore_qualification_checkpoint import restore
 
 
 COMMIT = "a" * 40
@@ -44,6 +45,12 @@ class QualificationCheckpointTests(unittest.TestCase):
         write_json(self.release_path, self.release)
         self.evidence.mkdir(parents=True)
         (self.evidence / "deterministic-atlas-suite.log").write_text("ATLAS Alpha.15 deterministic suite passed.\n", encoding="utf-8")
+        (self.evidence / "sprint18-application-suite.log").write_text("ATLAS Alpha.15 deterministic suite passed.\n", encoding="utf-8")
+        write_json(self.evidence / "sprint18-app-candidate-runtime-audit.json", {
+            "schema": "atlas-s2d1-real-candidate-runtime-audit-v1",
+            "sourceAcquisition": False, "publicationAttempted": False, "deploymentAttempted": False,
+            "readiness": {"outcome": "READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE", "failureCount": 0}
+        })
         original_status = {"schema": "atlas-bus-refresh-status-v1", "status": "validated", "validation": "passed",
                            "candidateGeneratedAt": generated, "repositoryCommit": COMMIT, "workflowRun": RUN,
                            "diagnosticOnly": False, "reviewOnly": False, "productionEligible": True,
@@ -93,18 +100,43 @@ class QualificationCheckpointTests(unittest.TestCase):
 
     def test_checkpoint_binds_main_candidate_and_two_balanced_banks(self):
         result = create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
-                                   run_attempt="1", commit_sha=COMMIT, ref="refs/heads/main")
+                                   run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
         self.assertEqual(result["schema"], "atlas-main-production-qualification-checkpoint-v1")
         self.assertEqual(result["state"], "technically-qualified")
         self.assertEqual(result["publicationAuthority"], "not-authorized")
         self.assertEqual(result["qualification"]["banks"], ["A", "B"])
+        self.assertEqual(result["identity"]["applicationCommitSha"], "b" * 40)
+
+    def test_checkpoint_restores_exact_data_for_bound_sprint18_application(self):
+        checkpoint = create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
+                                       run_attempt="1", commit_sha=COMMIT,
+                                       application_commit_sha="b" * 40, ref="refs/heads/main")
+        checkpoint_path = self.evidence / "checkpoint.json"
+        write_json(checkpoint_path, checkpoint)
+        restored = restore(self.site, checkpoint_path, self.root / "restored",
+                           "b" * 40)
+        self.assertEqual(restored["state"], "passed")
+        self.assertEqual(restored["candidateData"], checkpoint["candidate"]["completeData"])
+        self.assertEqual(json.loads((self.root / "restored/atlas/config/atlas-release.json").read_text()), self.release)
+        with self.assertRaisesRegex(ValueError, "application or producer identity"):
+            restore(self.site, checkpoint_path, self.root / "wrong-app", "c" * 40)
+
+    def test_checkpoint_restore_rejects_changed_candidate_bytes(self):
+        checkpoint = create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
+                                       run_attempt="1", commit_sha=COMMIT,
+                                       application_commit_sha="b" * 40, ref="refs/heads/main")
+        checkpoint_path = self.evidence / "checkpoint.json"
+        write_json(checkpoint_path, checkpoint)
+        (self.site / "atlas/data/bus/stops.json").write_text("tampered", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "candidate data tree differs"):
+            restore(self.site, checkpoint_path, self.root / "tampered-restore", "b" * 40)
 
     def test_rejects_retry_and_non_main_candidates(self):
         for kwargs in ({"run_attempt": "2", "ref": "refs/heads/main"},
                        {"run_attempt": "1", "ref": "refs/heads/feature"}):
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, "exact main-ref run identity"):
                 create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
-                                  commit_sha=COMMIT, **kwargs)
+                                  commit_sha=COMMIT, application_commit_sha="b" * 40, **kwargs)
 
     def test_rejects_mismatched_alternate_capacity_hash(self):
         report = json.loads(self.alternate.read_text(encoding="utf-8"))
@@ -112,7 +144,16 @@ class QualificationCheckpointTests(unittest.TestCase):
         write_json(self.alternate, report)
         with self.assertRaisesRegex(ValueError, "balanced, same-payload five-root capacity"):
             create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
-                              run_attempt="1", commit_sha=COMMIT, ref="refs/heads/main")
+                              run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
+
+    def test_rejects_missing_or_failed_sprint18_application_evidence(self):
+        audit_path = self.evidence / "sprint18-app-candidate-runtime-audit.json"
+        audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        audit["readiness"]["failureCount"] = 1
+        write_json(audit_path, audit)
+        with self.assertRaisesRegex(ValueError, "Sprint 18 application runtime audit"):
+            create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
+                              run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
 
 
 if __name__ == "__main__":

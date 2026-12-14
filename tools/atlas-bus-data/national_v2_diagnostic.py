@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import shutil
 import sys
 import time
@@ -52,7 +53,7 @@ def temporary_workspace(prefix: str):
     default mode-700 directory. Relaxing the directory mode before use keeps
     the raw-source lifetime temporary without changing the artifact boundary.
     """
-    base = Path.cwd() / ".atlas-v2-diagnostic-tmp"
+    base = Path(os.environ.get("ATLAS_V2_DIAGNOSTIC_TMP", Path.cwd() / ".atlas-v2-diagnostic-tmp"))
     base.mkdir(parents=True, exist_ok=True)
     path = base / f"{prefix}{uuid.uuid4().hex}"
     path.mkdir(parents=True, exist_ok=False)

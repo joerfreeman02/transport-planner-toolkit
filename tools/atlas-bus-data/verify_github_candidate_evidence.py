@@ -54,6 +54,8 @@ def verify_run_evidence(*, api_url: str, repository: str, token: str, run_id: st
         raise ValueError("GitHub Actions does not independently prove the exact deterministic ATLAS step succeeded.")
     if not test_log.is_file() or test_log.stat().st_size == 0:
         raise ValueError("Deterministic suite log is missing; GitHub step success alone is not retained as the local evidence digest.")
+    if "ATLAS Alpha.15 deterministic suite passed." not in test_log.read_text(encoding="utf-8", errors="replace"):
+        raise ValueError("Deterministic suite log is missing the exact successful-suite completion marker.")
     return {
         "schema": "atlas-github-deterministic-run-evidence-v1",
         "state": "passed",

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 export const PAGES_DATASET_LIMIT_BYTES = 1_000_000_000;
 export const PUBLICATION_SAFETY_MARGIN_BYTES = 100_000_000;
@@ -86,6 +87,125 @@ export function createRollbackPublicationSnapshot(config) {
       nptg: null
     }
   };
+}
+
+function normaliseNptgSourceHash(source, label) {
+  const hashes = [source?.sha256, source?.sourceHash].filter(value => value != null).map(value => String(value).toLowerCase());
+  if (!hashes.length || hashes.some(value => !/^[a-f0-9]{64}$/.test(value)) || new Set(hashes).size !== 1) {
+    throw new Error(`${label} must contain one consistent SHA-256 source identity.`);
+  }
+  return hashes[0];
+}
+
+function validateNptgLocalityShardPaths(localityShards) {
+  if (!localityShards || typeof localityShards !== 'object' || Array.isArray(localityShards) || !Object.keys(localityShards).length) {
+    throw new Error('Prepared Bus candidate has no NPTG locality shards.');
+  }
+  const keys = Object.keys(localityShards).sort((a, b) => a.localeCompare(b));
+  for (const key of keys) {
+    const relative = localityShards[key];
+    if (typeof relative !== 'string' || !relative.startsWith('localities/') || relative.includes('\\')
+        || relative.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) {
+      throw new Error(`Prepared NPTG locality shard path is unsafe: ${relative}`);
+    }
+  }
+  return keys;
+}
+
+// This is the same manifest builder used by the Sprint 18 NPTG publisher. It
+// derives an independent NPTG dataset from the exact prepared Bus locality
+// shards and verifies their source hash before they are copied.
+export async function buildNptgPublicationManifest({ busManifest, candidateRoot, publicationVersion, generatedAt }) {
+  if (busManifest?.schema !== 'atlas-prepared-bus-data-v2') throw new Error('NPTG publication requires an atlas-prepared-bus-data-v2 candidate.');
+  const source = busManifest.sources?.nptg ?? {};
+  const sourceHash = normaliseNptgSourceHash(source, 'Prepared Bus NPTG source');
+  const keys = validateNptgLocalityShardPaths(busManifest.localityShards);
+  const builderHashes = busManifest.localityShardHashes;
+  if (builderHashes !== undefined && (!builderHashes || typeof builderHashes !== 'object' || Array.isArray(builderHashes)
+      || JSON.stringify(keys) !== JSON.stringify(Object.keys(builderHashes).sort((a, b) => a.localeCompare(b))))) {
+    throw new Error('Prepared NPTG locality shard hashes do not match the shard map.');
+  }
+  const shards = {};
+  for (const key of keys) {
+    const relative = busManifest.localityShards[key];
+    const absolute = path.join(candidateRoot, ...relative.split('/'));
+    const stat = await fs.stat(absolute);
+    if (!stat.isFile()) throw new Error(`Prepared NPTG locality shard is not a file: ${key}`);
+    const sha256 = await digestFile(absolute);
+    const bytes = await fs.readFile(absolute);
+    let payload;
+    try { payload = JSON.parse(relative.endsWith('.gz') ? gunzipSync(bytes).toString('utf8') : bytes.toString('utf8')); }
+    catch { throw new Error(`Prepared NPTG locality shard is malformed: ${key}`); }
+    if (payload?.schema !== 'atlas-prepared-nptg-localities-v1' || payload.shardKey !== key || !Array.isArray(payload.localities)) {
+      throw new Error(`Prepared NPTG locality shard structure is invalid: ${key}`);
+    }
+    const builderHash = builderHashes?.[key];
+    if (builderHash !== undefined && (!/^[a-f0-9]{64}$/i.test(String(builderHash)) || String(builderHash).toLowerCase() !== sha256)) {
+      throw new Error(`Prepared NPTG locality shard differs from its builder identity: ${key}`);
+    }
+    shards[key] = { path: relative, bytes: stat.size, sha256 };
+  }
+  const sourceEvidence = Object.fromEntries(Object.entries(source).filter(([key]) => key !== 'downloadedAt'));
+  sourceEvidence.sha256 = sourceHash;
+  sourceEvidence.sourceHash = sourceHash;
+  return {
+    schema: 'atlas-prepared-nptg-v1',
+    baseVersion: String(source.schemaVersion ?? busManifest.version ?? publicationVersion),
+    publicationVersion,
+    generatedAt,
+    source: sourceEvidence,
+    localityShardKeyLength: busManifest.localityShardKeyLength,
+    localityShards: Object.fromEntries(keys.map(key => [key, busManifest.localityShards[key]])),
+    shards,
+    counts: { localities: busManifest.counts?.localityCount ?? null, districts: busManifest.counts?.districtCount ?? null }
+  };
+}
+
+export async function materializeNptgCandidate({ candidateSite, publicationVersion, generatedAt }) {
+  const busRoot = path.join(candidateSite, 'atlas', 'data', 'bus');
+  const statusPath = path.join(candidateSite, 'atlas', 'data', 'status', 'manifest.json');
+  const outputRoot = path.join(candidateSite, 'atlas', 'data', 'nptg');
+  const busManifest = await readManifest(busRoot);
+  const status = JSON.parse(await fs.readFile(statusPath, 'utf8'));
+  const busSource = busManifest.sources?.nptg ?? {};
+  const statusSource = status.sources?.nptg ?? {};
+  if (status.schema !== 'atlas-bus-refresh-status-v1' || status.status !== 'validated' || status.validation !== 'passed') {
+    throw new Error('Independent NPTG materialisation requires a structurally validated candidate.');
+  }
+  const busHash = normaliseNptgSourceHash(busSource, 'Prepared Bus NPTG source');
+  const statusHash = normaliseNptgSourceHash(statusSource, 'Refresh-status NPTG source');
+  if (busHash !== statusHash) throw new Error('Prepared Bus and refresh-status NPTG source hashes conflict.');
+  if (!status.candidateGeneratedAt || generatedAt !== status.candidateGeneratedAt || busManifest.generatedAt !== generatedAt) {
+    throw new Error('Independent NPTG candidate generation identity does not match Bus and refresh status.');
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(String(publicationVersion ?? '')) || !/^\d+$/.test(String(status.workflowRun ?? ''))) {
+    throw new Error('Independent NPTG candidate publication/run identity is missing or unsafe.');
+  }
+  if (await fs.stat(outputRoot).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error))) {
+    throw new Error('Independent NPTG output already exists; refusing to mix candidate data.');
+  }
+  const manifest = await buildNptgPublicationManifest({ busManifest, candidateRoot: busRoot, publicationVersion, generatedAt });
+  await fs.mkdir(outputRoot, { recursive: false });
+  try {
+    for (const relative of Object.values(manifest.localityShards)) {
+      const sourcePath = path.join(busRoot, ...relative.split('/'));
+      const targetPath = path.join(outputRoot, ...relative.split('/'));
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.copyFile(sourcePath, targetPath);
+    }
+    await fs.writeFile(path.join(outputRoot, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    for (const [key, descriptor] of Object.entries(manifest.shards)) {
+      const shardPath = path.join(outputRoot, ...descriptor.path.split('/'));
+      const stat = await fs.stat(shardPath);
+      if (stat.size !== descriptor.bytes || await digestFile(shardPath) !== descriptor.sha256) {
+        throw new Error(`Independent NPTG locality shard failed identity verification: ${key}`);
+      }
+    }
+    return { manifest, measurement: await measurePublicationTree(outputRoot) };
+  } catch (error) {
+    await fs.rm(outputRoot, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 export function buildAtlasDataSources({ publicationVersion, generatedAt, busSiteUrl, tndsSiteUrl, busBaseUrl, tndsBaseUrl, busSlot, tndsSlot, tndsPathRoots = [], tndsPathMap = {}, tndsPublicationRoots = [], activeTndsBank = null, rollbackTndsBank = null, rollbackPublication = null, tndsBanks = [] }) {

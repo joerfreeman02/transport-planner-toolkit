@@ -90,6 +90,10 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
     candidate_run = str(status.get("workflowRun", ""))
     if not COMMIT.fullmatch(str(candidate_sha or "")) or not candidate_run.isdigit():
         raise ValueError("Candidate status is missing exact repository commit/workflow run identity.")
+    test_log = run_evidence_path.parent / "deterministic-atlas-suite.log"
+    if (not test_log.is_file()
+            or "ATLAS Alpha.15 deterministic suite passed." not in test_log.read_text(encoding="utf-8", errors="replace")):
+        raise ValueError("Deterministic suite log lacks the exact successful-suite completion marker.")
     github_evidence_invalid = (run_evidence.get("schema") != "atlas-github-deterministic-run-evidence-v1"
             or run_evidence.get("state") != "passed"
             or run_evidence.get("repository") != "joerfreeman02/transport-planner-toolkit"
@@ -114,7 +118,7 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
         if (test_log is None or not test_log.is_file()
                 or digest(test_log) != str(run_evidence.get("testLogSha256", "")).lower()):
             raise ValueError("Isolated-test evidence must identify the actual deterministic-suite log by path and matching SHA-256.")
-        if "ATLAS Alpha.15 deterministic suite passed" not in test_log.read_text(encoding="utf-8", errors="replace"):
+        if "ATLAS Alpha.15 deterministic suite passed." not in test_log.read_text(encoding="utf-8", errors="replace"):
             raise ValueError("The identified isolated-test log does not contain the deterministic-suite pass marker.")
     if mode == "isolated-test" and (run_evidence.get("schema") != "atlas-local-deterministic-run-evidence-v1"
             or run_evidence.get("state") != "passed" or run_evidence.get("candidateCommitSha") != candidate_sha

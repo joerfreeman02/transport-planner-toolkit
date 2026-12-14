@@ -20,6 +20,8 @@ assert.match(workflow, /refresh_bus_data\.py .*--prepared-schema v2/);
 assert.match(workflow, /python -m unittest test_finalize_candidate_eligibility test_verify_github_candidate_evidence test_create_qualification_checkpoint/);
 assert.match(workflow, /validate_candidate\.py .*--report/);
 assert.match(workflow, /name: Run deterministic ATLAS checks/);
+assert.match(workflow, /set -euo pipefail[\s\S]*node tests\/atlas\/run-all\.mjs 2>&1 \| tee qualification-evidence\/deterministic-atlas-suite\.log[\s\S]*grep -Fqx 'ATLAS Alpha\.15 deterministic suite passed\.'/,
+  'deterministic run captures tee output without hiding Node failure and requires the exact completion marker');
 assert.match(workflow, /verify_github_candidate_evidence\.py/);
 assert.match(workflow, /--workflow-path \.github\/workflows\/atlas-bus-production-qualification\.yml/);
 assert.match(workflow, /measure-both-banks\.mjs/);
@@ -27,6 +29,13 @@ assert.match(workflow, /qualification-five-root-banks\.json/);
 assert.match(workflow, /verify-qualification-roots\.mjs/);
 assert.match(workflow, /finalize_candidate_eligibility\.py/);
 assert.match(workflow, /create_qualification_checkpoint\.py/);
+assert.match(workflow, /SPRINT18_APPLICATION_COMMIT_SHA: [a-f0-9]{40}/);
+assert.match(workflow, /s2c3-real-candidate-runtime-audit\.mjs/);
+assert.match(workflow, /--application-commit-sha/);
+assert.match(workflow, /restore_qualification_checkpoint\.py/);
+assert.match(workflow, /sprint18-restored-checkpoint-audit\.json/);
+assert.match(workflow, /Run deterministic ATLAS checks[\s\S]*set -euo pipefail[\s\S]*finalize_candidate_eligibility\.py[\s\S]*\| tee qualification-evidence\/eligibility-evidence\.json/,
+  'finalizer pipeline preserves the Python exit status through tee');
 assert.match(workflow, /actions\/upload-artifact@v4/);
 assert.ok(workflow.indexOf('verify-qualification-roots.mjs') < workflow.indexOf('refresh_bus_data.py'), 'publication infrastructure must be checked before national acquisition');
 assert.ok(workflow.indexOf('refresh_bus_data.py') < workflow.indexOf('validate_candidate.py'), 'acquisition precedes structural validation');

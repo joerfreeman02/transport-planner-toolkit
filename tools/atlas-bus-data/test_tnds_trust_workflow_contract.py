@@ -1,10 +1,11 @@
 """Static contracts for the manual-dispatcher TNDS TRUST safety gate."""
+import os
 import unittest
 import subprocess
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).parents[2]
+ROOT = Path(__file__).resolve().parents[2]
 DISPATCHER = ROOT / ".github/workflows/atlas-bus-data-refresh.yml"
 CALLEE = ROOT / ".github/workflows/atlas-bus-tnds-trust-diagnostic.yml"
 DRIVER = ROOT / "tools/atlas-bus-data/tnds_trust_diagnostic.py"
@@ -14,6 +15,7 @@ TRUST_BRANCH_CURRENT = "refs/heads/codex/atlas-bus-data-trust-1a-c1b-c3-c1-c1-c1
 TRUST_BRANCH_R45_C1 = "refs/heads/codex/atlas-bus-data-trust-r45-c1-reconciliation-contract-closeout"
 S2A_BRANCH = "refs/heads/codex/atlas-bus-beta-s2a-refresh-checkpoint-readiness"
 S2A_C1_BRANCH = "refs/heads/codex/atlas-bus-beta-s2a-c1-review-candidate-composition"
+FROZEN_MAIN = "8f1d8ae50405ec4acf38dd66d6c8f60896a5649e"
 
 
 def parse_dispatch_input_names(workflow_text):
@@ -65,15 +67,28 @@ class TndsWorkflowContractTests(unittest.TestCase):
         self.assertIn("normal expected snapshot ID is valid only with an explicit frozen source producer run ID", self.dispatcher)
 
     def test_default_branch_contains_tnds_trust_dispatcher_and_reusable_callee(self):
-        dispatcher = subprocess.run(["git", "show", "origin/main:.github/workflows/atlas-bus-data-refresh.yml"],
-                                    cwd=ROOT, check=True, capture_output=True, text=True).stdout
-        callee = subprocess.run(["git", "show", "origin/main:.github/workflows/atlas-bus-tnds-trust-diagnostic.yml"],
-                                cwd=ROOT, capture_output=True, text=True)
+        dot_git = ROOT / ".git"
+        metadata = dot_git.read_text(encoding="utf-8").strip()
+        self.assertTrue(metadata.startswith("gitdir: "), "isolated checkout must retain its explicit Git metadata link")
+        git_dir = Path(metadata.removeprefix("gitdir: ")).resolve()
+        common_dir = (git_dir / (git_dir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+
+        def git_show(path):
+            git_environment = os.environ.copy()
+            for key in tuple(git_environment):
+                if key == "GIT_CONFIG_COUNT" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+                    git_environment.pop(key, None)
+            result = subprocess.run(["git", f"--git-dir={common_dir}", "show", f"{FROZEN_MAIN}:{path}"],
+                                    cwd=ROOT, env=git_environment, check=False, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, f"frozen {FROZEN_MAIN} file must be readable: {result.stderr}")
+            return result.stdout
+
+        dispatcher = git_show(".github/workflows/atlas-bus-data-refresh.yml")
+        callee = git_show(".github/workflows/atlas-bus-tnds-trust-diagnostic.yml")
         self.assertIn("name: ATLAS Bus data refresh", dispatcher)
         self.assertIn("uses: ./.github/workflows/atlas-bus-tnds-trust-diagnostic.yml", dispatcher)
-        self.assertEqual(callee.returncode, 0)
-        self.assertIn("name: ATLAS Bus TNDS TRUST diagnostic", callee.stdout)
-        self.assertIn("workflow_call:", callee.stdout)
+        self.assertIn("name: ATLAS Bus TNDS TRUST diagnostic", callee)
+        self.assertIn("workflow_call:", callee)
 
     def test_trust_browser_selector_uses_product_owned_controls(self):
         names = parse_dispatch_input_names(self.dispatcher)

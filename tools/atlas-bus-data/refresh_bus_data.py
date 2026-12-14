@@ -914,6 +914,13 @@ def run(args: argparse.Namespace) -> dict:
         status_path = site / "atlas" / "data" / "status" / "manifest.json"
         status_path.parent.mkdir(parents=True, exist_ok=True)
         status_path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+        if prepared_schema == "v2" and not bus_only:
+            # Materialise the independent NPTG publication from the locality
+            # shards built from this exact NPTG acquisition before the refresh
+            # staging directory (including the original XML) is removed.
+            node = os.environ.get("ATLAS_NODE", "node")
+            materializer = Path(__file__).with_name("materialize_nptg_candidate.mjs")
+            subprocess.run([node, str(materializer), str(site)], check=True)
         return status
     finally:
         shutil.rmtree(staging, ignore_errors=True)

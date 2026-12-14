@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import importlib.util
 import gzip
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -482,6 +484,67 @@ class PreparedDataV2ParserTests(unittest.TestCase):
                     else:
                         self.assertEqual(value, enriched.get(field), f"legacy service field remains stable: {field}")
                 self.assertEqual(set(enriched["endpointEvidence"]), {"origin", "destination"})
+
+    def test_real_v2_builder_output_materializes_independent_nptg_with_source_identity(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2]) as temporary:
+            root = Path(temporary)
+            gtfs = root / "gtfs"
+            gtfs.mkdir()
+            archive_path = gtfs / "fixture.zip"
+            files = {
+                "agency.txt": "agency_id,agency_name\na,Fixture operator\n",
+                "routes.txt": "route_id,route_short_name,route_type,agency_id\nr1,1,3,a\n",
+                "stops.txt": "stop_id,stop_code,stop_name\n490006381N,490006381N,East View\n490006381S,490006381S,East View\n",
+                "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nweekday,1,1,1,1,1,0,0,20260901,20260930\n",
+                "trips.txt": "route_id,service_id,trip_id,direction_id,trip_headsign\nr1,weekday,t1,0,East View\n",
+                "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt1,08:00:00,08:00:00,490006381N,1\nt1,08:10:00,08:10:00,490006381S,2\n",
+                "feed_info.txt": "feed_publisher_name,feed_start_date,feed_end_date\nFixture,20260901,20260930\n",
+            }
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                for name, content in files.items():
+                    archive.writestr(name, content)
+            bus_root = root / "site" / "atlas" / "data" / "bus"
+            status_root = root / "site" / "atlas" / "data" / "status"
+            args = type("Args", (), {"naptan_xml": FIXTURES / "naptan-2.1.xml", "nptg_xml": FIXTURES / "nptg-2.1.xml",
+                "gtfs_dir": gtfs, "output": bus_root, "snapshot_date": "2026-09-01", "generated_at": "2026-09-01T00:00:00Z",
+                "grid_size": 0.25, "service_shard_key_length": 5})()
+            BUILDER.build_v2(args)
+            bus_manifest = json.loads((bus_root / "manifest.json").read_text(encoding="utf-8"))
+            nptg_source = bus_manifest["sources"]["nptg"]
+            status_root.mkdir(parents=True)
+            (status_root / "manifest.json").write_text(json.dumps({
+                "schema": "atlas-bus-refresh-status-v1", "status": "validated", "validation": "passed",
+                "candidateGeneratedAt": bus_manifest["generatedAt"], "workflowRun": "12345",
+                "sources": {"nptg": {"identity": nptg_source["url"], "sourceHash": nptg_source["sha256"]}}
+            }), encoding="utf-8")
+            site_root = root / "site"
+            node = shutil.which("node")
+            self.assertIsNotNone(node, "Node.js is required for the production NPTG materializer contract test.")
+            materializer = Path(__file__).with_name("materialize_nptg_candidate.mjs")
+            passed = subprocess.run([node, str(materializer), str(site_root)], capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            independent_root = site_root / "atlas/data/nptg"
+            independent = json.loads((independent_root / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(independent["schema"], "atlas-prepared-nptg-v1")
+            self.assertEqual(independent["source"]["sha256"], nptg_source["sha256"])
+            self.assertEqual(independent["source"]["sourceHash"], nptg_source["sha256"])
+            self.assertEqual(independent["source"]["sourceCreationDateTime"], nptg_source["sourceCreationDateTime"])
+            self.assertEqual(independent["source"]["sourceModificationDateTime"], nptg_source["sourceModificationDateTime"])
+            self.assertEqual(set(independent["shards"]), set(bus_manifest["localityShards"]))
+            for key, descriptor in independent["shards"].items():
+                payload = independent_root / descriptor["path"]
+                self.assertEqual(payload.stat().st_size, descriptor["bytes"])
+                self.assertEqual(hashlib.sha256(payload.read_bytes()).hexdigest(), descriptor["sha256"])
+
+            conflict_site = root / "conflict-site"
+            shutil.copytree(site_root, conflict_site)
+            conflict_status_path = conflict_site / "atlas/data/status/manifest.json"
+            conflict_status = json.loads(conflict_status_path.read_text(encoding="utf-8"))
+            conflict_status["sources"]["nptg"]["sourceHash"] = "0" * 64
+            conflict_status_path.write_text(json.dumps(conflict_status), encoding="utf-8")
+            rejected = subprocess.run([node, str(materializer), str(conflict_site)], capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("source hashes conflict", rejected.stderr)
 
 
 if __name__ == "__main__":

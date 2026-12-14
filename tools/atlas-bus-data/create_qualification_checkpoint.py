@@ -39,9 +39,11 @@ def tree_identity(root: Path) -> dict:
 
 
 def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_id: str,
-                      run_attempt: str, commit_sha: str, ref: str) -> dict:
+                      run_attempt: str, commit_sha: str, application_commit_sha: str, ref: str) -> dict:
     if not run_id.isdigit() or run_attempt != "1" or not COMMIT.fullmatch(commit_sha) or ref != "refs/heads/main":
         raise ValueError("Qualification checkpoint requires exact main-ref run identity and first attempt.")
+    if not COMMIT.fullmatch(application_commit_sha):
+        raise ValueError("Qualification checkpoint requires the exact Sprint 18 application commit identity.")
     evidence_root.mkdir(parents=True, exist_ok=True)
     status_path = site / "atlas/data/status/manifest.json"
     bus_path = site / "atlas/data/bus/manifest.json"
@@ -51,6 +53,7 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
     status, release = read_json(status_path), read_json(release_path)
     validation = read_json(evidence_root / "candidate-validation.json")
     github = read_json(evidence_root / "github-run-evidence.json")
+    application_audit = read_json(evidence_root / "sprint18-app-candidate-runtime-audit.json")
     primary = read_json(evidence_root / "capacity-primary-bank.json")
     alternate = read_json(evidence_root / "capacity-alternate-bank.json")
     root_health = read_json(evidence_root / "root-health.json")
@@ -65,6 +68,16 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
     eligibility = status.get("eligibilityEvidence") or {}
     if eligibility.get("state") != "passed" or eligibility.get("mode") != "production":
         raise ValueError("Production finalizer evidence is absent or did not pass.")
+    application_suite_log = evidence_root / "sprint18-application-suite.log"
+    if (application_audit.get("schema") != "atlas-s2d1-real-candidate-runtime-audit-v1"
+            or application_audit.get("readiness", {}).get("outcome") != "READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE"
+            or application_audit.get("readiness", {}).get("failureCount") != 0
+            or application_audit.get("sourceAcquisition") is not False
+            or application_audit.get("publicationAttempted") is not False
+            or application_audit.get("deploymentAttempted") is not False
+            or not application_suite_log.is_file()
+            or "ATLAS Alpha.15 deterministic suite passed." not in application_suite_log.read_text(encoding="utf-8", errors="replace")):
+        raise ValueError("Exact Sprint 18 application runtime audit or completed application regression suite is missing or failed.")
     test_log = evidence_root / "deterministic-atlas-suite.log"
     if (eligibility.get("checks", {}).get("sourceAndStructuralValidation", {}).get("reportSha256") != sha256(evidence_root / "candidate-validation.json")
             or eligibility.get("checks", {}).get("deterministicAtlasSuite", {}).get("evidenceSha256") != sha256(evidence_root / "github-run-evidence.json")
@@ -122,7 +135,7 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
             or bounded_capacity.get("alternateBankReportSha256") != sha256(evidence_root / "capacity-alternate-bank.json")
             or set(bounded_capacity.get("candidateBanks", [])) != {"A", "B"}):
         raise ValueError("Finalizer capacity evidence does not hash-bind both retained five-root bank reports.")
-    for filename in ("candidate-validation.json", "github-run-evidence.json", "capacity-primary-bank.json", "capacity-alternate-bank.json", "root-health.json", "deterministic-atlas-suite.log"):
+    for filename in ("candidate-validation.json", "github-run-evidence.json", "capacity-primary-bank.json", "capacity-alternate-bank.json", "root-health.json", "deterministic-atlas-suite.log", "sprint18-app-candidate-runtime-audit.json", "sprint18-application-suite.log"):
         item = evidence_root / filename
         if not item.is_file() or item.stat().st_size == 0:
             raise ValueError(f"Required retained qualification evidence is missing: {filename}.")
@@ -134,11 +147,14 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
                      "commitSha": commit_sha, "workflowPath": github["workflowPath"],
                      "workflowId": github["workflowId"], "runId": run_id,
                      "runAttempt": run_attempt, "event": github["event"],
-                     "candidateGeneratedAt": status["candidateGeneratedAt"], "release": release},
-        "candidate": {"bus": tree_identity(site / "atlas/data/bus"),
+                     "candidateGeneratedAt": status["candidateGeneratedAt"], "release": release,
+                     "applicationCommitSha": application_commit_sha},
+        "candidate": {"completeData": tree_identity(site / "atlas/data"),
+                      "bus": tree_identity(site / "atlas/data/bus"),
                       "tnds": tree_identity(site / "atlas/data/bus-tnds"),
                       "nptg": tree_identity(site / "atlas/data/nptg"),
                       "statusManifestSha256": sha256(status_path),
+                      "releaseConfigSha256": sha256(release_path),
                       "busManifestSha256": sha256(bus_path),
                       "tndsManifestSha256": sha256(tnds_path),
                       "nptgManifestSha256": sha256(nptg_path)},
@@ -148,6 +164,8 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
                           "primaryCapacitySha256": sha256(evidence_root / "capacity-primary-bank.json"),
                           "alternateCapacitySha256": sha256(evidence_root / "capacity-alternate-bank.json"),
                           "rootHealthSha256": sha256(evidence_root / "root-health.json"),
+                          "sprint18ApplicationAuditSha256": sha256(evidence_root / "sprint18-app-candidate-runtime-audit.json"),
+                          "sprint18ApplicationSuiteLogSha256": sha256(application_suite_log),
                           "testLogSha256": sha256(test_log),
                           "banks": sorted(bank_ids), "allocationMode": "service-shard-balanced-v1"},
         "limitations": ["Technical candidate eligibility does not authorize publication, pointer activation, application deployment, or schedule changes."],
@@ -162,12 +180,24 @@ def main() -> None:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-attempt", required=True)
     parser.add_argument("--commit-sha", required=True)
+    parser.add_argument("--application-commit-sha", required=True)
+    parser.add_argument("--application-runtime-audit", type=Path, required=True)
+    parser.add_argument("--application-suite-log", type=Path, required=True)
     parser.add_argument("--ref", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    # Normalize workflow-supplied paths into the retained evidence directory
+    # under the exact names the checkpoint validator hashes.
+    evidence_root = args.evidence_root.resolve()
+    application_audit = args.application_runtime_audit.resolve()
+    application_suite_log = args.application_suite_log.resolve()
+    if application_audit != evidence_root / "sprint18-app-candidate-runtime-audit.json":
+        (evidence_root / "sprint18-app-candidate-runtime-audit.json").write_bytes(application_audit.read_bytes())
+    if application_suite_log != evidence_root / "sprint18-application-suite.log":
+        (evidence_root / "sprint18-application-suite.log").write_bytes(application_suite_log.read_bytes())
     result = create_checkpoint(args.site_root.resolve(), args.evidence_root.resolve(), args.banks_file.resolve(),
                                run_id=args.run_id, run_attempt=args.run_attempt,
-                               commit_sha=args.commit_sha.lower(), ref=args.ref)
+                               commit_sha=args.commit_sha.lower(), application_commit_sha=args.application_commit_sha.lower(), ref=args.ref)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"schema": result["schema"], "state": result["state"],

@@ -83,6 +83,8 @@ class CandidateEligibilityTests(unittest.TestCase):
         write_json(validation, {"candidateIdentity": identity, "naptanStopCount": 1000, "bodsServiceCount": 1000,
                                 "tndsServiceCount": 100, "stopIds": 1000})
         run_evidence = root / "github-evidence.json"
+        (root / "deterministic-atlas-suite.log").write_text(
+            "ATLAS Alpha.15 deterministic suite passed.\n", encoding="utf-8")
         write_json(run_evidence, {"schema": "atlas-github-deterministic-run-evidence-v1", "state": "passed",
                                   "repository": "joerfreeman02/transport-planner-toolkit", "runId": RUN, "runAttempt": "1", "workflowId": "42", "event": "schedule",
                                   "commitSha": COMMIT, "ref": "refs/heads/main", "workflowId": "42", "jobId": "123",
@@ -163,6 +165,18 @@ class CandidateEligibilityTests(unittest.TestCase):
             write_json(run_evidence, evidence)
             with self.assertRaisesRegex(ValueError, "GitHub deterministic-run evidence"):
                 finalize(site, validation, run_evidence, measurement)
+
+    def test_failed_deterministic_step_cannot_produce_passing_eligibility(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            evidence = json.loads(run_evidence.read_text())
+            evidence["stepConclusion"] = "failure"
+            write_json(run_evidence, evidence)
+            with self.assertRaisesRegex(ValueError, "GitHub deterministic-run evidence"):
+                finalize(site, validation, run_evidence, measurement)
+            status = json.loads((site / "atlas/data/status/manifest.json").read_text())
+            self.assertIsNone(status["plannerEligible"])
+            self.assertNotIn("eligibilityEvidence", status)
 
     def test_nptg_capacity_remains_mandatory(self):
         with tempfile.TemporaryDirectory() as temporary:

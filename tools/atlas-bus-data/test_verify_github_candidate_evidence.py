@@ -42,7 +42,7 @@ class GithubEvidenceTests(unittest.TestCase):
     def test_requires_exact_hosted_run_attempt_sha_and_successful_step(self):
         with tempfile.TemporaryDirectory() as temp:
             log = Path(temp) / "suite.log"
-            log.write_text("ATLAS deterministic suite passed\n", encoding="utf-8")
+            log.write_text("ATLAS Alpha.15 deterministic suite passed.\n", encoding="utf-8")
             evidence = verify_run_evidence(api_url="https://api.github.com", repository="joerfreeman02/transport-planner-toolkit",
                                            token="read-only", run_id="99", attempt="1", expected_sha=SHA,
                                            expected_ref="refs/heads/main", test_log=log, opener=self.fixture())
@@ -70,10 +70,19 @@ class GithubEvidenceTests(unittest.TestCase):
                                     token="read-only", run_id="99", attempt="1", expected_sha=SHA,
                                     expected_ref="refs/heads/main", test_log=log, opener=self.fixture())
 
+    def test_requires_exact_completion_marker_even_when_log_is_nonempty(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "suite.log"
+            log.write_text("Tests failed, but tee kept this file non-empty.\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exact successful-suite completion marker"):
+                verify_run_evidence(api_url="https://api.github.com", repository="joerfreeman02/transport-planner-toolkit",
+                                    token="read-only", run_id="99", attempt="1", expected_sha=SHA,
+                                    expected_ref="refs/heads/main", test_log=log, opener=self.fixture())
+
     def test_supports_exact_qualification_workflow_identity(self):
         with tempfile.TemporaryDirectory() as temp:
             log = Path(temp) / "suite.log"
-            log.write_text("ATLAS Alpha.15 deterministic suite passed\n", encoding="utf-8")
+            log.write_text("ATLAS Alpha.15 deterministic suite passed.\n", encoding="utf-8")
             evidence = verify_run_evidence(
                 api_url="https://api.github.com", repository="joerfreeman02/transport-planner-toolkit",
                 token="read-only", run_id="99", attempt="1", expected_sha=SHA,

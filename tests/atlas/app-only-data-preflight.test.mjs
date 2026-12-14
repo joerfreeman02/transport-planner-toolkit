@@ -77,6 +77,15 @@ try {
   await write('atlas/data/tfl-ibus/operator-index.json', ibusIndexText);
   await write('atlas/data/status/manifest.json', { ...status, diagnosticOnly: true });
   await assert.rejects(validateAppOnlyDataSnapshot(args), /rejects diagnostic-only/);
+  await write('atlas/data/status/manifest.json', { ...status, isolatedTestQualification: { schema: 'atlas-isolated-test-eligibility-evidence-v1', state: 'passed' } });
+  await assert.rejects(validateAppOnlyDataSnapshot(args), /rejects diagnostic-only, review-only, isolated-test/);
+  await write('atlas/data/status/manifest.json', status);
+  const testOnlySources = { ...sources, qualificationMode: 'isolated-test' };
+  await write('atlas/config/atlas-data-sources.json', testOnlySources);
+  await write('atlas/config/atlas-data-sources.mjs', `export const atlasDataSources = Object.freeze(${JSON.stringify(testOnlySources, null, 2)});\n`);
+  await assert.rejects(validateAppOnlyDataSnapshot(args), /rejects isolated-test configurations/);
+  await write('atlas/config/atlas-data-sources.json', sources);
+  await write('atlas/config/atlas-data-sources.mjs', `export const atlasDataSources = Object.freeze(${JSON.stringify(sources, null, 2)});\n`);
   await write('atlas/data/status/manifest.json', { ...status, generatedAt: '2026-11-01T00:00:00Z' });
   await assert.rejects(validateAppOnlyDataSnapshot(args), /stale or future-dated/);
   await write('atlas/data/status/manifest.json', status);

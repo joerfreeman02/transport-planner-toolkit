@@ -41,32 +41,54 @@ async function writeActivePointer(busRoot, pointer) {
   return activeFile;
 }
 
-async function verifyStoredPointer(busRoot, pointer) {
+function isLoopbackHttpOrigin(value) {
+  try { const url = new URL(value); return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname); }
+  catch { return false; }
+}
+
+async function verifyStoredPointer(busRoot, pointer, { allowIsolatedTest = false } = {}) {
   if (pointer?.schema !== 'atlas-data-activation-v1' || !/^[A-Za-z0-9._-]+$/.test(String(pointer.publicationVersion ?? ''))
       || !/^config\/versions\/[A-Za-z0-9._-]+\.json$/.test(String(pointer.configurationPath ?? ''))
       || !/^data\/status\/versions\/[A-Za-z0-9._-]+\.json$/.test(String(pointer.statusPath ?? '')))
     throw new Error('Rollback activation pointer has an unsupported schema or unsafe versioned path.');
   const config = await readJson(path.join(busRoot, ...pointer.configurationPath.split('/')), 'Rollback runtime configuration');
   const status = await readJson(path.join(busRoot, ...pointer.statusPath.split('/')), 'Rollback runtime status');
+  const testChecks = status.value.isolatedTestQualification?.checks;
+  const testChecksPassed = testChecks && Object.entries(testChecks).every(([key, check]) => key === 'optionalEnrichment'
+    ? ['available', 'unavailable', 'expired', 'unsuitable'].includes(check?.tflIbus?.state)
+    : check?.state === 'passed');
+  const testStatusValid = allowIsolatedTest && pointer.qualificationMode === 'isolated-test'
+    && status.value.diagnosticOnly === true && status.value.reviewOnly === true
+    && status.value.productionEligible === false && status.value.publicationEligible === false
+    && status.value.plannerEligible === false && status.value.isolatedTestQualification?.schema === 'atlas-isolated-test-eligibility-evidence-v1'
+    && status.value.isolatedTestQualification?.state === 'passed'
+    && status.value.isolatedTestQualification?.mode === 'isolated-test'
+    && status.value.isolatedTestQualification?.publicationVersion === pointer.publicationVersion
+    && testChecksPassed;
+  const productionStatusValid = pointer.qualificationMode === undefined
+    && status.value.diagnosticOnly === false && status.value.productionEligible === true
+    && status.value.publicationEligible === true && status.value.plannerEligible === true
+    && status.value.isolatedTestQualification === undefined;
   if (sha256(config.text) !== pointer.configurationSha256 || config.value.publicationVersion !== pointer.publicationVersion
       || sha256(status.text) !== pointer.manifestIdentity?.statusSha256 || status.value.publicationVersion !== pointer.publicationVersion
-      || status.value.diagnosticOnly !== false || status.value.productionEligible !== true
-      || status.value.publicationEligible !== true || status.value.plannerEligible !== true)
+      || (!productionStatusValid && !testStatusValid))
     throw new Error('Rollback pointer does not identify matching immutable, eligible configuration and status files.');
   return pointer;
 }
 
-export async function restoreRuntimeActivation({ busRepository, publicationVersion } = {}) {
+export async function restoreRuntimeActivation({ busRepository, publicationVersion, qualificationMode = 'production' } = {}) {
   if (!busRepository || !/^[A-Za-z0-9._-]+$/.test(String(publicationVersion ?? '')))
     throw new Error('Runtime rollback requires a Bus repository and exact prior publication version.');
   const busRoot = path.resolve(busRepository);
   const backup = path.join(busRoot, 'rollback', 'pointers', `${publicationVersion}.json`);
   const pointer = (await readJson(backup, 'Prior activation pointer')).value;
-  await verifyStoredPointer(busRoot, pointer);
+  if (qualificationMode === 'isolated-test' && !await fs.access(path.join(busRoot, '.atlas-isolated-test-root')).then(() => true, () => false))
+    throw new Error('Isolated-test rollback is restricted to a marked local qualification repository.');
+  await verifyStoredPointer(busRoot, pointer, { allowIsolatedTest: qualificationMode === 'isolated-test' });
   try {
     const activeText = await fs.readFile(path.join(busRoot, 'active.json'), 'utf8');
     const active = JSON.parse(activeText);
-    await verifyStoredPointer(busRoot, active);
+    await verifyStoredPointer(busRoot, active, { allowIsolatedTest: qualificationMode === 'isolated-test' });
     await writeImmutable(path.join(busRoot, 'rollback', 'pointers', `${active.publicationVersion}.json`),
       activeText, sha256(activeText), 'Current activation pointer rollback snapshot');
   } catch (error) {
@@ -76,7 +98,7 @@ export async function restoreRuntimeActivation({ busRepository, publicationVersi
   return { publicationVersion, activePointer, result: 'rollback-pointer-restored' };
 }
 
-export async function prepareRuntimeActivation({ configFile, statusFile, busRepository, bankPlanFile, applicationVersion = '2.0.0-beta.2', now = Date.now() } = {}) {
+export async function prepareRuntimeActivation({ configFile, statusFile, busRepository, bankPlanFile, applicationVersion = '2.0.0-beta.2', now = Date.now(), qualificationMode = 'production' } = {}) {
   if (!configFile || !statusFile || !busRepository || !bankPlanFile) throw new Error('Runtime activation requires config, status, Bus repository, and TNDS bank plan inputs.');
   const configPath = path.resolve(configFile);
   const statusPath = path.resolve(statusFile);
@@ -88,16 +110,37 @@ export async function prepareRuntimeActivation({ configFile, statusFile, busRepo
   const config = configFileValue.value;
   const version = String(config.publicationVersion ?? '');
   if (!/^[A-Za-z0-9._-]+$/.test(version)) throw new Error('Publication version is missing or unsafe for immutable runtime paths.');
-  const trustedOrigin = new URL(atlasRuntimeDataEndpoint.endpoint).origin;
-  const validated = validateRuntimeDataSources(config, { publicationVersion: version, trustedOrigin,
-    trustedDataPathPrefixes: atlasRuntimeDataEndpoint.trustedDataPathPrefixes });
+  if (!['production', 'isolated-test'].includes(qualificationMode)) throw new Error('Unsupported runtime activation qualification mode.');
+  const busOrigin = new URL(config.datasets.bus.baseUrl).origin;
+  if (qualificationMode === 'isolated-test') {
+    let marker;
+    try { marker = await readJson(path.join(busRoot, '.atlas-isolated-test-root'), 'Isolated-test root marker'); }
+    catch { throw new Error('Isolated-test activation is restricted to a marked qualification repository.'); }
+    if (marker.value.schema !== 'atlas-isolated-test-publication-root-v1' || !isLoopbackHttpOrigin(busOrigin))
+      throw new Error('Isolated-test activation requires a marked local repository and loopback-only HTTP publication URLs.');
+  }
+  const trustedOrigin = qualificationMode === 'production' ? new URL(atlasRuntimeDataEndpoint.endpoint).origin : busOrigin;
+  const trustedDataPathPrefixes = qualificationMode === 'production' ? atlasRuntimeDataEndpoint.trustedDataPathPrefixes : ['/__atlas-review/v2-data/'];
+  const validated = validateRuntimeDataSources(config, { publicationVersion: version, trustedOrigin, trustedDataPathPrefixes, qualificationMode });
   const generatedAt = Date.parse(validated.generatedAt ?? '');
   if (!Number.isFinite(generatedAt) || now - generatedAt < 0 || now - generatedAt > 8 * 24 * 60 * 60 * 1000)
     throw new Error('Candidate national-data currentness is missing, future-dated, or expired.');
   const status = statusFileValue.value;
-  if (status.publicationVersion !== version || status.diagnosticOnly !== false
-      || status.productionEligible !== true || status.publicationEligible !== true || status.plannerEligible !== true)
-    throw new Error('Candidate status is not eligible for runtime activation or does not match the publication version.');
+  const testAttestation = status.isolatedTestQualification;
+  const testChecks = testAttestation?.checks;
+  const testChecksPassed = testChecks && Object.entries(testChecks).every(([key, check]) => key === 'optionalEnrichment'
+    ? ['available', 'unavailable', 'expired', 'unsuitable'].includes(check?.tflIbus?.state)
+    : check?.state === 'passed');
+  const testStatusValid = qualificationMode === 'isolated-test' && status.diagnosticOnly === true && status.reviewOnly === true
+    && status.productionEligible === false && status.publicationEligible === false && status.plannerEligible === false
+    && testAttestation?.schema === 'atlas-isolated-test-eligibility-evidence-v1' && testAttestation.state === 'passed'
+    && testAttestation.mode === 'isolated-test' && testAttestation.publicationVersion === version
+    && testChecksPassed;
+  const productionStatusValid = qualificationMode === 'production' && status.diagnosticOnly === false
+    && status.productionEligible === true && status.publicationEligible === true && status.plannerEligible === true
+    && status.isolatedTestQualification === undefined;
+  if (status.publicationVersion !== version || (!testStatusValid && !productionStatusValid))
+    throw new Error('Candidate status does not meet the requested production or isolated-test activation contract.');
   const busSlot = String(config.datasets.bus.slot ?? '');
   if (!['slot-a', 'slot-b'].includes(busSlot)) throw new Error('Candidate Bus slot is not one of the two bounded publication slots.');
   const candidateBusRoot = path.join(busRoot, busSlot);
@@ -153,6 +196,7 @@ export async function prepareRuntimeActivation({ configFile, statusFile, busRepo
 
   const pointer = {
     schema: 'atlas-data-activation-v1', publicationVersion: version,
+    ...(qualificationMode === 'isolated-test' ? { qualificationMode } : {}),
     configurationPath: configRelative, configurationSha256: configDigest,
     applicationCompatibility: { minimumVersion: applicationVersion, maximumVersion: applicationVersion },
     statusPath: statusRelative,
@@ -169,7 +213,7 @@ export async function prepareRuntimeActivation({ configFile, statusFile, busRepo
   try {
     const previousText = await fs.readFile(activeFile, 'utf8');
     const previous = JSON.parse(previousText);
-    await verifyStoredPointer(busRoot, previous);
+    await verifyStoredPointer(busRoot, previous, { allowIsolatedTest: qualificationMode === 'isolated-test' });
     const previousPath = path.join(busRoot, 'rollback', 'pointers', `${previous.publicationVersion}.json`);
     await writeImmutable(previousPath, previousText, sha256(previousText), 'Rollback activation pointer');
   } catch (error) {
@@ -184,11 +228,12 @@ export async function prepareRuntimeActivation({ configFile, statusFile, busRepo
 async function main() {
   const rollbackVersion = option('--rollback-version');
   if (rollbackVersion) {
-    console.log(JSON.stringify(await restoreRuntimeActivation({ busRepository: option('--bus-repository'), publicationVersion: rollbackVersion }), null, 2));
+    console.log(JSON.stringify(await restoreRuntimeActivation({ busRepository: option('--bus-repository'), publicationVersion: rollbackVersion,
+      qualificationMode: option('--mode') ?? 'production' }), null, 2));
     return;
   }
   const result = await prepareRuntimeActivation({ configFile: option('--config'), statusFile: option('--status'),
-    busRepository: option('--bus-repository'), bankPlanFile: option('--bank-plan') });
+    busRepository: option('--bus-repository'), bankPlanFile: option('--bank-plan'), qualificationMode: option('--mode') ?? 'production' });
   console.log(JSON.stringify(result, null, 2));
 }
 

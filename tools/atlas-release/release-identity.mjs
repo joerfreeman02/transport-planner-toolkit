@@ -103,6 +103,10 @@ async function copyOverlay(source, target, prefix = '') {
 
 export async function assembleAppOnlyArtifact({ appRoot, snapshotRoot, outputRoot, expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest = null, ibusManifest = null, ibusIndex = null, ibusStatus = null }) {
   if (!validCommit(expectedApplicationSha)) throw new Error('Expected application SHA is required.');
+  if (dataStatus?.isolatedTestQualification !== undefined
+      || dataSources?.qualificationMode === 'isolated-test'
+      || dataSources?.isolatedTestQualification !== undefined)
+    throw new Error('Production app-only assembly rejects isolated-test attestations and configurations.');
   const identity = createReleaseIdentity({ applicationSha: expectedApplicationSha, version, build, dataSources, dataStatus, busManifest, tndsManifests, nptgManifest, ibusManifest, ibusIndex, ibusStatus });
   await fs.rm(outputRoot, { recursive: true, force: true });
   await fs.mkdir(outputRoot, { recursive: true });

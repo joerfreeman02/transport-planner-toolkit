@@ -63,6 +63,15 @@ async function fixture({ version = 's18-data-1', generatedAt, statusValue, mutat
 
 const valid = validateRuntimeDataSources(makeConfig(), { publicationVersion: 's18-data-1', trustedOrigin: origin, trustedDataPathPrefixes: [prefix] });
 assert.equal(valid.datasets.tnds.activeRoots.length, 5);
+const loopbackConfig = JSON.parse(JSON.stringify(makeConfig()));
+const localOrigin = 'http://127.0.0.1:8772';
+for (const dataset of [loopbackConfig.datasets.bus, loopbackConfig.datasets.nptg, ...loopbackConfig.datasets.tnds.activeRoots, ...loopbackConfig.datasets.tnds.banks.flatMap(bank => bank.roots)])
+  dataset.baseUrl = dataset.baseUrl.replace(origin, localOrigin);
+for (const key of Object.keys(loopbackConfig.datasets.tnds.pathMap)) loopbackConfig.datasets.tnds.pathMap[key] = loopbackConfig.datasets.tnds.pathMap[key].replace(origin, localOrigin);
+assert.equal(validateRuntimeDataSources(loopbackConfig, { publicationVersion: 's18-data-1', trustedOrigin: localOrigin,
+  trustedDataPathPrefixes: [prefix], qualificationMode: 'isolated-test' }).datasets.tnds.activeRoots.length, 5);
+assert.throws(() => validateRuntimeDataSources(loopbackConfig, { publicationVersion: 's18-data-1', trustedOrigin: localOrigin,
+  trustedDataPathPrefixes: [prefix] }), /trusted HTTPS origin/);
 assert.throws(() => validateRuntimeDataSources(makeConfig(), { publicationVersion: 's18-data-1', trustedOrigin: origin, trustedDataPathPrefixes: ['/'] }), /configured safely/);
 assert.throws(() => validateRuntimeDataSources({ ...makeConfig(), schema: 'wrong' }, { publicationVersion: 's18-data-1', trustedOrigin: origin, trustedDataPathPrefixes: [prefix] }), /schema/);
 assert.throws(() => validateRuntimeDataSources({ ...makeConfig(), datasets: { ...makeConfig().datasets, tnds: { ...makeConfig().datasets.tnds, activeRoots: makeConfig().datasets.tnds.activeRoots.slice(0, 4) } } }, { publicationVersion: 's18-data-1', trustedOrigin: origin, trustedDataPathPrefixes: [prefix] }), /five-root/);
@@ -73,6 +82,10 @@ assert.equal(loaded.config.publicationVersion, 's18-data-1');
 assert.equal(loaded.config.runtimeFileIntegrity.bus['services/21002.json.gz'].sha256, 'a'.repeat(64));
 assert.equal(loaded.config.runtimeFileIntegrity.tnds['services/EA/a1.json.gz'].bytes, 4);
 assert.equal(loaded.status.optionalSources.tflIbus.state, 'unavailable');
+const testOnlyStatus = { ...status, isolatedTestQualification: { schema: 'atlas-isolated-test-eligibility-evidence-v1', state: 'passed', mode: 'isolated-test' } };
+const testOnlyFixture = await fixture({ statusValue: testOnlyStatus });
+await assert.rejects(loadRuntimeDataSources({ endpoint: testOnlyFixture.pointerUrl, locationOrigin: origin,
+  trustedDataPathPrefixes: [prefix], fetchImpl: testOnlyFixture.fetchImpl, now: () => now }), /not publication eligible/);
 assert.equal(ok.calls[0].options.cache, 'no-store', 'only mutable activation pointer bypasses caches');
 assert.equal(ok.calls.some(call => call.url === ok.configUrl && call.options.cache === 'default'), true, 'version-pinned config can use normal immutable caching');
 await assert.rejects(loadRuntimeDataSources({ endpoint: ok.pointerUrl, locationOrigin: 'https://other.example', trustedDataPathPrefixes: [prefix], fetchImpl: ok.fetchImpl, now: () => now }), /same origin/);

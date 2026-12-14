@@ -36,6 +36,8 @@ if (diagnosticMode && $('developerDiagnostics')) $('developerDiagnostics').hidde
 const declaredTestBuild = String(document.body.dataset.atlasTestBuild || document.documentElement.dataset.atlasTestBuild || '').trim();
 const isLoopbackReview = ['localhost', '127.0.0.1'].includes(window.location.hostname);
 const isV2Review = new URL(window.location.href).searchParams.get('review') === 'v2';
+const isolatedTestQualification = isLoopbackReview && isV2Review
+  && new URLSearchParams(window.location.search).get('qualification') === 'isolated-test';
 const optionalIbusPreview = isLoopbackReview
   && isV2Review
   && new URLSearchParams(window.location.search).get('ibus-preview') === 'optional'
@@ -48,15 +50,19 @@ if (optionalIbusPreview) {
     information.hidden = false;
   }
 }
-const runtimePublishedApplication = window.location.hostname === 'joerfreeman02.github.io'
-  && window.location.pathname.startsWith('/transport-planner-toolkit/atlas/') && !isV2Review;
+const runtimePublishedApplication = (window.location.hostname === 'joerfreeman02.github.io'
+  && window.location.pathname.startsWith('/transport-planner-toolkit/atlas/') && !isV2Review) || isolatedTestQualification;
 let runtimeDataPublication = null;
 let runtimeDataError = null;
 if (runtimePublishedApplication) {
   try {
-    runtimeDataPublication = await loadRuntimeDataSources({ endpoint: atlasRuntimeDataEndpoint.endpoint,
-      locationOrigin: window.location.origin, trustedDataPathPrefixes: atlasRuntimeDataEndpoint.trustedDataPathPrefixes,
-      applicationVersion: atlasRuntimeDataEndpoint.applicationVersion });
+    runtimeDataPublication = await loadRuntimeDataSources({
+      endpoint: isolatedTestQualification ? `${window.location.origin}/__atlas-review/v2-data/active.json` : atlasRuntimeDataEndpoint.endpoint,
+      locationOrigin: window.location.origin,
+      trustedDataPathPrefixes: isolatedTestQualification ? ['/__atlas-review/v2-data/'] : atlasRuntimeDataEndpoint.trustedDataPathPrefixes,
+      applicationVersion: atlasRuntimeDataEndpoint.applicationVersion,
+      qualificationMode: isolatedTestQualification ? 'isolated-test' : 'production'
+    });
   } catch (error) {
     runtimeDataError = error;
     console.error('ATLAS could not verify its active national data publication.', error);
@@ -90,7 +96,7 @@ const geocoder = createNominatimGeocodingAdapter({ cache });
 const tflRequestScheduler = createTflRequestScheduler({ onEvent: event => taskStatus.update(event) });
 const tfl = createTflBusStopAdapter({ cache, requestScheduler: tflRequestScheduler });
 const v2DataBaseUrl = isV2Review ? `${window.location.origin}/__atlas-review/v2-data/` : null;
-const atlasData = createAtlasDataSourceResolver(isV2Review ? {
+const atlasData = createAtlasDataSourceResolver(isV2Review && !runtimePublishedApplication ? {
   ...configuredAtlasDataSources,
   datasets: {
     ...configuredAtlasDataSources.datasets,

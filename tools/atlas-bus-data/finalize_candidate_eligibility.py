@@ -50,7 +50,7 @@ def source_record(sources: dict, name: str) -> dict:
     return item
 
 
-def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement: Path) -> dict:
+def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement: Path, *, alternate_measurement: Path | None = None, mode: str = "production", publication_version: str | None = None, application_commit_sha: str | None = None) -> dict:
     data = site / "atlas/data"
     status_path = data / "status/manifest.json"
     bus_path = data / "bus/manifest.json"
@@ -63,18 +63,34 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
     validation_result = read_json(validation)
     run_evidence = read_json(run_evidence_path)
     capacity = read_json(measurement)
+    alternate_capacity = read_json(alternate_measurement) if alternate_measurement else None
 
     if status.get("schema") != "atlas-bus-refresh-status-v1" or status.get("status") != "validated" or status.get("validation") != "passed":
         raise ValueError("Candidate source preparation and structural validation have not passed.")
-    if status.get("diagnosticOnly") is not False or status.get("reviewOnly") is not False or status.get("productionEligible") is not True or status.get("publicationEligible") is not True:
+    if mode not in {"production", "isolated-test"}:
+        raise ValueError("Eligibility mode must be production or isolated-test.")
+    production_flags = (status.get("diagnosticOnly") is False and status.get("reviewOnly") is False
+                        and status.get("productionEligible") is True and status.get("publicationEligible") is True)
+    review_flags = (status.get("diagnosticOnly") is True and status.get("reviewOnly") is True
+                    and status.get("productionEligible") is False and status.get("publicationEligible") is False
+                    and status.get("plannerEligible") is False)
+    if mode == "production" and not production_flags:
         raise ValueError("Diagnostic, review-only, or ineligible candidates cannot be promoted by this finalizer.")
+    if mode == "production" and status.get("isolatedTestQualification") is not None:
+        raise ValueError("Production eligibility rejects isolated-test attestations.")
+    if mode == "isolated-test" and not review_flags:
+        raise ValueError("Isolated-test qualification requires an explicitly review-only, production-ineligible source candidate.")
+    if mode == "isolated-test" and not re.fullmatch(r"[A-Za-z0-9._-]+", str(publication_version or "")):
+        raise ValueError("Isolated-test qualification requires a separately assigned publication version.")
+    if mode == "isolated-test" and not COMMIT.fullmatch(str(application_commit_sha or "")):
+        raise ValueError("Isolated-test qualification requires an exact application commit identity.")
     if release.get("version") != status.get("version") or release.get("build") != status.get("build"):
         raise ValueError("Candidate release identity does not match prepared data status.")
     candidate_sha = status.get("repositoryCommit")
     candidate_run = str(status.get("workflowRun", ""))
     if not COMMIT.fullmatch(str(candidate_sha or "")) or not candidate_run.isdigit():
         raise ValueError("Candidate status is missing exact repository commit/workflow run identity.")
-    if (run_evidence.get("schema") != "atlas-github-deterministic-run-evidence-v1"
+    github_evidence_invalid = (run_evidence.get("schema") != "atlas-github-deterministic-run-evidence-v1"
             or run_evidence.get("state") != "passed"
             or run_evidence.get("repository") != "joerfreeman02/transport-planner-toolkit"
             or str(run_evidence.get("runId")) != candidate_run
@@ -87,12 +103,41 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             or run_evidence.get("stepStatus") != "completed"
             or run_evidence.get("stepConclusion") != "success"
             or not str(run_evidence.get("jobId", "")).isdigit()
-            or not SHA256.fullmatch(str(run_evidence.get("testLogSha256", "")))):
+            or not SHA256.fullmatch(str(run_evidence.get("testLogSha256", ""))))
+    if mode == "production" and github_evidence_invalid:
         raise ValueError("Independent GitHub deterministic-run evidence is missing or not bound to this candidate.")
+    if mode == "isolated-test":
+        test_log_value = run_evidence.get("testLog")
+        test_log = Path(str(test_log_value)) if test_log_value else None
+        if test_log is not None and not test_log.is_absolute():
+            test_log = (Path.cwd() / test_log).resolve()
+        if (test_log is None or not test_log.is_file()
+                or digest(test_log) != str(run_evidence.get("testLogSha256", "")).lower()):
+            raise ValueError("Isolated-test evidence must identify the actual deterministic-suite log by path and matching SHA-256.")
+        if "ATLAS Alpha.15 deterministic suite passed" not in test_log.read_text(encoding="utf-8", errors="replace"):
+            raise ValueError("The identified isolated-test log does not contain the deterministic-suite pass marker.")
+    if mode == "isolated-test" and (run_evidence.get("schema") != "atlas-local-deterministic-run-evidence-v1"
+            or run_evidence.get("state") != "passed" or run_evidence.get("candidateCommitSha") != candidate_sha
+            or str(run_evidence.get("candidateRunId")) != candidate_run
+            or run_evidence.get("applicationCommitSha") != application_commit_sha
+            or not SHA256.fullmatch(str(run_evidence.get("testLogSha256", "")))):
+        raise ValueError("Local deterministic-run evidence is missing or not bound to this retained candidate.")
 
     generated_at = status.get("candidateGeneratedAt")
-    if not generated_at or bus.get("generatedAt") != generated_at or tnds.get("generatedAt") != generated_at:
-        raise ValueError("Candidate status, Bus, and TNDS manifests do not share one generation timestamp.")
+    candidate_time = valid_timestamp(generated_at, "candidateGeneratedAt")
+    # Source preparation timestamps are independent lineage facts. A composed
+    # national candidate can reuse a TNDS payload prepared earlier than Bus;
+    # never rewrite those timestamps merely to make them match. Validate each
+    # source timestamp independently and bind the actual manifest bytes below.
+    source_generation = {}
+    freshness_cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)
+    for label, manifest in (("bus", bus), ("tnds", tnds)):
+        source_time = valid_timestamp(manifest.get("generatedAt"), f"{label} manifest generatedAt")
+        if source_time > dt.datetime.now(dt.timezone.utc) or source_time < freshness_cutoff:
+            raise ValueError(f"{label} source generation timestamp is future-dated or outside the eight-day freshness window.")
+        source_generation[label] = manifest["generatedAt"]
+    if candidate_time > dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=5):
+        raise ValueError("Candidate source-preparation timestamp is future-dated.")
     candidate_identity = validation_result.get("candidateIdentity") or {}
     expected_identity = {
         "repositoryCommit": candidate_sha, "workflowRun": candidate_run,
@@ -113,8 +158,9 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
     bods_rows = bus.get("sources", {}).get("bods", {}).get("regions", [])
     actual_bods = {str(row.get("region")) for row in bods_rows if isinstance(row, dict)}
     checked_bods = sources["bods"].get("regionsChecked", [])
+    checked_bods_regions = {str(row.get("region")) if isinstance(row, dict) else str(row) for row in checked_bods}
     if (len(bods_rows) != 9 or actual_bods != expected_bods or len(checked_bods) != 9
-            or set(map(str, checked_bods)) != expected_bods):
+            or checked_bods_regions != expected_bods):
         raise ValueError("Candidate does not prove the complete nine-region BODS source set.")
     candidate_tnds_regions = tnds.get("regions", [])
     checked_tnds_regions = sources["tnds"].get("regionsChecked", [])
@@ -197,11 +243,29 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
     root_ids = [root.get("id") for root in roots if isinstance(root, dict)]
     maximum_file_bytes = capacity.get("maximumBusNptgIbusFileBytes")
     git_blob_limit_bytes = capacity.get("gitBlobLimitBytes")
+    allocation_mode = proposed.get("allocationMode")
+    balanced_capacity_passed = False
+    if allocation_mode == "service-shard-balanced-v1":
+        alternate_proposed = (alternate_capacity or {}).get("proposedPublication", {})
+        alternate_tnds = (alternate_capacity or {}).get("tnds", {})
+        primary_bank = str(capacity.get("tnds", {}).get("candidateBankId", ""))
+        alternate_bank = str(alternate_tnds.get("candidateBankId", ""))
+        balanced_capacity_passed = (
+            {primary_bank, alternate_bank} == {"A", "B"}
+            and alternate_proposed.get("allocationMode") == allocation_mode
+            and alternate_proposed.get("bankRootCount") == 5
+            and alternate_proposed.get("allRootsFitSafeLimit") is True
+            and len(alternate_proposed.get("roots", [])) == 5
+            and all(root.get("fit") is True for root in alternate_proposed.get("roots", []) if isinstance(root, dict))
+            and alternate_tnds.get("coverage") == "complete-national-region-set"
+            and alternate_tnds.get("sha256") == capacity.get("tnds", {}).get("sha256")
+        )
     if (capacity.get("bus", {}).get("fitsSafeLimit") is not True
             or capacity.get("bus", {}).get("projectedBlueGreenFitsSafeLimit") is not True
             or capacity.get("tnds", {}).get("coverage") != "complete-national-region-set"
-            or capacity.get("tnds", {}).get("fitsSafeLimit") is not True
-            or capacity.get("tnds", {}).get("projectedBlueGreenFitsSafeLimit") is not True
+            or (allocation_mode == "service-shard-balanced-v1" and not balanced_capacity_passed)
+            or (allocation_mode != "service-shard-balanced-v1" and (capacity.get("tnds", {}).get("fitsSafeLimit") is not True
+                or capacity.get("tnds", {}).get("projectedBlueGreenFitsSafeLimit") is not True))
             or not isinstance(capacity.get("nptg", {}).get("fileCount"), int) or capacity["nptg"]["fileCount"] < 1
             or capacity.get("combinedBusAndNptg", {}).get("fitsSafeLimit") is not True
             or (ibus_state["state"] == "available" and (not isinstance(capacity.get("tflIbus", {}).get("fileCount"), int)
@@ -216,24 +280,40 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
         raise ValueError("Candidate capacity evidence does not prove Bus, complete TNDS, NPTG, available optional-iBus, individual-file, blue/green, and five-root safe fit.")
 
     evidence = {
-        "schema": "atlas-planner-eligibility-evidence-v2", "state": "passed",
-        "producer": {"repository": run_evidence["repository"], "workflowId": str(run_evidence.get("workflowId")),
+        "schema": "atlas-planner-eligibility-evidence-v2" if mode == "production" else "atlas-isolated-test-eligibility-evidence-v1",
+        "state": "passed", "mode": mode,
+        **({"publicationVersion": publication_version} if mode == "isolated-test" else {}),
+        "producer": ({"repository": run_evidence["repository"], "workflowId": str(run_evidence.get("workflowId")),
                      "runId": candidate_run, "runAttempt": str(run_evidence.get("runAttempt")), "commitSha": candidate_sha,
                      "jobId": str(run_evidence["jobId"]), "stepName": run_evidence["stepName"],
-                     "stepConclusion": run_evidence["stepConclusion"]},
+                     "stepConclusion": run_evidence["stepConclusion"]} if mode == "production" else {
+                         "repositoryCommit": candidate_sha, "workflowRun": candidate_run,
+                         "applicationCommitSha": application_commit_sha,
+                         "localTestLogSha256": run_evidence["testLogSha256"]}),
+        "sourceGeneration": {
+            "candidatePreparedAt": generated_at,
+            "busPreparedAt": source_generation["bus"],
+            "tndsPreparedAt": source_generation["tnds"],
+            "publicationCompositionAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "meaning": "Publication composition time is distinct from retained source preparation timestamps.",
+        },
         "checks": {
             "sourceAndStructuralValidation": {"state": "passed", "reportSha256": digest(validation), "candidateIdentity": candidate_identity},
-            "deterministicAtlasSuite": {"state": "passed", "githubEvidenceSha256": digest(run_evidence_path), "testLogSha256": run_evidence["testLogSha256"]},
-            "boundedPublicationCapacity": {"state": "passed", "reportSha256": digest(measurement)},
+            "deterministicAtlasSuite": {"state": "passed", "evidenceSha256": digest(run_evidence_path), "testLogSha256": run_evidence["testLogSha256"]},
+            "boundedPublicationCapacity": {"state": "passed", "reportSha256": digest(measurement),
+                **({"alternateBankReportSha256": digest(alternate_measurement), "allocationMode": allocation_mode,
+                    "candidateBanks": sorted([str(capacity["tnds"]["candidateBankId"]), str(alternate_capacity["tnds"]["candidateBankId"])])}
+                   if allocation_mode == "service-shard-balanced-v1" else {})},
             "mandatorySourceCoverageAndValidity": {"state": "passed", "busRegions": sorted(actual_bods), "tndsRegions": sorted(TNDS_REGIONS),
                                                     "nptgManifestSha256": digest(nptg_path)},
             "optionalEnrichment": {"tflIbus": {**ibus_state, "manifestSha256": ibus_hash}},
         },
     }
-    status["successfulRefreshAt"] = generated_at
-    status["plannerEligible"] = True
-    status["eligibilityEvidence"] = evidence
-    status_path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    if mode == "production":
+        status["successfulRefreshAt"] = generated_at
+        status["plannerEligible"] = True
+        status["eligibilityEvidence"] = evidence
+        status_path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     return evidence
 
 
@@ -243,8 +323,13 @@ def main() -> None:
     parser.add_argument("--validation-report", type=Path, required=True)
     parser.add_argument("--run-evidence", type=Path, required=True)
     parser.add_argument("--measurement", type=Path, required=True)
+    parser.add_argument("--alternate-measurement", type=Path)
+    parser.add_argument("--mode", choices=("production", "isolated-test"), default="production")
+    parser.add_argument("--publication-version", type=str)
+    parser.add_argument("--application-commit-sha", type=str)
     args = parser.parse_args()
-    print(json.dumps(finalize(args.site_root, args.validation_report, args.run_evidence, args.measurement), indent=2))
+    print(json.dumps(finalize(args.site_root, args.validation_report, args.run_evidence, args.measurement, alternate_measurement=args.alternate_measurement, mode=args.mode,
+                              publication_version=args.publication_version, application_commit_sha=args.application_commit_sha), indent=2))
 
 
 if __name__ == "__main__":

@@ -15,10 +15,11 @@ function pathIsWithin(pathname, prefix) {
   return pathname.startsWith(clean);
 }
 
-function allowedDataUrl(value, { origin, dataPathPrefixes }) {
+function allowedDataUrl(value, { origin, dataPathPrefixes, allowLoopbackHttp = false }) {
   let url;
   try { url = new URL(String(value), `${origin}/`); } catch { throw new Error(`Invalid data URL in active configuration: ${value}`); }
-  if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password || url.search || url.hash)
+  const localHttp = allowLoopbackHttp && url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if ((!localHttp && url.protocol !== 'https:') || url.origin !== origin || url.username || url.password || url.search || url.hash)
     throw new Error(`Active data URL is outside the trusted HTTPS origin: ${value}`);
   if (!dataPathPrefixes.some(prefix => pathIsWithin(url.pathname, prefix)))
     throw new Error(`Active data URL is outside the approved publication paths: ${value}`);
@@ -44,20 +45,22 @@ function publicationFileHashes(publication, { dataset, publicationVersion, bankI
   return files;
 }
 
-export function validateRuntimeDataSources(config, { publicationVersion, trustedOrigin, trustedDataPathPrefixes = [] } = {}) {
+export function validateRuntimeDataSources(config, { publicationVersion, trustedOrigin, trustedDataPathPrefixes = [], qualificationMode = 'production' } = {}) {
   if (config?.schema !== 'atlas-data-sources-v2') throw new Error('Active ATLAS data configuration schema is unsupported.');
   if (!publicationVersion || config.publicationVersion !== publicationVersion) throw new Error('Active ATLAS data configuration version does not match its activation pointer.');
   if (!Array.isArray(trustedDataPathPrefixes) || trustedDataPathPrefixes.length < 1
       || trustedDataPathPrefixes.some(prefix => typeof prefix !== 'string' || !prefix.startsWith('/') || prefix === '/' || prefix.includes('..') || prefix.includes('?') || prefix.includes('#')))
     throw new Error('Trusted ATLAS data path prefixes are not configured safely by the application.');
   const origin = new URL(trustedOrigin).origin;
+  const allowLoopbackHttp = qualificationMode === 'isolated-test' && new URL(origin).protocol === 'http:'
+    && ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname);
   const datasets = config.datasets ?? {};
   const bus = datasets.bus;
   const tnds = datasets.tnds;
   const nptg = datasets.nptg;
   if (!bus?.baseUrl || !tnds?.activeBank || !Array.isArray(tnds.activeRoots) || tnds.activeRoots.length !== 5 || !nptg?.baseUrl)
     throw new Error('Active national Bus, five-root TNDS and NPTG dataset configuration is incomplete.');
-  const trusted = { origin, dataPathPrefixes: trustedDataPathPrefixes };
+  const trusted = { origin, dataPathPrefixes: trustedDataPathPrefixes, allowLoopbackHttp };
   allowedDataUrl(bus.baseUrl, trusted);
   allowedDataUrl(nptg.baseUrl, trusted);
   const roots = new Map();
@@ -108,17 +111,24 @@ async function readJson(fetchImpl, url, { noStore = false } = {}) {
   return { text, value };
 }
 
-export async function loadRuntimeDataSources({ endpoint, locationOrigin, trustedDataPathPrefixes, applicationVersion = '2.0.0-beta.2', fetchImpl = globalThis.fetch, now = Date.now } = {}) {
+export async function loadRuntimeDataSources({ endpoint, locationOrigin, trustedDataPathPrefixes, applicationVersion = '2.0.0-beta.2', fetchImpl = globalThis.fetch, now = Date.now, qualificationMode = 'production' } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('Fetch is required to load the active ATLAS data configuration.');
   const appOrigin = new URL(locationOrigin).origin;
   const endpointUrl = new URL(endpoint);
-  if (endpointUrl.protocol !== 'https:' || endpointUrl.origin !== appOrigin) throw new Error('The active ATLAS configuration pointer must be served from the application’s trusted same origin.');
+  const localTestOrigin = qualificationMode === 'isolated-test' && endpointUrl.protocol === 'http:'
+    && ['127.0.0.1', 'localhost', '[::1]'].includes(endpointUrl.hostname)
+    && ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(appOrigin).hostname);
+  if ((!localTestOrigin && endpointUrl.protocol !== 'https:') || endpointUrl.origin !== appOrigin)
+    throw new Error('The active ATLAS configuration pointer must be served from the application’s trusted same origin.');
   const refreshUrl = new URL(endpointUrl);
   refreshUrl.searchParams.set('_atlas_refresh', String(now()));
   const pointer = (await readJson(fetchImpl, refreshUrl, { noStore: true })).value;
   if (pointer?.schema !== 'atlas-data-activation-v1' || !pointer.publicationVersion || !safeRelative(pointer.configurationPath)
       || !/^config\/versions\/[A-Za-z0-9._-]+\.json$/.test(pointer.configurationPath) || !/^[0-9a-f]{64}$/i.test(String(pointer.configurationSha256 ?? '')))
     throw new Error('Active ATLAS data configuration pointer failed schema or identity validation.');
+  if ((qualificationMode === 'isolated-test' && pointer.qualificationMode !== 'isolated-test')
+      || (qualificationMode !== 'isolated-test' && pointer.qualificationMode !== undefined))
+    throw new Error('Activation pointer qualification mode does not match the running application.');
   if (pointer.applicationCompatibility?.minimumVersion !== applicationVersion || pointer.applicationCompatibility?.maximumVersion !== applicationVersion)
     throw new Error('Active data configuration is incompatible with the running ATLAS application.');
   const configUrl = new URL(pointer.configurationPath, endpointUrl);
@@ -130,7 +140,7 @@ export async function loadRuntimeDataSources({ endpoint, locationOrigin, trusted
   if ((await sha256(configText)) !== pointer.configurationSha256.toLowerCase()) throw new Error('Versioned ATLAS data configuration SHA-256 does not match the activation pointer.');
   let config;
   try { config = JSON.parse(configText); } catch { throw new Error('Versioned ATLAS data configuration is malformed.'); }
-  const validated = validateRuntimeDataSources(config, { publicationVersion: pointer.publicationVersion, trustedOrigin: endpointUrl.origin, trustedDataPathPrefixes });
+  const validated = validateRuntimeDataSources(config, { publicationVersion: pointer.publicationVersion, trustedOrigin: endpointUrl.origin, trustedDataPathPrefixes, qualificationMode });
   const ageMs = now() - Date.parse(validated.generatedAt ?? '');
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > MAX_AGE_MS) throw new Error('Active ATLAS data configuration has missing or expired national data currentness.');
   if (!pointer.manifestIdentity || !/^[0-9a-f]{64}$/i.test(pointer.manifestIdentity.busSha256 ?? '')
@@ -172,14 +182,15 @@ export async function loadRuntimeDataSources({ endpoint, locationOrigin, trusted
     const files = publicationFileHashes(publication, { dataset: 'tnds', publicationVersion: pointer.publicationVersion,
       bankId: validated.datasets.tnds.activeBank, rootId: root.id });
     for (const [relativePath, descriptor] of Object.entries(files)) {
+      // Root manifests are independently pinned in the activation pointer. A
+      // national shard publication may also list its manifest in the payload
+      // inventory; merging that root-specific metadata into the shared service
+      // file index would collide with the next root's manifest identity.
+      if (relativePath === manifestPath || relativePath === publicationManifestPath) continue;
       const previous = runtimeFileIntegrity.tnds[relativePath];
       if (previous && (previous.bytes !== descriptor.bytes || previous.sha256 !== descriptor.sha256))
         throw new Error(`Active TNDS publication roots disagree on shared file ${relativePath}.`);
       runtimeFileIntegrity.tnds[relativePath] = descriptor;
-    }
-    if (i === 0) {
-      runtimeFileIntegrity.tnds[manifestPath] = Object.freeze({ bytes: null, sha256: pointer.manifestIdentity.tndsSha256[i].toLowerCase() });
-      runtimeFileIntegrity.tnds[publicationManifestPath] = Object.freeze({ bytes: null, sha256: pointer.manifestIdentity.tndsPublicationSha256[i].toLowerCase() });
     }
   }
   await verify(dataUrl(validated.datasets.nptg.baseUrl, validated.datasets.nptg.manifest || 'manifest.json'), pointer.manifestIdentity.nptgSha256);
@@ -187,13 +198,39 @@ export async function loadRuntimeDataSources({ endpoint, locationOrigin, trusted
   if (!safeRelative(pointer.statusPath) || statusUrl.origin !== appOrigin || !trustedDataPathPrefixes.some(prefix => pathIsWithin(statusUrl.pathname, prefix)))
     throw new Error('Active data status path is outside the application-approved publication path.');
   const status = await verify(statusUrl, pointer.manifestIdentity.statusSha256);
-  if (status.publicationVersion !== pointer.publicationVersion || status.diagnosticOnly !== false || status.productionEligible !== true || status.publicationEligible !== true || status.plannerEligible !== true)
+  if (status.publicationVersion !== pointer.publicationVersion)
+    throw new Error('Active data status identity is inconsistent with the activation pointer.');
+  if (qualificationMode === 'isolated-test') {
+    const attestation = status.isolatedTestQualification;
+    const checks = attestation?.checks;
+    const checksPassed = checks && Object.entries(checks).every(([key, check]) => key === 'optionalEnrichment'
+      ? ['available', 'unavailable', 'expired', 'unsuitable'].includes(check?.tflIbus?.state)
+      : check?.state === 'passed');
+    if (!localTestOrigin || status.diagnosticOnly !== true || status.reviewOnly !== true || status.productionEligible !== false
+        || status.publicationEligible !== false || status.plannerEligible !== false
+        || attestation?.schema !== 'atlas-isolated-test-eligibility-evidence-v1' || attestation?.state !== 'passed'
+        || attestation?.mode !== 'isolated-test' || attestation?.publicationVersion !== pointer.publicationVersion
+        || !checksPassed)
+      throw new Error('Local data status lacks a matching passed isolated-test qualification and review-only flags.');
+  } else if (status.diagnosticOnly !== false || status.productionEligible !== true || status.publicationEligible !== true
+      || status.plannerEligible !== true || status.isolatedTestQualification !== undefined) {
     throw new Error('Active data status identity is inconsistent or not publication eligible.');
-  const ibusState = status.optionalSources?.tflIbus?.state;
+  }
+  let runtimeStatus = status;
+  if (qualificationMode === 'isolated-test') {
+    const attestedIbus = status.isolatedTestQualification.checks.optionalEnrichment.tflIbus;
+    const declaredIbus = status.optionalSources?.tflIbus;
+    if (declaredIbus && declaredIbus.state !== attestedIbus.state)
+      throw new Error('Active optional iBus source state conflicts with its isolated-test qualification evidence.');
+    if (!declaredIbus) runtimeStatus = { ...status, optionalSources: {
+      ...(status.optionalSources ?? {}), tflIbus: attestedIbus
+    } };
+  }
+  const ibusState = runtimeStatus.optionalSources?.tflIbus?.state;
   if (!['available', 'unavailable', 'expired', 'unsuitable'].includes(ibusState)) throw new Error('Active data status has no truthful optional iBus source state.');
   if (ibusState === 'available' && !validated.datasets.tflIbus?.baseUrl) throw new Error('Active data status marks optional iBus available but its approved dataset root is missing.');
   const configWithIntegrity = Object.freeze({ ...validated, runtimeFileIntegrity: Object.freeze({
     bus: Object.freeze(runtimeFileIntegrity.bus), tnds: Object.freeze(runtimeFileIntegrity.tnds)
   }) });
-  return Object.freeze({ config: configWithIntegrity, pointer: Object.freeze(pointer), status: Object.freeze(status), pointerFetchedAt: now() });
+  return Object.freeze({ config: configWithIntegrity, pointer: Object.freeze(pointer), status: Object.freeze(runtimeStatus), pointerFetchedAt: now() });
 }

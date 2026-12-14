@@ -3,13 +3,14 @@ import hashlib
 import json
 import tempfile
 import unittest
+import datetime as dt
 from pathlib import Path
 
 from finalize_candidate_eligibility import finalize
 
 COMMIT = "b" * 40
 RUN = "888"
-GENERATED = "2026-11-27T09:00:00Z"
+GENERATED = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 RELEASE = {"version": "2.0.0-beta.1", "build": "ATLAS-2.0.0-beta.1-20261025"}
 BODS = ["east_anglia", "east_midlands", "london", "north_east", "north_west", "south_east", "south_west", "west_midlands", "yorkshire"]
 TNDS = ["EA", "EM", "NE", "NW", "SE", "SW", "WM", "Y"]
@@ -39,8 +40,8 @@ class CandidateEligibilityTests(unittest.TestCase):
             "schema": "atlas-bus-refresh-status-v1", "status": "validated", "validation": "passed",
             "candidateGeneratedAt": GENERATED, "repositoryCommit": COMMIT, "workflowRun": RUN,
             "version": RELEASE["version"], "build": RELEASE["build"], "diagnosticOnly": diagnostic,
-            "reviewOnly": False, "productionEligible": eligible, "publicationEligible": eligible,
-            "plannerEligible": None,
+            "reviewOnly": diagnostic, "productionEligible": eligible, "publicationEligible": eligible,
+            "plannerEligible": False if diagnostic else None,
             "sources": {name: {**common_source, "regionsChecked": BODS if name == "bods" else TNDS if name == "tnds" else []}
                         for name in ("naptan", "bods", "tnds", "nptg")},
         }
@@ -50,7 +51,10 @@ class CandidateEligibilityTests(unittest.TestCase):
         write_json(bus_path, {"schema": "atlas-prepared-bus-data-v2", "generatedAt": GENERATED,
                               "sources": {"bods": {"regions": [{"region": x} for x in BODS]},
                                           "nptg": {"sha256": nptg_source_hash, "sourceHash": nptg_source_hash}}})
-        write_json(tnds_path, {"generatedAt": GENERATED, "regions": TNDS})
+        # Composition may reuse an older, still-fresh TNDS source payload.
+        # Its source-generation time must not be rewritten to match Bus.
+        tnds_generated = (dt.datetime.fromisoformat(GENERATED.replace("Z", "+00:00")) - dt.timedelta(hours=11)).isoformat().replace("+00:00", "Z")
+        write_json(tnds_path, {"generatedAt": tnds_generated, "regions": TNDS})
         locality_path = site / "atlas/data/nptg/localities/E00.json"
         locality_payload = {"schema": "atlas-prepared-nptg-localities-v1", "localities": [{"id": f"nptg:E{i:03d}"} for i in range(4)]}
         write_json(locality_path, locality_payload)
@@ -101,7 +105,20 @@ class CandidateEligibilityTests(unittest.TestCase):
             status = json.loads((site / "atlas/data/status/manifest.json").read_text())
             self.assertTrue(status["plannerEligible"])
             self.assertEqual(evidence["state"], "passed")
+            self.assertEqual(evidence["sourceGeneration"]["busPreparedAt"], GENERATED)
+            self.assertNotEqual(evidence["sourceGeneration"]["tndsPreparedAt"], GENERATED)
+            self.assertNotEqual(evidence["sourceGeneration"]["publicationCompositionAt"], GENERATED)
             self.assertEqual(set(evidence["checks"]), {"sourceAndStructuralValidation", "deterministicAtlasSuite", "boundedPublicationCapacity", "mandatorySourceCoverageAndValidity", "optionalEnrichment"})
+
+    def test_stale_source_generation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+            tnds_path = site / "atlas/data/bus-tnds/manifest.json"
+            manifest = json.loads(tnds_path.read_text())
+            manifest["generatedAt"] = "2026-12-01T00:00:00Z"
+            write_json(tnds_path, manifest)
+            with self.assertRaisesRegex(ValueError, "outside the eight-day freshness window"):
+                finalize(site, validation, run_evidence, measurement)
 
     def test_review_only_candidate_never_becomes_eligible(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -109,7 +126,34 @@ class CandidateEligibilityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Diagnostic, review-only"):
                 finalize(site, validation, run_evidence, measurement)
             status = json.loads((site / "atlas/data/status/manifest.json").read_text())
-            self.assertIsNone(status["plannerEligible"])
+            self.assertFalse(status["plannerEligible"])
+
+    def test_isolated_test_qualification_keeps_production_flags_false(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site, validation, _, measurement = self.make_candidate(Path(temporary), diagnostic=True)
+            status_path = site / "atlas/data/status/manifest.json"
+            status = json.loads(status_path.read_text())
+            local_evidence = Path(temporary) / "local-run.json"
+            test_log = Path(temporary) / "run75.log"
+            test_log.write_text("Run #75 checks complete.\nATLAS Alpha.15 deterministic suite passed.\n", encoding="utf-8")
+            write_json(local_evidence, {"schema": "atlas-local-deterministic-run-evidence-v1", "state": "passed",
+                "candidateCommitSha": COMMIT, "candidateRunId": RUN, "applicationCommitSha": "a" * 40,
+                "testLog": str(test_log), "testLogSha256": hashlib.sha256(test_log.read_bytes()).hexdigest()})
+            invalid_evidence = Path(temporary) / "invalid-run.json"
+            write_json(invalid_evidence, {**json.loads(local_evidence.read_text()), "testLogSha256": "d" * 64})
+            with self.assertRaisesRegex(ValueError, "actual deterministic-suite log by path and matching SHA-256"):
+                finalize(site, validation, invalid_evidence, measurement, mode="isolated-test", publication_version="isolated-run-1", application_commit_sha="a" * 40)
+            evidence = finalize(site, validation, local_evidence, measurement, mode="isolated-test", publication_version="isolated-run-1", application_commit_sha="a" * 40)
+            after = json.loads(status_path.read_text())
+            self.assertEqual(evidence["schema"], "atlas-isolated-test-eligibility-evidence-v1")
+            self.assertEqual(evidence["mode"], "isolated-test")
+            self.assertEqual(evidence["publicationVersion"], "isolated-run-1")
+            self.assertEqual(after, status)
+            self.assertTrue(after["diagnosticOnly"])
+            self.assertTrue(after["reviewOnly"])
+            self.assertFalse(after["productionEligible"])
+            self.assertFalse(after["publicationEligible"])
+            self.assertFalse(after["plannerEligible"])
 
     def test_github_proof_must_match_exact_candidate(self):
         with tempfile.TemporaryDirectory() as temporary:

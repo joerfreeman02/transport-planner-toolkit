@@ -28,6 +28,11 @@ try {
   const args = { appRoot: app, snapshotRoot: snapshot, outputRoot: output, expectedApplicationSha: 'd1a478d584dc402df4d6d225a2fa797959f657d5', version: '2.0.0-beta.2', build: 'ATLAS-2.0.0-beta.2-20261123', dataSources: sources, dataStatus: status, busManifest, tndsManifests, nptgManifest, ibusManifest, ibusIndex };
   await write(snapshot, 'atlas/data/nptg/manifest.json', JSON.stringify(nptgManifest));
   const identity = await assembleAppOnlyArtifact(args);
+  await assert.rejects(assembleAppOnlyArtifact({ ...args, outputRoot: path.join(temp, 'isolated-attestation'),
+    dataStatus: { ...status, isolatedTestQualification: { schema: 'atlas-isolated-test-eligibility-evidence-v1', state: 'passed' } } }),
+  /rejects isolated-test attestations and configurations/);
+  await assert.rejects(assembleAppOnlyArtifact({ ...args, outputRoot: path.join(temp, 'isolated-config'),
+    dataSources: { ...sources, qualificationMode: 'isolated-test' } }), /rejects isolated-test attestations and configurations/);
   assert.equal(await fs.readFile(path.join(output, 'index.html'), 'utf8'), 'app root');
   assert.equal(await fs.readFile(path.join(output, 'atlas/assets/js/app.mjs'), 'utf8'), 'candidate app');
   await assert.rejects(fs.access(path.join(output, 'atlas/data/bus/manifest.json')));

@@ -58,7 +58,7 @@ function publicationIndex(publication, dataset, version, { bankId = null, rootId
 
 function requireProductionEligibility(status, now, maxAgeDays = MAX_FRESHNESS_DAYS) {
   if (status?.schema !== 'atlas-bus-refresh-status-v1' || status.status !== 'validated' || status.validation !== 'passed') throw new Error('Production release requires a validated data-status manifest.');
-  if (status.diagnosticOnly !== false || status.productionEligible !== true || status.publicationEligible !== true || status.plannerEligible !== true || status.reviewOnly === true) throw new Error('Production release rejects diagnostic-only, review-only, or explicitly ineligible data.');
+  if (status.diagnosticOnly !== false || status.productionEligible !== true || status.publicationEligible !== true || status.plannerEligible !== true || status.reviewOnly === true || status.isolatedTestQualification !== undefined) throw new Error('Production release rejects diagnostic-only, review-only, isolated-test, or explicitly ineligible data.');
   const timestamp = status.successfulRefreshAt ?? status.candidateGeneratedAt ?? status.generatedAt ?? status.snapshotDate;
   const generated = new Date(timestamp);
   if (!timestamp || Number.isNaN(generated.getTime())) throw new Error('Production data freshness timestamp is missing or invalid.');
@@ -85,6 +85,8 @@ export async function validateAppOnlyDataSnapshot({ snapshotRoot, approvedDataId
   const root = path.resolve(snapshotRoot);
   const sources = await readJson(root, 'atlas/config/atlas-data-sources.json');
   if (sources.schema !== 'atlas-data-sources-v2' || !sources.publicationVersion) throw new Error('Approved data-source configuration schema or publication identity is invalid.');
+  if (sources.qualificationMode === 'isolated-test' || sources.isolatedTestQualification !== undefined)
+    throw new Error('Production app-only preflight rejects isolated-test configurations.');
   const sourcesModulePath = path.join(root, 'atlas/config/atlas-data-sources.mjs');
   const sourcesModuleBytes = await fs.readFile(sourcesModulePath);
   const sourcesModule = await import(`${pathToFileURL(sourcesModulePath).href}?preflight=${sha256(sourcesModuleBytes)}`);

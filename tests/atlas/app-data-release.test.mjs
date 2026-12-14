@@ -35,7 +35,7 @@ try {
     dataSources: { ...sources, qualificationMode: 'isolated-test' } }), /rejects isolated-test attestations and configurations/);
   const qualificationRoot = path.join(temp, 'isolated-qualification');
   await fs.mkdir(qualificationRoot, { recursive: true });
-  await write(qualificationRoot, '.atlas-isolated-test-qualification-root.json', JSON.stringify({ schema: 'atlas-isolated-test-qualification-root-v1', mode: 'isolated-test' }));
+  await write(qualificationRoot, '.atlas-isolated-test-qualification-root.json', JSON.stringify({ schema: 'atlas-isolated-test-qualification-root-v1', mode: 'isolated-test', publicationVersion: sources.publicationVersion }));
   const isolatedEvidence = { schema: 'atlas-isolated-test-eligibility-evidence-v1', state: 'passed', mode: 'isolated-test', publicationVersion: sources.publicationVersion,
     checks: { sourceAndStructuralValidation: { state: 'passed' }, deterministicAtlasSuite: { state: 'passed' }, boundedPublicationCapacity: { state: 'passed' }, mandatorySourceCoverageAndValidity: { state: 'passed' }, optionalEnrichment: { tflIbus: { state: 'unavailable' } } } };
   const isolatedStatus = { ...status, diagnosticOnly: true, reviewOnly: true, productionEligible: false, publicationEligible: false, plannerEligible: false, isolatedTestQualification: isolatedEvidence };

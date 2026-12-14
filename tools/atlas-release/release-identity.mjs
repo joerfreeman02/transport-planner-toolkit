@@ -199,6 +199,7 @@ export async function assembleIsolatedTestAppArtifact({ qualificationRoot, attes
   try { rootMarker = JSON.parse(await fs.readFile(markerPath, 'utf8')); }
   catch { throw new Error('Isolated-test app assembly requires a marked qualification-only root.'); }
   if (rootMarker?.schema !== 'atlas-isolated-test-qualification-root-v1' || rootMarker.mode !== 'isolated-test'
+      || rootMarker.publicationVersion !== args.dataSources?.publicationVersion
       || output === root || !output.startsWith(`${root}${path.sep}`))
     throw new Error('Isolated-test app output must remain beneath its marked qualification-only root.');
   const status = args.dataStatus;

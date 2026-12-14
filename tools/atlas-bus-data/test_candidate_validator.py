@@ -3,6 +3,7 @@ import json
 import subprocess
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,8 +13,10 @@ from refresh_bus_data import BODS_REGIONS, RefreshError, TNDS_REGIONS
 
 class CandidateValidatorTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(__file__).resolve().parents[2] / 'tmp' / 'alpha7-candidate-tests'
-        shutil.rmtree(self.root, ignore_errors=True)
+        # Give every test an isolated, short worktree-local root. The former
+        # fixed path could collide with overlapping local suites and extended
+        # Windows paths unnecessarily in deep Codex worktrees.
+        self.root = Path(tempfile.mkdtemp(prefix='atlas-a7-', dir=Path(__file__).resolve().parents[2]))
         bus = self.root / 'atlas/data/bus'
         tnds = self.root / 'atlas/data/bus-tnds/services'
         bus.mkdir(parents=True)

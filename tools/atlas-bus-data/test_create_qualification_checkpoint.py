@@ -84,6 +84,7 @@ class QualificationCheckpointTests(unittest.TestCase):
             "sourceAndStructuralValidation": {"reportSha256": sha256(self.validation), "candidateIdentity": validation["candidateIdentity"]},
             "deterministicAtlasSuite": {"evidenceSha256": sha256(self.github), "testLogSha256": sha256(self.evidence / "deterministic-atlas-suite.log")},
             "boundedPublicationCapacity": {"reportSha256": sha256(self.primary), "alternateBankReportSha256": sha256(self.alternate), "candidateBanks": ["A", "B"]}}}
+        write_json(self.evidence / "eligibility-evidence.json", eligibility)
         final_status = {**original_status, "eligibilityEvidence": eligibility}
         write_json(self.status_path, final_status)
 

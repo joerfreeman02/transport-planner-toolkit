@@ -312,6 +312,14 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
     if mode == "production":
         status["successfulRefreshAt"] = generated_at
         status["plannerEligible"] = True
+        # The Sprint 18 runtime loader requires an explicit, truthful
+        # optional-source state at the status-manifest root. Keep the detailed
+        # provenance in eligibilityEvidence while exposing the same state to
+        # the runtime contract.
+        status["optionalSources"] = {
+            **(status.get("optionalSources") or {}),
+            "tflIbus": {**ibus_state, "manifestSha256": ibus_hash},
+        }
         status["eligibilityEvidence"] = evidence
         status_path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     return evidence

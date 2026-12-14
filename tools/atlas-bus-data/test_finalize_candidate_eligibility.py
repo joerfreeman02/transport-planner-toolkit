@@ -104,6 +104,7 @@ class CandidateEligibilityTests(unittest.TestCase):
             evidence = finalize(site, validation, run_evidence, measurement)
             status = json.loads((site / "atlas/data/status/manifest.json").read_text())
             self.assertTrue(status["plannerEligible"])
+            self.assertEqual(status["optionalSources"]["tflIbus"]["state"], evidence["checks"]["optionalEnrichment"]["tflIbus"]["state"])
             self.assertEqual(evidence["state"], "passed")
             self.assertEqual(evidence["sourceGeneration"]["busPreparedAt"], GENERATED)
             self.assertNotEqual(evidence["sourceGeneration"]["tndsPreparedAt"], GENERATED)
@@ -179,6 +180,8 @@ class CandidateEligibilityTests(unittest.TestCase):
             report = json.loads(measurement.read_text()); report.pop("tflIbus"); write_json(measurement, report)
             evidence = finalize(site, validation, run_evidence, measurement)
             self.assertEqual(evidence["checks"]["optionalEnrichment"]["tflIbus"]["state"], "unavailable")
+            status = json.loads((site / "atlas/data/status/manifest.json").read_text())
+            self.assertEqual(status["optionalSources"]["tflIbus"]["state"], "unavailable")
 
     def test_available_ibus_still_requires_capacity_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:

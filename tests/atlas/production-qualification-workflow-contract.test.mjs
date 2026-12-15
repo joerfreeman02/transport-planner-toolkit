@@ -18,6 +18,8 @@ assert.doesNotMatch(workflow, /ATLAS_REFERENCE_DATA_TOKEN|ATLAS_BUS_DATA_REPOSIT
 assert.match(workflow, /persist-credentials: false/);
 assert.match(workflow, /refresh_bus_data\.py .*--prepared-schema v2/);
 assert.match(workflow, /python -m unittest test_finalize_candidate_eligibility test_verify_github_candidate_evidence test_create_qualification_checkpoint/);
+assert.match(workflow, /pnpm install --frozen-lockfile[\s\S]*pnpm exec playwright install --with-deps chromium/,
+  'the pinned Playwright dependency and browser are installed before the suite uses them');
 assert.match(workflow, /validate_candidate\.py .*--report/);
 assert.match(workflow, /name: Run deterministic ATLAS checks/);
 assert.match(workflow, /set -euo pipefail[\s\S]*node tests\/atlas\/run-all\.mjs 2>&1 \| tee qualification-evidence\/deterministic-atlas-suite\.log[\s\S]*grep -Fqx 'ATLAS Alpha\.15 deterministic suite passed\.'/,
@@ -34,8 +36,9 @@ assert.match(workflow, /s2c3-real-candidate-runtime-audit\.mjs/);
 assert.match(workflow, /--application-commit-sha/);
 assert.match(workflow, /restore_qualification_checkpoint\.py/);
 assert.match(workflow, /sprint18-restored-checkpoint-audit\.json/);
-assert.match(workflow, /Run deterministic ATLAS checks[\s\S]*set -euo pipefail[\s\S]*finalize_candidate_eligibility\.py[\s\S]*\| tee qualification-evidence\/eligibility-evidence\.json/,
-  'finalizer pipeline preserves the Python exit status through tee');
+const finalizerBlock = workflow.match(/name: Finalize candidate technical eligibility[\s\S]*?\n\s+      - name:/)?.[0] ?? '';
+assert.match(finalizerBlock, /python tools\/atlas-bus-data\/finalize_candidate_eligibility\.py \\\n\s+--site-root pages-site \\\n\s+--validation-report qualification-evidence\/candidate-validation\.json \\\n\s+--run-evidence qualification-evidence\/github-run-evidence\.json \\\n\s+--measurement qualification-evidence\/capacity-primary-bank\.json \\\n\s+--alternate-measurement qualification-evidence\/capacity-alternate-bank\.json \\\n\s+--mode production > qualification-evidence\/eligibility-evidence\.json/,
+  'the finalizer receives every required argument in one executable Bash command and writes its evidence');
 assert.match(workflow, /actions\/upload-artifact@v4/);
 assert.ok(workflow.indexOf('verify-qualification-roots.mjs') < workflow.indexOf('refresh_bus_data.py'), 'publication infrastructure must be checked before national acquisition');
 assert.ok(workflow.indexOf('refresh_bus_data.py') < workflow.indexOf('validate_candidate.py'), 'acquisition precedes structural validation');

@@ -72,6 +72,9 @@ jobs:
       - name: Install locked deterministic-test dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium for deterministic browser controls
+        run: pnpm exec playwright install --with-deps chromium
+
       - name: Check out exact Sprint 18 application candidate
         uses: actions/checkout@v4
         with:
@@ -197,13 +200,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python tools/atlas-bus-data/finalize_candidate_eligibility.py
-          --site-root pages-site
-          --validation-report qualification-evidence/candidate-validation.json
-          --run-evidence qualification-evidence/github-run-evidence.json
-          --measurement qualification-evidence/capacity-primary-bank.json
-          --alternate-measurement qualification-evidence/capacity-alternate-bank.json
-          --mode production | tee qualification-evidence/eligibility-evidence.json
+          python tools/atlas-bus-data/finalize_candidate_eligibility.py \
+            --site-root pages-site \
+            --validation-report qualification-evidence/candidate-validation.json \
+            --run-evidence qualification-evidence/github-run-evidence.json \
+            --measurement qualification-evidence/capacity-primary-bank.json \
+            --alternate-measurement qualification-evidence/capacity-alternate-bank.json \
+            --mode production > qualification-evidence/eligibility-evidence.json
 
       - name: Create isolated qualification checkpoint
         run: >-
@@ -236,6 +239,19 @@ jobs:
           set -euo pipefail
           node tests/atlas/s2c3-real-candidate-runtime-audit.mjs ../restored-candidate-site ../qualification-evidence/sprint18-restored-checkpoint-audit.json 2>&1 | tee ../qualification-evidence/sprint18-restored-checkpoint-audit.log
           node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync('../qualification-evidence/sprint18-restored-checkpoint-audit.json','utf8')); if(r.readiness?.outcome!=='READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE'||r.readiness.failureCount!==0||r.sourceAcquisition!==false||r.publicationAttempted!==false||r.deploymentAttempted!==false) process.exit(1);"
+
+      - name: Require safe runner disk headroom before retaining evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          available_kib=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          available_bytes=$((available_kib * 1024))
+          minimum_bytes=$((2 * 1024 * 1024 * 1024))
+          printf 'Runner free bytes before evidence retention: %s\n' "$available_bytes"
+          if (( available_bytes < minimum_bytes )); then
+            echo 'Insufficient runner disk headroom to safely retain qualification evidence.' >&2
+            exit 1
+          fi
 
       - name: Retain candidate, checkpoint and qualification evidence
         if: always() && (hashFiles('pages-site/atlas/data/**') != '' || hashFiles('qualification-evidence/**') != '')

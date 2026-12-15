@@ -64,7 +64,8 @@ function synchronousContractChecks({ busRepository, busSiteUrl, banks, activeCon
   try { sites.push(validatePagesContract(busSiteUrl, busRepository, 'ATLAS_BUS_DATA_SITE_URL')); } catch {}
   for (const bank of banks) {
     const roots = Array.isArray(bank?.roots) ? bank.roots : [];
-    if (roots.length !== 3) errors.push(`TNDS bank ${bank?.id ?? '<missing>'} must contain exactly three roots.`);
+    if (bank?.allocationMode !== 'service-shard-balanced-v1') errors.push(`TNDS bank ${bank?.id ?? '<missing>'} must use service-shard-balanced-v1 allocation.`);
+    if (roots.length !== 5) errors.push(`TNDS bank ${bank?.id ?? '<missing>'} must contain exactly five roots.`);
     for (const root of roots) {
       const rootId = String(root?.id ?? '');
       const repository = String(root?.repository ?? '');

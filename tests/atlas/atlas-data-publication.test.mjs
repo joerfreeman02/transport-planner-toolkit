@@ -28,22 +28,36 @@ const busRoot = path.join(candidate, 'atlas', 'data', 'bus');
 const tndsRoot = path.join(candidate, 'atlas', 'data', 'bus-tnds');
 await fs.mkdir(path.join(busRoot, 'services'), { recursive: true });
 await fs.mkdir(path.join(tndsRoot, 'services'), { recursive: true });
-await fs.writeFile(path.join(busRoot, 'manifest.json'), JSON.stringify({ schema: 'atlas-prepared-bus-data-v1', generatedAt: '2026-09-17T00:00:00Z', serviceShards: { all: ['services/bus.json'] } }));
+await fs.mkdir(path.join(busRoot, 'localities'), { recursive: true });
+await fs.mkdir(path.join(candidate, 'atlas', 'data', 'status'), { recursive: true });
+const generatedAt = '2026-09-17T00:00:00Z';
+const nptgSourceHash = 'a'.repeat(64);
+const localityShardPath = 'localities/a.json';
+const localityShard = JSON.stringify({ schema: 'atlas-prepared-nptg-localities-v1', shardKey: 'A', localities: [{ name: 'Fixture locality' }] });
+await fs.writeFile(path.join(busRoot, localityShardPath), localityShard);
+const localityShardHash = crypto.createHash('sha256').update(localityShard).digest('hex');
+await fs.writeFile(path.join(busRoot, 'manifest.json'), JSON.stringify({ schema: 'atlas-prepared-bus-data-v2', version: 'bus-v2', generatedAt, counts: { localityCount: 1 }, sources: { nptg: { url: 'https://naptan.api.dft.gov.uk/v1/nptg', schemaVersion: 'nptg-v1', sha256: nptgSourceHash, sourceHash: nptgSourceHash } }, localityShardKeyLength: 1, localityShards: { A: localityShardPath }, localityShardHashes: { A: localityShardHash }, serviceShards: { all: ['services/bus.json'] } }));
+await fs.writeFile(path.join(candidate, 'atlas', 'data', 'status', 'manifest.json'), JSON.stringify({ schema: 'atlas-bus-refresh-status-v1', status: 'validated', validation: 'passed', candidateGeneratedAt: generatedAt, sources: { nptg: { sha256: nptgSourceHash, sourceHash: nptgSourceHash } } }));
 await fs.writeFile(path.join(busRoot, 'services', 'bus.json'), 'bus');
 await fs.writeFile(path.join(tndsRoot, 'manifest.json'), JSON.stringify({ schema: 'atlas-prepared-bus-tnds-v1', generatedAt: '2026-09-17T00:00:00Z', expectedRegions: TNDS_REGIONS, regions: TNDS_REGIONS, serviceShards: Object.fromEntries(TNDS_REGIONS.map(region => [region, [`services/national-${region}.json`]])) }));
 for (const region of TNDS_REGIONS) await fs.writeFile(path.join(tndsRoot, 'services', `national-${region}.json`), `tnds-${region}`);
 
 const repo = id => path.join(temp, 'repos', id);
 const site = id => `https://${id.toLowerCase()}.example.test/`;
-const bankDefinitions = ['A', 'B'].map(bankId => ({ id: bankId, roots: ['1', '2', '3'].map(rootId => ({ id: `${bankId}${rootId}`, repository: repo(`${bankId}${rootId}`), siteUrl: site(`${bankId}${rootId}`) })) }));
+const bankDefinitions = ['A', 'B'].map(bankId => ({ id: bankId, allocationMode: 'service-shard-balanced-v1', roots: ['1', '2', '3', '4', '5'].map(rootId => ({ id: `${bankId}${rootId}`, repository: repo(`${bankId}${rootId}`), siteUrl: site(`${bankId}${rootId}`) })) }));
 const configOutput = path.join(temp, 'app', 'atlas', 'config', 'atlas-data-sources.mjs');
 const first = await preparePublications({ candidateSite: candidate, busRepository: repo('bus'), tndsBanks: bankDefinitions, candidateTndsBank: 'A', publicationVersion: 'v1', generatedAt: '2026-09-17T00:00:00Z', busSiteUrl: 'https://bus.example.test/', configOutput });
 assert.equal(first.config.datasets.tnds.activeBank, 'A');
-assert.equal(first.tnds.length, 3);
+assert.equal(first.tnds.length, 5);
+assert.deepEqual(first.config.datasets.tnds.banks.map(bank => ({ id: bank.id, allocationMode: bank.allocationMode, roots: bank.roots.map(root => ({ id: root.id, baseUrl: root.baseUrl })) })),
+  bankDefinitions.map(bank => ({ id: bank.id, allocationMode: bank.allocationMode, roots: bank.roots.map(root => ({ id: root.id, baseUrl: site(root.id) })) })),
+  'runtime configuration must declare each bank’s five rooted trusted URLs and the allocation mode actually used');
 assert.deepEqual(JSON.parse(await fs.readFile(path.join(repo('bus'), SITE_HEALTH_MARKER_FILE), 'utf8')), { schema: 'atlas-publication-site-v1' });
 assert.deepEqual(JSON.parse(await fs.readFile(path.join(repo('A1'), SITE_HEALTH_MARKER_FILE), 'utf8')), { schema: 'atlas-publication-site-v1' });
 assert.ok(first.tnds.every(root => !root.totalSite.files.some(file => file.path.startsWith('slot-'))));
-assert.equal(first.config.datasets.nptg, null);
+assert.equal(first.config.datasets.nptg.slot, 'slot-a');
+assert.equal(first.config.datasets.nptg.sourceSha256, nptgSourceHash);
+assert.equal(JSON.parse(await fs.readFile(path.join(repo('bus'), 'nptg', 'slot-a', 'manifest.json'), 'utf8')).source.sha256, nptgSourceHash);
 const firstActiveHashes = await Promise.all(first.tnds.map(async root => [root.root, (await measurePublicationTree(repo(root.root))).sha256]));
 
 const fetchPublished = async url => {
@@ -60,6 +74,8 @@ const second = await preparePublications({ candidateSite: candidate, busReposito
 assert.equal(second.config.datasets.tnds.activeBank, 'B');
 assert.equal(second.config.datasets.tnds.rollbackBank.id, 'A');
 assert.equal(second.config.datasets.bus.slot, 'slot-b');
+assert.equal(second.config.datasets.nptg.slot, 'slot-b');
+assert.equal(second.config.rollbackPublication.datasets.nptg.slot, 'slot-a');
 const secondActiveHashes = await Promise.all(first.tnds.map(async root => [root.root, (await measurePublicationTree(repo(root.root))).sha256]));
 assert.deepEqual(secondActiveHashes, firstActiveHashes, 'Active Bank A must remain untouched while Bank B is prepared.');
 assert.equal((await fs.readdir(repo('B1'))).includes('slot-a'), false);
@@ -69,6 +85,7 @@ const rollbackV1 = rollbackToOppositeBank(second.config);
 assert.equal(rollbackV1.publicationVersion, 'v1');
 assert.equal(rollbackV1.datasets.bus.slot, 'slot-a');
 assert.equal(rollbackV1.datasets.tnds.activeBank, 'A');
+assert.equal(rollbackV1.datasets.nptg.slot, 'slot-a');
 assert.equal(Object.keys(rollbackV1.datasets.tnds.pathMap).length, 8);
 assert.equal((await validatePublishedConfiguration({ config: rollbackV1, fetchImpl: fetchPublished })).activeTndsBank, 'A');
 for (const root of rollbackV1.datasets.tnds.activeRoots) {
@@ -80,11 +97,13 @@ for (const root of rollbackV1.datasets.tnds.activeRoots) {
 const third = await preparePublications({ candidateSite: candidate, busRepository: repo('bus'), tndsBanks: bankDefinitions, activeTndsBank: 'B', candidateTndsBank: 'A', previousConfig: second.config, activeBusSlot: 'slot-b', publicationVersion: 'v3', generatedAt: '2026-09-19T00:00:00Z', busSiteUrl: 'https://bus.example.test/', configOutput });
 assert.equal(third.config.datasets.tnds.activeBank, 'A');
 assert.equal(third.config.datasets.tnds.rollbackBank.id, 'B');
+assert.equal(third.config.datasets.nptg.slot, 'slot-a');
 assert.equal((await validatePublishedConfiguration({ config: third.config, fetchImpl: fetchPublished })).activeTndsBank, 'A');
 const rollbackV2 = rollbackToOppositeBank(third.config);
 assert.equal(rollbackV2.publicationVersion, 'v2');
 assert.equal(rollbackV2.datasets.bus.slot, 'slot-b');
 assert.equal(rollbackV2.datasets.tnds.activeBank, 'B');
+assert.equal(rollbackV2.datasets.nptg.slot, 'slot-b');
 assert.equal(Object.keys(rollbackV2.datasets.tnds.pathMap).length, 8);
 assert.equal((await validatePublishedConfiguration({ config: rollbackV2, fetchImpl: fetchPublished })).activeTndsBank, 'B');
 for (const root of rollbackV2.datasets.tnds.activeRoots) {

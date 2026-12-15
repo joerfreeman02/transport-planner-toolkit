@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { checkRemoteStorageHealth, parsePublicationBanks, preflightPublication, readDeployedConfiguration } from '../../tools/atlas-data-publication/preflight-publication.mjs';
 
 const banks = [
-  { id: 'A', roots: ['A1', 'A2', 'A3'].map(id => ({ id, repository: `owner/${id.toLowerCase()}`, siteUrl: `https://owner.github.io/${id.toLowerCase()}/` })) },
-  { id: 'B', roots: ['B1', 'B2', 'B3'].map(id => ({ id, repository: `owner/${id.toLowerCase()}`, siteUrl: `https://owner.github.io/${id.toLowerCase()}/` })) }
+  { id: 'A', allocationMode: 'service-shard-balanced-v1', roots: ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => ({ id, repository: `owner/${id.toLowerCase()}`, siteUrl: `https://owner.github.io/${id.toLowerCase()}/` })) },
+  { id: 'B', allocationMode: 'service-shard-balanced-v1', roots: ['B1', 'B2', 'B3', 'B4', 'B5'].map(id => ({ id, repository: `owner/${id.toLowerCase()}`, siteUrl: `https://owner.github.io/${id.toLowerCase()}/` })) }
 ];
 const valid = { busRepository: 'owner/bus-data', busSiteUrl: 'https://owner.github.io/bus-data/', banksJson: JSON.stringify(banks), activeConfig: { datasets: { tnds: { activeBank: 'A', activeRoots: [{ id: 'A1', baseUrl: 'https://owner.github.io/a1/' }] } } }, token: 'INJECTED_TEST_TOKEN', branch: 'pages-publish', toolkitRepository: 'owner/transport-planner-toolkit' };
 const healthyProbe = async () => ({ branchPresent: true });
@@ -38,6 +38,13 @@ const duplicateSites = structuredClone(banks);
 duplicateSites[0].roots[0].siteUrl = 'https://shared.example.test/';
 duplicateSites[1].roots[0].siteUrl = 'https://shared.example.test/';
 await assert.rejects(() => preflightPublication({ ...valid, banksJson: JSON.stringify(duplicateSites), ...dependencies }), /site URLs must be unique/);
+
+const wrongAllocationMode = structuredClone(banks);
+wrongAllocationMode[0].allocationMode = 'region-minimax-v1';
+await assert.rejects(() => preflightPublication({ ...valid, banksJson: JSON.stringify(wrongAllocationMode), ...dependencies }), /service-shard-balanced-v1 allocation/);
+const incompleteBank = structuredClone(banks);
+incompleteBank[1].roots.pop();
+await assert.rejects(() => preflightPublication({ ...valid, banksJson: JSON.stringify(incompleteBank), ...dependencies }), /exactly five roots/);
 
 let probeCalls = 0;
 await assert.rejects(() => preflightPublication({ ...valid, token: '', ...dependencies, probe: async () => { probeCalls += 1; return { branchPresent: true }; } }), /ATLAS_REFERENCE_DATA_TOKEN/);

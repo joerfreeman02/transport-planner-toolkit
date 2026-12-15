@@ -70,10 +70,10 @@ if (!restored.ok) acquisitionAttempts += 1;
 assert.equal(acquisitionAttempts, 0, 'a verified cross-run restore must skip national acquisition');
 
 const repository = id => path.join(temp, 'repositories', id);
-const banks = ['A', 'B'].map(bankId => ({ id: bankId, roots: ['1', '2', '3'].map(rootId => ({ id: `${bankId}${rootId}`, repository: repository(`${bankId}${rootId}`), siteUrl: `https://${bankId.toLowerCase()}${rootId}.example.test/` })) }));
+const banks = ['A', 'B'].map(bankId => ({ id: bankId, allocationMode: 'service-shard-balanced-v1', roots: ['1', '2', '3', '4', '5'].map(rootId => ({ id: `${bankId}${rootId}`, repository: repository(`${bankId}${rootId}`), siteUrl: `https://${bankId.toLowerCase()}${rootId}.example.test/` })) }));
 const prepared = await preparePublications({ candidateSite: currentCandidate, busRepository: repository('bus'), tndsBanks: banks, candidateTndsBank: 'A', publicationVersion: `${currentRunId}-${currentSha}`, generatedAt: restored.checkpoint.identity.candidateGenerationTimestamp, busSiteUrl: 'https://bus.example.test/', activeBusSlot: 'slot-a', configOutput: path.join(temp, 'publication-config', 'atlas-data-sources.mjs') });
 assert.equal(prepared.config.publicationVersion, `${currentRunId}-${currentSha}`);
 assert.equal(prepared.config.generatedAt, generatedAt);
 assert.equal(prepared.config.datasets.tnds.activeBank, 'A');
-assert.equal(prepared.tnds.length, 3);
+assert.equal(prepared.tnds.length, 5);
 console.log('PASS Recovery-0F.2 synthetic cross-commit resume: exact producer restore, acquisition skipped, original provenance and candidate timestamp retained, current publication preparation completed.');

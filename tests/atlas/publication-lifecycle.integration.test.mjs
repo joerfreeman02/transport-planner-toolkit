@@ -30,20 +30,20 @@ await run(temp, ['init', '--bare', 'bus.git']);
 await run(temp, ['init', '--quiet', 'bus']);
 await run(busRepository, ['remote', 'add', 'origin', busRemote]);
 
-const bankDefinitions = ['A', 'B'].flatMap(bank => [1, 2, 3].map(index => ({ id: `${bank}${index}`, repository: path.join(temp, `${bank}${index}`), siteUrl: `https://${bank.toLowerCase()}${index}.example.test/` })));
+const bankDefinitions = ['A', 'B'].flatMap(bank => [1, 2, 3, 4, 5].map(index => ({ id: `${bank}${index}`, repository: path.join(temp, `${bank}${index}`), siteUrl: `https://${bank.toLowerCase()}${index}.example.test/` })));
 for (const root of bankDefinitions) {
   const remote = path.join(temp, `${root.id}.git`);
   await run(temp, ['init', '--bare', `${root.id}.git`]);
   await run(temp, ['init', '--quiet', root.id]);
   await run(path.join(temp, root.id), ['remote', 'add', 'origin', remote]);
 }
-const banks = ['A', 'B'].map(id => ({ id, roots: bankDefinitions.filter(root => root.id.startsWith(id)) }));
+const banks = ['A', 'B'].map(id => ({ id, allocationMode: 'service-shard-balanced-v1', roots: bankDefinitions.filter(root => root.id.startsWith(id)) }));
 let markerChecks = 0;
-const preflightBanks = ['A', 'B'].map(bank => ({ id: bank, roots: [1, 2, 3].map(index => ({ id: `${bank}${index}`, repository: `owner/${bank.toLowerCase()}${index}`, siteUrl: `https://${bank.toLowerCase()}${index}.example.test/` })) }));
+const preflightBanks = ['A', 'B'].map(bank => ({ id: bank, allocationMode: 'service-shard-balanced-v1', roots: [1, 2, 3, 4, 5].map(index => ({ id: `${bank}${index}`, repository: `owner/${bank.toLowerCase()}${index}`, siteUrl: `https://${bank.toLowerCase()}${index}.example.test/` })) }));
 const bootstrapPreflight = await preflightPublication({ busRepository: 'owner/bus-data', busSiteUrl: 'https://bus.example.test/', banksJson: JSON.stringify(preflightBanks), activeConfig: null, token: 'INJECTED_TEST_TOKEN', probe: async () => ({ branchPresent: true }), permissionProbe: async () => ({ push: true, metadata: { size: 1 } }), siteHealthProbe: async ({ siteUrl }) => { markerChecks += 1; return { ok: true, markerUrl: `${siteUrl}atlas-publication-site.json` }; }, healthCheck: async ({ remote, sizeLimitBytes }) => ({ status: 'measured', source: 'fixture', remote, sizeBytes: 1024, sizeLimitBytes, warning: null }) });
 assert.equal(bootstrapPreflight.bootstrap, true);
-assert.equal(bootstrapPreflight.repositories.length, 7);
-assert.equal(markerChecks, 7);
+assert.equal(bootstrapPreflight.repositories.length, 11);
+assert.equal(markerChecks, 11);
 const plan = { candidateBankId: 'A', banks: banks.map(bank => ({ ...bank, roots: bank.roots.map(root => ({ ...root, remoteRepository: 'owner/' + root.id.toLowerCase() })) })) };
 await fs.mkdir(path.join(temp, 'A1', 'services'), { recursive: true });
 await fs.writeFile(path.join(temp, 'A1', 'services', 'old-service.json'), 'old payload must not be staged');

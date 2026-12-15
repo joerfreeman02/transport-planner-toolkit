@@ -24,14 +24,17 @@ assert.doesNotMatch(workflow, /pages:\s*write|id-token:\s*write|contents:\s*writ
 assert.doesNotMatch(workflow, /ATLAS_REFERENCE_DATA_TOKEN|ATLAS_BUS_DATA_REPOSITORY|ATLAS_TNDS_BANKS_JSON|deploy-pages|publish-bank\.mjs|publish-snapshot\.mjs|git push/i);
 assert.match(workflow, /persist-credentials: false/);
 assert.match(workflow, /resume_source_run_id:/);
-assert.match(workflow, /name: Acquire or resume verified primary raw source checkpoint\s+id: primary-acquire\s+if: inputs\.resume_source_run_id == ''/,
-  'resuming an authenticated raw-source checkpoint never starts a second primary acquisition');
-assert.match(workflow, /name: Acquire or resume verified quarantined TNDS raw checkpoint\s+id: tnds-acquire\s+if: inputs\.resume_source_run_id == ''/,
-  'resuming an authenticated raw-source checkpoint never starts a second TNDS acquisition');
-assert.match(workflow, /name: Preserve primary source checkpoint before preparation\s+if: always\(\) && \(inputs\.resume_source_run_id != '' \|\| steps\.primary-acquire\.outcome != 'skipped'\)/,
-  'a verified resumed primary checkpoint is retained under the new qualification run identity');
-assert.match(workflow, /name: Preserve raw TNDS checkpoint before extraction or preparation\s+if: always\(\) && \(inputs\.resume_source_run_id != '' \|\| steps\.tnds-acquire\.outcome != 'skipped'\)/,
-  'a verified resumed TNDS checkpoint is retained under the new qualification run identity');
+assert.match(workflow, /name: Acquire or resume verified primary raw source checkpoint\s+id: primary-acquire\s+if: inputs\.resume_source_run_id == '' \|\| steps\.resume-checkpoints\.outcome == 'success'/,
+  'a verified resumed primary checkpoint can re-enter durable source-resume logic');
+assert.match(workflow, /name: Acquire or resume verified quarantined TNDS raw checkpoint\s+id: tnds-acquire\s+if: inputs\.resume_source_run_id == '' \|\| steps\.resume-checkpoints\.outcome == 'success'/,
+  'a verified resumed TNDS checkpoint can re-enter durable regional source-resume logic');
+assert.match(workflow, /name: Preserve primary source checkpoint before preparation\s+if: always\(\) && \(steps\.primary-acquire\.outcome != 'skipped' \|\| steps\.resume-checkpoints\.outputs\.primary == 'true'\)/,
+  'primary checkpoint is retained before preparation whether acquired or restored');
+assert.match(workflow, /name: Preserve raw TNDS checkpoint before extraction or preparation\s+if: always\(\) && \(steps\.tnds-acquire\.outcome != 'skipped' \|\| steps\.resume-checkpoints\.outputs\.tnds == 'true'\)/,
+  'TNDS checkpoint is retained before preparation whether acquired or restored');
+assert.match(workflow, /rm -rf pages-site\s+mkdir -p pages-site qualification-evidence/,
+  'workspace reset preserves logs written by preliminary tests');
+assert.doesNotMatch(workflow, /rm -rf pages-site qualification-evidence/);
 assert.match(workflow, /source_snapshot\.py --acquire --output source-snapshot/);
 assert.match(workflow, /tnds_trust_diagnostic\.py --acquire-only/);
 assert.match(workflow, /Preserve primary source checkpoint before preparation[\s\S]*retention-days: 1/);
@@ -48,8 +51,14 @@ assert.match(workflow, /ATLAS_NATIONAL_V2_TEST_TMP: \$\{\{ runner\.temp \}\}\/at
   'the main-candidate Python suite receives isolated, short-lived fixture roots');
 assert.match(workflow, /Run the exact Sprint 18 application national preparation Python suite[\s\S]*working-directory: application-under-test[\s\S]*python -m unittest discover -s tools\/atlas-bus-data -p 'test_\*\.py' -v[\s\S]*grep -Fqx 'OK'/,
   'the exact Sprint 18 application source/data implementation runs its complete Python suite before acquisition');
-assert.match(workflow, /name: Check out exact Sprint 18 application candidate[\s\S]*path: application-under-test[\s\S]*fetch-depth: 0[\s\S]*persist-credentials: false/,
-  'the exact application checkout includes full Git ancestry and origin/main needed by its lineage and workflow-contract tests');
+assert.match(workflow, /git worktree add --detach application-under-test "\$SPRINT18_APPLICATION_COMMIT_SHA"[\s\S]*git -C application-under-test rev-parse HEAD/,
+  'the exact application candidate uses shared full-history objects and refs without a second checkout');
+assert.match(workflow, /cmp package\.json application-under-test\/package\.json[\s\S]*cmp pnpm-lock\.yaml application-under-test\/pnpm-lock\.yaml/,
+  'the shared dependency tree is used only after pinned dependency manifests match');
+assert.equal((workflow.match(/^\s*uses: actions\/checkout@v4/gm) ?? []).length, 1,
+  'one full-history checkout supplies main and application worktrees');
+assert.equal((workflow.match(/^\s*run: pnpm install --frozen-lockfile/gm) ?? []).length, 1,
+  'locked dependencies are installed once');
 assert.match(workflow, /name: Run the exact Sprint 18 application national preparation Python suite[\s\S]*mkdir -p \.\.\/qualification-evidence[\s\S]*tee \.\.\/qualification-evidence\/sprint18-python-national-suite\.log/,
   'the application suite creates its evidence directory before tee writes the complete test log');
 assert.match(workflow, /name: Check out exact main candidate without persisted credentials[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*fetch-depth: 0[\s\S]*persist-credentials: false/,
@@ -58,6 +67,8 @@ assert.match(workflow, /ATLAS_NATIONAL_V2_TEST_TMP: \$\{\{ runner\.temp \}\}\/at
   'the exact application Python suite also uses isolated fixture roots');
 assert.match(workflow, /pnpm install --frozen-lockfile[\s\S]*pnpm exec playwright install --with-deps chromium/,
   'the pinned Playwright dependency and browser are installed before the suite uses them');
+assert.match(workflow, /name: Verify exact Sprint 18 application identity[\s\S]*require\.resolve\('playwright'\)/,
+  'the pinned application worktree resolves the shared Playwright dependency');
 assert.match(workflow, /validate_candidate\.py .*--report/);
 assert.match(workflow, /name: Run deterministic ATLAS checks/);
 assert.match(workflow, /name: Rehearse publication preparation against the exact Sprint 18 loader[\s\S]*sprint18-preparation-loader-contract\.test\.mjs/,

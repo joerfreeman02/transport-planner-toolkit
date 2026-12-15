@@ -208,8 +208,40 @@ def _new_record(evidence: Path, stage: str) -> dict:
 def acquire_raw_checkpoint(snapshot: str | Path, evidence: str | Path) -> dict:
     """Acquire and verify immutable raw archives, without extraction/preparation."""
     snapshot, evidence = Path(snapshot), Path(evidence)
-    if snapshot.exists(): raise RuntimeError("Raw TNDS checkpoint workspace already exists")
-    snapshot.mkdir(parents=True)
+    resumed = snapshot.exists()
+    if resumed:
+        manifest_path = snapshot / "manifest.json"
+        try:
+            existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError("Existing TNDS resume workspace has no valid durable manifest") from error
+        if (existing.get("schema") != "atlas-bus-tnds-source-snapshot-v1"
+                or existing.get("quarantined") is not True
+                or existing.get("productionEligible") is not False
+                or existing.get("runtimeActive") is not False
+                or existing.get("neverUseAsProductionCheckpoint") is not True):
+            raise RuntimeError("Existing TNDS workspace is not a safe quarantine checkpoint")
+        if existing.get("state") == "ACQUIRED / UNINTERPRETED / VERIFIED / QUARANTINED":
+            record = _new_record(evidence, "RAW_SNAPSHOT_RESTORE")
+            try:
+                verified = load_and_verify_tnds_snapshot(snapshot)
+                record.update({"stage": "RAW_SNAPSHOT_VERIFIED", "result": "RAW_SNAPSHOT_VERIFIED",
+                               "snapshotId": verified["snapshotId"], "completedRegions": list(TNDS_REGIONS),
+                               "snapshotState": verified["state"], "producer": verified.get("producer", {}),
+                               "currentFreshnessClaimed": False, "acquisitionMode": "VERIFIED_REUSE"})
+                _persist_evidence(evidence, record)
+                _write_output("snapshot_available", "true")
+                return verified
+            except Exception as error:
+                record.update({"stage": "RAW_RESTORE_FAILED", "result": "FAILED",
+                               "errorType": type(error).__name__, "currentFreshnessClaimed": False})
+                _snapshot_facts(snapshot, record)
+                _persist_evidence(evidence, record)
+                raise
+        if existing.get("state") != "ACQUIRING / UNINTERPRETED / INCOMPLETE / QUARANTINED":
+            raise RuntimeError("Existing TNDS workspace is not a complete or resumable quarantine checkpoint")
+    else:
+        snapshot.mkdir(parents=True)
     record = _new_record(evidence, "ACQUISITION_STARTED")
     try:
         manifest = acquire_tnds_snapshot(snapshot, os.environ.get("TNDS_USERNAME", ""), os.environ.get("TNDS_PASSWORD", ""))
@@ -219,7 +251,7 @@ def acquire_raw_checkpoint(snapshot: str | Path, evidence: str | Path) -> dict:
         record.update({"stage": "RAW_SNAPSHOT_VERIFIED", "result": "RAW_SNAPSHOT_VERIFIED",
                        "snapshotId": verified["snapshotId"], "completedRegions": list(TNDS_REGIONS),
                        "snapshotState": verified["state"], "producer": verified.get("producer", {}),
-                       "currentFreshnessClaimed": True, "acquisitionMode": "FRESH"})
+                       "currentFreshnessClaimed": True, "acquisitionMode": "RESUMED" if resumed else "FRESH"})
         _persist_evidence(evidence, record)
         _write_output("snapshot_available", "true")
         return verified

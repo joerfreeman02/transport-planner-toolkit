@@ -98,28 +98,21 @@ jobs:
           if ((await page.title()) !== 'ATLAS Chromium preflight' || (await page.locator('main').innerText()) !== 'ready') process.exitCode = 1;
           await browser.close();"
 
-      - name: Check out exact Sprint 18 application candidate
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository }}
-          ref: ${{ env.SPRINT18_APPLICATION_COMMIT_SHA }}
-          path: application-under-test
-          # The Sprint 18 preparation tests verify ancestry to the frozen
-          # baseline and inspect origin/main; both refs must exist locally.
-          fetch-depth: 0
-          persist-credentials: false
-
       - name: Verify exact Sprint 18 application identity
         shell: bash
         run: |
           set -euo pipefail
+          # The full-history main checkout already contains this pinned commit.
+          # A detached worktree shares that object database and origin/main ref,
+          # avoiding a second repository history and dependency tree.
+          git cat-file -e "$SPRINT18_APPLICATION_COMMIT_SHA^{commit}"
+          git worktree add --detach application-under-test "$SPRINT18_APPLICATION_COMMIT_SHA"
           actual=$(git -C application-under-test rev-parse HEAD)
           [[ "$actual" == "$SPRINT18_APPLICATION_COMMIT_SHA" ]]
           echo "Sprint 18 application-under-test commit: $actual"
-
-      - name: Install locked Sprint 18 application test dependencies
-        working-directory: application-under-test
-        run: pnpm install --frozen-lockfile
+          cmp package.json application-under-test/package.json
+          cmp pnpm-lock.yaml application-under-test/pnpm-lock.yaml
+          (cd application-under-test && node -e "require.resolve('playwright')")
 
       - name: Run the exact Sprint 18 application national preparation Python suite
         working-directory: application-under-test
@@ -177,7 +170,8 @@ jobs:
 
       - name: Prepare isolated candidate workspace
         run: |
-          rm -rf pages-site qualification-evidence
+          # Keep the pre-acquisition test logs already written to this directory.
+          rm -rf pages-site
           mkdir -p pages-site qualification-evidence
           rsync -a --exclude='.git' --exclude='pages-site' --exclude='atlas/data/**' ./ pages-site/
 
@@ -188,6 +182,7 @@ jobs:
         run: node tools/atlas-data-publication/fetch-last-known-good.mjs 'https://joerfreeman02.github.io/transport-planner-toolkit/atlas/' last-known-good
 
       - name: Verify exact source-checkpoint resume run
+        id: resume-checkpoints
         if: inputs.resume_source_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -195,7 +190,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           python - <<'PY'
-          import json, os, urllib.parse, urllib.request
+          import json, os, urllib.parse, urllib.request, subprocess
           base=os.environ['GITHUB_API_URL'].rstrip('/')
           repo=urllib.parse.quote(os.environ['GITHUB_REPOSITORY'], safe='/')
           run_id=os.environ['RESUME_RUN_ID']
@@ -206,18 +201,27 @@ jobs:
               request=urllib.request.Request(url,headers=headers)
               with urllib.request.urlopen(request,timeout=30) as response: return json.loads(response.read())
           run=get(f'{base}/repos/{repo}/actions/runs/{run_id}')
-          if run.get('path') != '.github/workflows/atlas-bus-production-qualification.yml' or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main' or run.get('head_sha') != os.environ['EXPECTED_SHA']:
-              raise SystemExit('Resume run is not a qualification dispatch for the exact current main candidate.')
+          if run.get('path') != '.github/workflows/atlas-bus-production-qualification.yml' or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main' or run.get('run_attempt') != 1 or run.get('status') != 'completed':
+              raise SystemExit('Resume carrier is not a completed first-attempt main qualification dispatch.')
+          carrier_sha=run.get('head_sha') or ''
+          if not __import__('re').fullmatch(r'[0-9a-f]{40}', carrier_sha):
+              raise SystemExit('Resume carrier does not have a full commit identity.')
+          subprocess.run(['git','merge-base','--is-ancestor',carrier_sha,os.environ['EXPECTED_SHA']],check=True)
           artifacts=get(f'{base}/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100').get('artifacts',[])
-          required={f'atlas-reference-source-snapshot-{run_id}',f'atlas-tnds-quarantined-{run_id}'}
-          found={item.get('name'):item for item in artifacts if item.get('name') in required}
-          if set(found) != required or any(item.get('expired') is not False or int(item.get('size_in_bytes') or 0) <= 0 for item in found.values()):
-              raise SystemExit('Resume run does not contain both unexpired, non-empty raw source checkpoint artifacts.')
-          print(f'Exact main candidate source checkpoints verified in run {run_id}.')
+          found={item.get('name'):item for item in artifacts}
+          primary=found.get(f'atlas-reference-source-snapshot-{run_id}')
+          tnds=found.get(f'atlas-tnds-quarantined-{run_id}')
+          valid=lambda item: bool(item and item.get('expired') is False and int(item.get('size_in_bytes') or 0)>0)
+          if not valid(primary) and not valid(tnds):
+              raise SystemExit('Resume carrier has no unexpired, non-empty raw source checkpoint artifact.')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write(f"primary={'true' if valid(primary) else 'false'}\n")
+              output.write(f"tnds={'true' if valid(tnds) else 'false'}\n")
+          print(f'Ancestor main qualification carrier {run_id} at {carrier_sha}; primary={valid(primary)} TNDS={valid(tnds)}.')
           PY
 
       - name: Restore primary raw source checkpoint
-        if: inputs.resume_source_run_id != ''
+        if: inputs.resume_source_run_id != '' && steps.resume-checkpoints.outputs.primary == 'true'
         uses: actions/download-artifact@v4
         with:
           name: atlas-reference-source-snapshot-${{ inputs.resume_source_run_id }}
@@ -227,7 +231,7 @@ jobs:
           path: source-snapshot
 
       - name: Restore quarantined TNDS raw checkpoint
-        if: inputs.resume_source_run_id != ''
+        if: inputs.resume_source_run_id != '' && steps.resume-checkpoints.outputs.tnds == 'true'
         uses: actions/download-artifact@v4
         with:
           name: atlas-tnds-quarantined-${{ inputs.resume_source_run_id }}
@@ -238,11 +242,11 @@ jobs:
 
       - name: Acquire or resume verified primary raw source checkpoint
         id: primary-acquire
-        if: inputs.resume_source_run_id == ''
+        if: inputs.resume_source_run_id == '' || steps.resume-checkpoints.outcome == 'success'
         run: python tools/atlas-bus-data/source_snapshot.py --acquire --output source-snapshot
 
       - name: Preserve primary source checkpoint before preparation
-        if: always() && (inputs.resume_source_run_id != '' || steps.primary-acquire.outcome != 'skipped')
+        if: always() && (steps.primary-acquire.outcome != 'skipped' || steps.resume-checkpoints.outputs.primary == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: atlas-reference-source-snapshot-${{ github.run_id }}
@@ -265,7 +269,7 @@ jobs:
 
       - name: Acquire or resume verified quarantined TNDS raw checkpoint
         id: tnds-acquire
-        if: inputs.resume_source_run_id == ''
+        if: inputs.resume_source_run_id == '' || steps.resume-checkpoints.outcome == 'success'
         env:
           TNDS_USERNAME: ${{ secrets.TNDS_USERNAME }}
           TNDS_PASSWORD: ${{ secrets.TNDS_PASSWORD }}
@@ -273,7 +277,7 @@ jobs:
         run: python tools/atlas-bus-data/tnds_trust_diagnostic.py --acquire-only --snapshot "$RUNNER_TEMP/tnds-quarantined-snapshot" --evidence "$RUNNER_TEMP/tnds-evidence"
 
       - name: Preserve raw TNDS checkpoint before extraction or preparation
-        if: always() && (inputs.resume_source_run_id != '' || steps.tnds-acquire.outcome != 'skipped')
+        if: always() && (steps.tnds-acquire.outcome != 'skipped' || steps.resume-checkpoints.outputs.tnds == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: atlas-tnds-quarantined-${{ github.run_id }}
@@ -289,30 +293,49 @@ jobs:
 
       - name: Bind both raw snapshots to exact repository and candidate provenance
         env:
-          EXPECTED_SOURCE_RUN_ID: ${{ inputs.resume_source_run_id || github.run_id }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_SOURCE_SHA: ${{ github.sha }}
           RUNNER_TEMP: ${{ runner.temp }}
         run: |
           python - <<'PY'
-          import json, os
+          import json, os, re, subprocess, urllib.parse, urllib.request
           from pathlib import Path
-          expected_run=os.environ['EXPECTED_SOURCE_RUN_ID']
-          expected_sha=os.environ['EXPECTED_SOURCE_SHA']
+          base=os.environ['GITHUB_API_URL'].rstrip('/')
+          repo=urllib.parse.quote(os.environ['GITHUB_REPOSITORY'],safe='/')
+          headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+os.environ['GH_TOKEN'],'X-GitHub-Api-Version':'2022-11-28'}
+          def get_run(run_id):
+              request=urllib.request.Request(f'{base}/repos/{repo}/actions/runs/{run_id}',headers=headers)
+              with urllib.request.urlopen(request,timeout=30) as response: return json.loads(response.read())
+          producers=[]
           primary=json.loads(Path('source-snapshot/manifest.json').read_text())
           tnds=json.loads(Path(os.environ['RUNNER_TEMP'],'tnds-quarantined-snapshot','manifest.json').read_text())
           for label, manifest in (('primary Bus',primary),('TNDS',tnds)):
               producer=manifest.get('producer') or {}
-              if str(producer.get('runId') or '') != expected_run:
-                  raise SystemExit(f'{label} raw snapshot producer run does not match the exact acquisition run.')
-              if producer.get('repositoryCommitSha') != expected_sha:
-                  raise SystemExit(f'{label} raw snapshot producer commit does not match the exact qualification candidate.')
-              if not producer.get('workflow'):
-                  raise SystemExit(f'{label} raw snapshot producer workflow identity is missing.')
-          if tnds['producer'].get('repository') != os.environ['GITHUB_REPOSITORY'] or tnds['producer'].get('ref') != 'refs/heads/main':
-              raise SystemExit('TNDS raw snapshot repository/ref provenance is not the exact protected main candidate.')
+              run_id=str(producer.get('runId') or '')
+              sha=producer.get('repositoryCommitSha') or ''
+              if not run_id.isdigit() or not re.fullmatch(r'[0-9a-f]{40}',sha):
+                  raise SystemExit(f'{label} source producer identity is incomplete; provenance is never relabelled.')
+              if not producer.get('workflow') or 'production candidate qualification only' not in producer['workflow'].lower():
+                  raise SystemExit(f'{label} source producer is not the registered qualification workflow.')
+              subprocess.run(['git','merge-base','--is-ancestor',sha,os.environ['EXPECTED_SOURCE_SHA']],check=True)
+              source_run=get_run(run_id)
+              if source_run.get('path') != '.github/workflows/atlas-bus-production-qualification.yml' or source_run.get('event') != 'workflow_dispatch' or source_run.get('head_branch') != 'main' or source_run.get('head_sha') != sha or source_run.get('run_attempt') != 1:
+                  raise SystemExit(f'{label} source producer run does not authenticate the manifest producer identity.')
+              jobs_url=f'{base}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100'
+              with urllib.request.urlopen(urllib.request.Request(jobs_url,headers=headers),timeout=30) as response:
+                  jobs=json.loads(response.read()).get('jobs',[])
+              acquisition_name=('Acquire or resume verified primary raw source checkpoint' if label == 'primary Bus'
+                                else 'Acquire or resume verified quarantined TNDS raw checkpoint')
+              matching=[step for job in jobs if job.get('name') == 'Production qualification only'
+                        for step in job.get('steps',[]) if step.get('name') == acquisition_name]
+              if not matching or any(step.get('status') != 'completed' or step.get('conclusion') == 'skipped' for step in matching):
+                  raise SystemExit(f'{label} producer run does not show its acquisition command actually executed.')
+              if label == 'TNDS' and (producer.get('repository') != os.environ['GITHUB_REPOSITORY'] or producer.get('ref') != 'refs/heads/main'):
+                  raise SystemExit('TNDS source repository/ref provenance is not the protected main repository.')
+              producers.append(f'{label}={run_id}@{sha}')
           if primary.get('state') != 'ACQUIRED / UNINTERPRETED / VERIFIED' or tnds.get('state') != 'ACQUIRED / UNINTERPRETED / VERIFIED / QUARANTINED':
               raise SystemExit('Both raw source snapshots must be complete and verified before preparation.')
-          print(f'Both verified source snapshots bind to run {expected_run} and candidate {expected_sha}.')
+          print('Authenticated immutable source producers: ' + '; '.join(producers))
           PY
 
       - name: Prepare complete production-schema candidate from verified snapshots

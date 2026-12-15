@@ -148,6 +148,63 @@ class QuarantinedExtractionTests(unittest.TestCase):
             self.assertFalse(final_evidence["publicationAttempted"])
             self.assertFalse(final_evidence["deploymentAttempted"])
 
+    def test_raw_checkpoint_resume_preserves_original_producer_identity(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+            root = Path(tmp)
+            complete = make_snapshot(root)
+            complete_manifest = json.loads((complete / "manifest.json").read_text(encoding="utf-8"))
+            producer = {"workflow": "ATLAS Bus production candidate qualification only",
+                        "runId": "12345", "repositoryCommitSha": "a" * 40,
+                        "repository": "joerfreeman02/transport-planner-toolkit", "ref": "refs/heads/main"}
+            complete_manifest["producer"] = producer
+            complete_manifest["neverUseAsProductionCheckpoint"] = True
+            (complete / "manifest.json").write_text(json.dumps(complete_manifest), encoding="utf-8")
+            raw = root / "resumed"
+            raw.mkdir()
+            partial = {**complete_manifest,
+                       "state": "ACQUIRING / UNINTERPRETED / INCOMPLETE / QUARANTINED",
+                       "snapshotId": None, "sources": [], "completedRegionCount": 0,
+                       "productionEligible": False, "runtimeActive": False}
+            (raw / "manifest.json").write_text(json.dumps(partial), encoding="utf-8")
+            evidence = root / "evidence"
+
+            def resume(destination, _username, _password):
+                shutil.copytree(complete, destination, dirs_exist_ok=True)
+                return complete_manifest
+
+            with patch.object(diagnostic, "acquire_tnds_snapshot", side_effect=resume), \
+                 patch.dict(os.environ, {"GITHUB_RUN_ID": "67890", "TNDS_USERNAME": "u", "TNDS_PASSWORD": "p"}):
+                result = diagnostic.acquire_raw_checkpoint(raw, evidence)
+            self.assertEqual(result["producer"], producer)
+            record = json.loads((evidence / "run-evidence.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["acquisitionMode"], "RESUMED")
+            self.assertEqual(record["producer"], producer)
+
+    def test_raw_checkpoint_resume_rejects_completed_or_unsafe_workspace(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+            root = Path(tmp)
+            snapshot = make_snapshot(root)
+            with patch.object(diagnostic, "acquire_tnds_snapshot") as acquire:
+                with self.assertRaisesRegex(RuntimeError, "not a safe quarantine checkpoint"):
+                    diagnostic.acquire_raw_checkpoint(snapshot, root / "evidence")
+            acquire.assert_not_called()
+
+    def test_complete_raw_checkpoint_is_verified_and_reused_without_download(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+            root = Path(tmp)
+            snapshot = make_snapshot(root)
+            manifest = json.loads((snapshot / "manifest.json").read_text(encoding="utf-8"))
+            producer = {"workflow": "qualification", "runId": "123", "repositoryCommitSha": "b" * 40}
+            manifest.update({"neverUseAsProductionCheckpoint": True, "producer": producer})
+            (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with patch.object(diagnostic, "acquire_tnds_snapshot") as acquire, \
+                 patch.dict(os.environ, {"GITHUB_OUTPUT": str(root / "outputs")}):
+                result = diagnostic.acquire_raw_checkpoint(snapshot, root / "evidence")
+            acquire.assert_not_called()
+            self.assertEqual(result["producer"], producer)
+            record = json.loads((root / "evidence" / "run-evidence.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["acquisitionMode"], "VERIFIED_REUSE")
+
     def test_incomplete_raw_acquisition_never_marks_snapshot_available_for_upload(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
             root = Path(tmp)

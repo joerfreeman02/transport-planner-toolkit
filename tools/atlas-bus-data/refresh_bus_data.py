@@ -375,6 +375,7 @@ def acquire_tnds_snapshot(
     from source_snapshot import (
         _acquire_durable_source,
         _checkpoint,
+        SourceSnapshotError,
         now_utc,
         sha256_file,
         validate_zip_source,
@@ -419,17 +420,44 @@ def acquire_tnds_snapshot(
                 raise RefreshError("TNDS source identity has no supported region")
             last_error = None
             for attempt in range(1, TNDS_TRANSFER_ATTEMPTS + 1):
+                offset = partial.stat().st_size if partial.is_file() else 0
                 try:
                     partial.parent.mkdir(parents=True, exist_ok=True)
-                    with partial.open("wb") as output:
+                    with partial.open("ab" if offset else "wb") as output:
                         with ftp_factory(TNDS_HOST, timeout=120) as ftp:
                             ftp.login(username, password)
                             ftp.cwd(TNDS_PATH)
-                            ftp.retrbinary(f"RETR {remote_name}", output.write)
+                            try:
+                                if offset:
+                                    ftp.retrbinary(f"RETR {remote_name}", output.write, rest=offset)
+                                else:
+                                    ftp.retrbinary(f"RETR {remote_name}", output.write)
+                            except ftplib.error_perm as resume_error:
+                                # Some TNDS FTP endpoints do not implement REST STREAM.
+                                # Restart safely on a fresh session rather than appending
+                                # a full archive to the retained partial bytes.
+                                reply = str(resume_error).lstrip()
+                                if not offset or not reply.startswith(("500", "501", "502", "504")):
+                                    raise
+                                output.close()
+                                partial.unlink(missing_ok=True)
+                                with ftp_factory(TNDS_HOST, timeout=120) as restart_ftp:
+                                    restart_ftp.login(username, password)
+                                    restart_ftp.cwd(TNDS_PATH)
+                                    with partial.open("wb") as restart_output:
+                                        restart_ftp.retrbinary(f"RETR {remote_name}", restart_output.write)
                     validate_zip_source(partial)
                     return {"identity": identity, "sourceHash": sha256_file(partial), "bytes": partial.stat().st_size}
                 except Exception as error:
                     last_error = error
+                    if offset and isinstance(error, SourceSnapshotError):
+                        # A resumed stream that does not form a valid archive is
+                        # discarded. The next bounded attempt starts from byte zero.
+                        partial.unlink(missing_ok=True)
+                        if attempt < TNDS_TRANSFER_ATTEMPTS:
+                            print(f"TNDS {region} resumed archive failed validation; restarting from byte zero", file=sys.stderr, flush=True)
+                            sleep_fn(TNDS_TRANSFER_BACKOFF_SECONDS[attempt - 1])
+                            continue
                     retryable = _is_retryable_ftp_error(error)
                     message = _safe_ftp_error(error, username, password)
                     if not retryable or attempt == TNDS_TRANSFER_ATTEMPTS:

@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -16,7 +17,11 @@ from tnds_capability_probe import probe
 
 class ReferenceFoundationTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path.cwd() / ".national-v2-diagnostic-test-tmp" / next(tempfile._get_candidate_names())
+        configured_root = os.environ.get("ATLAS_TEST_TMP_ROOT")
+        if configured_root:
+            self.root = Path(configured_root) / next(tempfile._get_candidate_names())
+        else:
+            self.root = Path.cwd() / ".national-v2-diagnostic-test-tmp" / next(tempfile._get_candidate_names())
         self.root.mkdir(parents=True)
 
     def tearDown(self):

@@ -1,5 +1,6 @@
 import gzip
 import json
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -10,7 +11,9 @@ from refresh_bus_data import BODS_REGIONS, RefreshError, TNDS_REGIONS
 
 class CandidateValidatorTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(__file__).resolve().parents[2] / 'tmp' / 'alpha7-candidate-tests'
+        configured_root = os.environ.get('ATLAS_CANDIDATE_TEST_TMP_ROOT')
+        self.root = (Path(configured_root) / 'alpha7-candidate-tests' if configured_root
+                     else Path(__file__).resolve().parents[2] / 'tmp' / 'alpha7-candidate-tests')
         shutil.rmtree(self.root, ignore_errors=True)
         bus = self.root / 'atlas/data/bus'
         tnds = self.root / 'atlas/data/bus-tnds/services'

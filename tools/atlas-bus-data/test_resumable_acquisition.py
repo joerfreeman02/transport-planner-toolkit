@@ -1,4 +1,6 @@
 import io
+import hashlib
+import ftplib
 import json
 import shutil
 import sys
@@ -50,14 +52,14 @@ class FakeFtp:
     def nlst(self):
         return [f"TNDS-{region}-v2.5.zip" for region in TNDS_REGIONS]
 
-    def retrbinary(self, command, callback):
+    def retrbinary(self, command, callback, rest=None):
         name = command.split(maxsplit=1)[1]
         region = tnds_region_from_filename(name)
         self.retrieves.append(region)
         if region == self.failing_region:
             callback(b"partial")
             raise ConnectionResetError("fixture failure")
-        callback(tnds_bytes(region))
+        callback(tnds_bytes(region)[rest or 0:])
 
 
 class ResumableAcquisitionTests(unittest.TestCase):
@@ -161,6 +163,74 @@ class ResumableAcquisitionTests(unittest.TestCase):
         self.assertEqual(result["sourceCount"], 8)
         self.assertTrue(result["quarantined"])
         self.assertFalse(result["productionEligible"])
+
+    def test_tnds_durable_retry_resumes_partial_archive_at_ftp_restart_offset(self):
+        snapshot = self.root / "tnds-resume"
+        sessions = []
+        failure = {"pending": True}
+        rest_offsets = []
+
+        class ResumingFtp(FakeFtp):
+            def retrbinary(self, command, callback, rest=None):
+                name = command.split(maxsplit=1)[1]
+                region = tnds_region_from_filename(name)
+                self.retrieves.append(region)
+                payload = tnds_bytes(region)
+                rest_offsets.append((region, rest or 0))
+                if region == "EA" and failure["pending"]:
+                    failure["pending"] = False
+                    prefix = max(1, len(payload) // 2)
+                    callback(payload[:prefix])
+                    raise TimeoutError("fixture transfer interrupted")
+                callback(payload[rest or 0:])
+
+        result = acquire_tnds_snapshot(
+            snapshot,
+            "masked-user",
+            "masked-password",
+            ftp_factory=lambda *_args, **_kwargs: ResumingFtp(sessions),
+            sleep_fn=lambda _seconds: None,
+        )
+        self.assertEqual(result["state"], "ACQUIRED / UNINTERPRETED / VERIFIED / QUARANTINED")
+        self.assertEqual(result["completedRegionCount"], len(TNDS_REGIONS))
+        self.assertGreater(rest_offsets[1][1], 0)
+        expected = tnds_bytes("EA")
+        manifest = json.loads((snapshot / "manifest.json").read_text(encoding="utf-8"))
+        east_anglia = next(item for item in manifest["sources"] if item["region"] == "EA")
+        self.assertEqual(east_anglia["sha256"], hashlib.sha256(expected).hexdigest())
+        self.assertEqual((snapshot / "sources" / "EA.zip").read_bytes(), expected)
+
+    def test_tnds_durable_retry_restarts_cleanly_when_ftp_rejects_rest(self):
+        snapshot = self.root / "tnds-no-rest"
+        sessions = []
+        failure = {"pending": True}
+        rest_offsets = []
+
+        class NoRestFtp(FakeFtp):
+            def retrbinary(self, command, callback, rest=None):
+                name = command.split(maxsplit=1)[1]
+                region = tnds_region_from_filename(name)
+                self.retrieves.append(region)
+                rest_offsets.append((region, rest or 0))
+                if region == "EA" and failure["pending"]:
+                    failure["pending"] = False
+                    callback(tnds_bytes(region)[:12])
+                    raise TimeoutError("fixture transfer interrupted")
+                if region == "EA" and rest:
+                    raise ftplib.error_perm("502 REST STREAM unsupported")
+                callback(tnds_bytes(region))
+
+        result = acquire_tnds_snapshot(
+            snapshot,
+            "masked-user",
+            "masked-password",
+            ftp_factory=lambda *_args, **_kwargs: NoRestFtp(sessions),
+            sleep_fn=lambda _seconds: None,
+        )
+        self.assertEqual(result["state"], "ACQUIRED / UNINTERPRETED / VERIFIED / QUARANTINED")
+        self.assertIn(("EA", 12), rest_offsets)
+        expected = tnds_bytes("EA")
+        self.assertEqual((snapshot / "sources" / "EA.zip").read_bytes(), expected)
 
     def test_primary_snapshot_is_not_invalidated_by_tnds_failure(self):
         primary = self.root / "primary"

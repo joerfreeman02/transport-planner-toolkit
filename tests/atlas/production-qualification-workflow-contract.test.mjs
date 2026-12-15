@@ -48,6 +48,10 @@ assert.match(workflow, /ATLAS_NATIONAL_V2_TEST_TMP: \$\{\{ runner\.temp \}\}\/at
   'the main-candidate Python suite receives isolated, short-lived fixture roots');
 assert.match(workflow, /Run the exact Sprint 18 application national preparation Python suite[\s\S]*working-directory: application-under-test[\s\S]*python -m unittest discover -s tools\/atlas-bus-data -p 'test_\*\.py' -v[\s\S]*grep -Fqx 'OK'/,
   'the exact Sprint 18 application source/data implementation runs its complete Python suite before acquisition');
+assert.match(workflow, /name: Check out exact Sprint 18 application candidate[\s\S]*path: application-under-test[\s\S]*fetch-depth: 0[\s\S]*persist-credentials: false/,
+  'the exact application checkout includes full Git ancestry and origin/main needed by its lineage and workflow-contract tests');
+assert.match(workflow, /name: Run the exact Sprint 18 application national preparation Python suite[\s\S]*mkdir -p \.\.\/qualification-evidence[\s\S]*tee \.\.\/qualification-evidence\/sprint18-python-national-suite\.log/,
+  'the application suite creates its evidence directory before tee writes the complete test log');
 assert.match(workflow, /ATLAS_NATIONAL_V2_TEST_TMP: \$\{\{ runner\.temp \}\}\/atlas-national-v2-app-test[\s\S]*ATLAS_V2_DIAGNOSTIC_TMP: \$\{\{ runner\.temp \}\}\/atlas-v2-diagnostic-app-test/,
   'the exact application Python suite also uses isolated fixture roots');
 assert.match(workflow, /pnpm install --frozen-lockfile[\s\S]*pnpm exec playwright install --with-deps chromium/,

@@ -12,6 +12,7 @@ assert.doesNotMatch(workflow, /^\s+(?:push|schedule):/m, 'qualification route ha
 assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
 assert.match(workflow, /inputs\.qualification_only == true/);
 assert.match(workflow, /github\.run_attempt == 1/);
+assert.match(workflow, /runs-on: ubuntu-24\.04/, 'locked Playwright 1.58.2 uses a supported Ubuntu runner image');
 assert.match(workflow, /permissions:\s*\n\s+actions: read\s*\n\s+contents: read/m);
 assert.doesNotMatch(workflow, /pages:\s*write|id-token:\s*write|contents:\s*write|actions:\s*write/);
 assert.doesNotMatch(workflow, /ATLAS_REFERENCE_DATA_TOKEN|ATLAS_BUS_DATA_REPOSITORY|ATLAS_TNDS_BANKS_JSON|deploy-pages|publish-bank\.mjs|publish-snapshot\.mjs|git push/i);

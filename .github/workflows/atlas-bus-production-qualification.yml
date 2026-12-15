@@ -21,7 +21,9 @@ jobs:
   production-qualification:
     name: Production qualification only
     if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.qualification_only == true && github.run_attempt == 1
-    runs-on: ubuntu-latest
+    # Pin to the Playwright 1.58.2-supported LTS image. ubuntu-latest
+    # currently resolves to 26.04, which that locked browser package rejects.
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
       actions: read

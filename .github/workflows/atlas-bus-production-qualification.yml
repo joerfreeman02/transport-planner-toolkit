@@ -252,6 +252,7 @@ jobs:
           name: atlas-reference-source-snapshot-${{ github.run_id }}
           path: source-snapshot
           compression-level: 0
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 1
 
@@ -283,6 +284,7 @@ jobs:
           name: atlas-tnds-quarantined-${{ github.run_id }}
           path: ${{ runner.temp }}/tnds-quarantined-snapshot
           compression-level: 0
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 1
 

@@ -6,6 +6,12 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowPath = '.github/workflows/atlas-bus-production-qualification.yml';
 const workflow = fs.readFileSync(path.join(root, workflowPath), 'utf8');
+const workflowStep = (name) => {
+  const start = workflow.indexOf(`- name: ${name}`);
+  assert.notEqual(start, -1, `workflow contains ${name}`);
+  const next = workflow.indexOf('\n      - name:', start + 1);
+  return workflow.slice(start, next === -1 ? workflow.length : next);
+};
 
 assert.match(workflow, /^on:\s*\n\s+workflow_dispatch:/m, 'qualification route is manual only');
 assert.doesNotMatch(workflow, /^\s+(?:push|schedule):/m, 'qualification route has no push or scheduled trigger');
@@ -32,6 +38,10 @@ assert.match(workflow, /name: Preserve primary source checkpoint before preparat
   'primary checkpoint is retained before preparation whether acquired or restored');
 assert.match(workflow, /name: Preserve raw TNDS checkpoint before extraction or preparation\s+if: always\(\) && \(steps\.tnds-acquire\.outcome != 'skipped' \|\| steps\.resume-checkpoints\.outputs\.tnds == 'true'\)/,
   'TNDS checkpoint is retained before preparation whether acquired or restored');
+assert.match(workflowStep('Preserve primary source checkpoint before preparation'), /include-hidden-files: true/,
+  'primary source checkpoint upload retains hidden per-source partial downloads for safe resume');
+assert.match(workflowStep('Preserve raw TNDS checkpoint before extraction or preparation'), /include-hidden-files: true/,
+  'TNDS source checkpoint upload retains hidden per-region partial downloads for safe resume');
 assert.match(workflow, /rm -rf pages-site\s+mkdir -p pages-site qualification-evidence/,
   'workspace reset preserves logs written by preliminary tests');
 assert.doesNotMatch(workflow, /rm -rf pages-site qualification-evidence/);

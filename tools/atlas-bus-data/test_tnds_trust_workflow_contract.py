@@ -68,17 +68,14 @@ class TndsWorkflowContractTests(unittest.TestCase):
 
     def test_default_branch_contains_tnds_trust_dispatcher_and_reusable_callee(self):
         dot_git = ROOT / ".git"
-        metadata = dot_git.read_text(encoding="utf-8").strip()
-        self.assertTrue(metadata.startswith("gitdir: "), "isolated checkout must retain its explicit Git metadata link")
-        git_dir = Path(metadata.removeprefix("gitdir: ")).resolve()
-        common_dir = (git_dir / (git_dir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        self.assertTrue(dot_git.exists(), "the source checkout must retain Git metadata")
 
         def git_show(path):
             git_environment = os.environ.copy()
             for key in tuple(git_environment):
                 if key == "GIT_CONFIG_COUNT" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
                     git_environment.pop(key, None)
-            result = subprocess.run(["git", f"--git-dir={common_dir}", "show", f"{FROZEN_MAIN}:{path}"],
+            result = subprocess.run(["git", "-C", str(ROOT), "show", f"{FROZEN_MAIN}:{path}"],
                                     cwd=ROOT, env=git_environment, check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, f"frozen {FROZEN_MAIN} file must be readable: {result.stderr}")
             return result.stdout

@@ -62,7 +62,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          # Retained-checkpoint lineage controls and frozen-main test fixtures
+          # require the exact ancestor objects and origin/main ref.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python

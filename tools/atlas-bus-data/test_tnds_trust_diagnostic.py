@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from _test_environment import scoped_environment
 import shutil
 import subprocess
 import tempfile
@@ -79,7 +80,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["producer"] = {"runId": "12345", "repository": "owner/repo"}
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo"}), \
+            with scoped_environment({"GITHUB_REPOSITORY": "owner/repo"}), \
                  patch.object(diagnostic, "acquire_tnds_snapshot") as acquire:
                 verified = diagnostic.verify_reused_checkpoint(snapshot, root / "evidence",
                     producer_run_id="12345", artifact_name="atlas-tnds-quarantined-12345")
@@ -93,7 +94,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 diagnostic.verify_reused_checkpoint(snapshot, root / "wrong-run-evidence",
                     producer_run_id="99999", artifact_name="atlas-tnds-quarantined-99999")
-            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "different/repo"}):
+            with scoped_environment({"GITHUB_REPOSITORY": "different/repo"}):
                 with self.assertRaisesRegex(Exception, "repository"):
                     diagnostic.verify_reused_checkpoint(snapshot, root / "wrong-repository-evidence",
                         producer_run_id="12345", artifact_name="atlas-tnds-quarantined-12345")
@@ -134,7 +135,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
             with patch.object(diagnostic, "acquire_tnds_snapshot", side_effect=acquire), \
                  patch.object(diagnostic, "inspect_tnds_capacity", return_value={"status": "CAPACITY_SUFFICIENT", "extractionStarted": False}), \
                  patch.object(diagnostic, "prepare_tnds_handoff", side_effect=prepare_failure), \
-                 patch.dict(os.environ, {"GITHUB_RUN_ID": "current-run", "GITHUB_OUTPUT": str(root / "outputs")}):
+                 scoped_environment({"GITHUB_RUN_ID": "current-run", "GITHUB_OUTPUT": str(root / "outputs")}):
                 diagnostic.acquire_raw_checkpoint(raw, evidence)
                 self.assertTrue((raw / "manifest.json").is_file())
                 self.assertEqual(json.loads((evidence / "run-evidence.json").read_text())["stage"], "RAW_SNAPSHOT_VERIFIED")
@@ -173,7 +174,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
                 return complete_manifest
 
             with patch.object(diagnostic, "acquire_tnds_snapshot", side_effect=resume), \
-                 patch.dict(os.environ, {"GITHUB_RUN_ID": "67890", "TNDS_USERNAME": "u", "TNDS_PASSWORD": "p"}):
+                 scoped_environment({"GITHUB_RUN_ID": "67890", "TNDS_USERNAME": "u", "TNDS_PASSWORD": "p"}):
                 result = diagnostic.acquire_raw_checkpoint(raw, evidence)
             self.assertEqual(result["producer"], producer)
             record = json.loads((evidence / "run-evidence.json").read_text(encoding="utf-8"))
@@ -198,7 +199,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
             manifest.update({"neverUseAsProductionCheckpoint": True, "producer": producer})
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with patch.object(diagnostic, "acquire_tnds_snapshot") as acquire, \
-                 patch.dict(os.environ, {"GITHUB_OUTPUT": str(root / "outputs")}):
+                 scoped_environment({"GITHUB_OUTPUT": str(root / "outputs")}):
                 result = diagnostic.acquire_raw_checkpoint(snapshot, root / "evidence")
             acquire.assert_not_called()
             self.assertEqual(result["producer"], producer)
@@ -211,7 +212,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
             outputs = []
             with patch.object(diagnostic, "acquire_tnds_snapshot", side_effect=RuntimeError("interrupted transfer")), \
                  patch.object(diagnostic, "_write_output", side_effect=lambda name, value: outputs.append((name, value))), \
-                 patch.dict(os.environ, {"TNDS_USERNAME": "masked-user", "TNDS_PASSWORD": "masked-password"}):
+                 scoped_environment({"TNDS_USERNAME": "masked-user", "TNDS_PASSWORD": "masked-password"}):
                 with self.assertRaisesRegex(RuntimeError, "interrupted transfer"):
                     diagnostic.acquire_raw_checkpoint(root / "raw", root / "evidence")
             self.assertNotIn(("snapshot_available", "true"), outputs)
@@ -310,7 +311,7 @@ class QuarantinedExtractionTests(unittest.TestCase):
                 return source_manifest
             with patch.object(diagnostic, "acquire_tnds_snapshot", side_effect=acquire), \
                  patch.object(diagnostic, "prepare_tnds_handoff", side_effect=RuntimeError("synthetic parse failure")), \
-                 patch.dict(os.environ, {"TNDS_USERNAME": "test-user-secret", "TNDS_PASSWORD": "test-password-secret"}):
+                 scoped_environment({"TNDS_USERNAME": "test-user-secret", "TNDS_PASSWORD": "test-password-secret"}):
                 with self.assertRaisesRegex(RuntimeError, "synthetic parse failure"):
                     diagnostic.run(runner_temp=root / "run")
             run_root = root / "run"

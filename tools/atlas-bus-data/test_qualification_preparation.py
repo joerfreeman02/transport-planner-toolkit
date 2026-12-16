@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+from _test_environment import scoped_environment
 import shutil
 import tempfile
 import unittest
@@ -76,7 +77,7 @@ class QualificationPreparationTests(unittest.TestCase):
             args = argparse.Namespace(site_root=site, previous_root=None, prepared_schema="v2",
                 source_snapshot=primary, tnds_source_snapshot=tnds, acquisition_disabled=True,
                 require_fresh_sources=True, bus_only_diagnostic=False, review_only=False)
-            with patch.dict(os.environ, {"GITHUB_RUN_ID": "12345", "GITHUB_SHA": "a" * 40}), \
+            with scoped_environment({"GITHUB_RUN_ID": "12345", "GITHUB_SHA": "a" * 40}), \
                  patch.object(refresh, "acquire_prepared_data_v2_sources", side_effect=AssertionError("network")), \
                  patch.object(refresh, "acquire_bods", side_effect=AssertionError("network")), \
                  patch.object(refresh, "acquire_tnds", side_effect=AssertionError("network")), \

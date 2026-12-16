@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowPath = '.github/workflows/atlas-bus-production-qualification.yml';
-const workflow = fs.readFileSync(path.join(root, workflowPath), 'utf8');
+const workflow = fs.readFileSync(path.join(root, workflowPath), 'utf8').replace(/\r\n/g, '\n');
 const workflowStep = (name) => {
   const start = workflow.indexOf(`- name: ${name}`);
   assert.notEqual(start, -1, `workflow contains ${name}`);

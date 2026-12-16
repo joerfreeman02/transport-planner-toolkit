@@ -1,5 +1,6 @@
 import json
 import os
+from _test_environment import scoped_environment
 import shutil
 import tempfile
 import unittest
@@ -51,7 +52,7 @@ class SnapshotTests(unittest.TestCase):
     def test_manifest_records_workflow_run_commit_and_acquisition_timestamp_from_environment(self):
         from source_snapshot import _entry
         entries = [_entry(self.root, "sources/naptan.xml", identity="naptan", fmt="xml", region=None, acquired_at="2026-09-25T00:00:00Z", remote_metadata={}, acquisition="fresh")]
-        with patch.dict(os.environ, {"GITHUB_WORKFLOW": "ATLAS reference data source", "GITHUB_RUN_ID": "987", "GITHUB_SHA": "abc123"}, clear=False):
+        with scoped_environment({"GITHUB_WORKFLOW": "ATLAS reference data source", "GITHUB_RUN_ID": "987", "GITHUB_SHA": "abc123"}):
             manifest = build_manifest(self.root, source_entries=entries)
         self.assertEqual(manifest["producer"]["workflow"], "ATLAS reference data source")
         self.assertEqual(manifest["producer"]["runId"], "987")

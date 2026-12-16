@@ -215,8 +215,6 @@ def british_national_grid_to_wgs84(easting: float, northing: float) -> tuple[flo
 
 
 def representative_dates(snapshot: date, snapshot_week: bool = False) -> dict[str, date]:
-    # The snapshot week preserves services immediately before a holiday.
-    # Keep the existing default for the production preparation contract.
     monday = (snapshot - timedelta(days=snapshot.weekday()) if snapshot_week else
               snapshot + timedelta(days=(7 - snapshot.weekday()) % 7))
     return {day: monday + timedelta(days=index) for index, day in enumerate(DAYS)}
@@ -512,7 +510,7 @@ def load_gtfs_metadata(archive: zipfile.ZipFile, dates: dict[str, date]):
     return agencies, routes, gtfs_stops, calendars, exceptions, trips
 
 
-def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, routes: dict, gtfs_stops: dict, calendars: dict, exceptions: dict, naptan_stops: dict, aliases: dict, services: dict, logical_groups: dict | None = None) -> None:
+def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, routes: dict, gtfs_stops: dict, calendars: dict, exceptions: dict, naptan_stops: dict, aliases: dict, services: dict, logical_groups: dict | None = None, preserve_planner_evidence: bool = False) -> None:
     logical_groups = logical_groups or {}
     route = routes.get(clean(trip.get("route_id")), {})
     route_number = clean(route.get("route_short_name")) or clean(route.get("route_long_name"))
@@ -531,6 +529,9 @@ def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, rout
             "locality": (stop or {}).get("locality") or (stop or {}).get("parentLocality") or "",
             "stop_id": alias,
             "departure": departure,
+            "pickup_type": clean(row.get("pickup_type")) or "0",
+            "drop_off_type": clean(row.get("drop_off_type")) or "0",
+            "stop_sequence": int(row.get("stop_sequence", 0) or 0),
             "gtfs_stop_id": gtfs_id,
             "gtfs_stop_code": clean(details.get("stop_code")),
             "gtfs_stop_name": clean(details.get("stop_name")),
@@ -538,7 +539,7 @@ def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, rout
             "match_method": match_method,
         })
         if stop and departure is not None and stop.get("timetableCallEligible") is not False:
-            matched.append((stop, departure))
+            matched.append((stop, departure, calls[-1]))
     if not matched or len(calls) < 2:
         return
     route_pattern_stop_ids = [route_pattern_stop_identity(region, call, position) for position, call in enumerate(calls)]
@@ -562,6 +563,10 @@ def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, rout
             "direction": clean(trip.get("trip_headsign")) or (f"towards {last_name}" if last_name else ""),
             "circular": circular,
             "principalLocations": principal_locations(calls),
+            **({"routePatternStops": [
+                {"id": stop_id, "name": clean(call.get("name")), "locality": clean(call.get("locality"))}
+                for stop_id, call in zip(route_pattern_stop_ids, calls)
+            ]} if preserve_planner_evidence else {}),
             # Keep the complete ordered BODS call sequence available to the
             # circular-service assessor without changing the historical
             # GROUP-facing routePatternStopIds contract.  Before CIRC, BODS
@@ -592,23 +597,63 @@ def process_trip(region: str, rows: list[dict], trip: dict, agencies: dict, rout
         record["validFrom"] = start.isoformat()
     if end and (not record["validTo"] or end.isoformat() > record["validTo"]):
         record["validTo"] = end.isoformat()
-    exception_count = len(exceptions.get(clean(trip.get("service_id")), {}))
+    trip_service_id = clean(trip.get("service_id"))
+    calendar_exceptions = exceptions.get(trip_service_id, {})
+    exception_count = len(calendar_exceptions)
     if exception_count:
         record["qualifications"].add("The source calendar includes date-specific exceptions; check the assessment date before formal use.")
+    # Retain the actual GTFS calendar contract instead of reducing it to the
+    # representative dates used to build schedules. In particular,
+    # calendar_dates can contain important school-holiday and one-off changes
+    # that are not recoverable from the weekday flags alone. A school-named
+    # headsign still does not establish a school-only service.
+    if preserve_planner_evidence:
+        if not any(item.get("serviceId") == trip_service_id for item in record.setdefault("calendarEvidence", [])):
+            days_of_week = [day for day in DAYS if calendar.get(day) == "1"]
+            date_exception_details = [
+                {"date": when.isoformat(), "exceptionType": exception_type}
+                for when, exception_type in sorted(calendar_exceptions.items())
+            ]
+            record["calendarEvidence"].append({
+                "serviceId": trip_service_id or None,
+                "daysOfWeek": days_of_week,
+                "calendarResolved": bool(days_of_week),
+                "calendarProfileId": "ordinary" if days_of_week else "unresolved",
+                "resolutionStatus": "resolved" if days_of_week else ("partial" if date_exception_details else "unresolved"),
+                "validFrom": start.isoformat() if start else None,
+                "validTo": end.isoformat() if end else None,
+                "dateExceptions": [item["date"] for item in date_exception_details],
+                "dateExceptionDetails": date_exception_details,
+                "sourceCalendarLabel": "GTFS calendar.txt and calendar_dates.txt",
+                "provenance": {"provider": "BODS", "format": "GTFS", "serviceId": trip_service_id or None},
+            })
     service_description = " ".join(clean(value) for value in (
         trip.get("service_id"), trip.get("trip_headsign"), trip.get("trip_short_name"),
         route.get("route_long_name"), route.get("route_desc")
     )).lower()
-    if re.search(r"\b(?:school|schools|schoolday|school day|college day|term time|pupil)\b", service_description):
+    school_pattern = (r"\b(?:school[- ]?days?|schoolday|college[- ]?days?|term[- ]time|pupil)\b" if preserve_planner_evidence
+                      else r"\b(?:school|schools|schoolday|school day|college day|term time|pupil)\b")
+    if re.search(school_pattern, service_description):
         record["qualifications"].add("School-day or term-time service identified in the source timetable; check the assessment date before formal use.")
-    for stop, departure in matched:
+    for stop, departure, call in matched:
         stop["routes"].add(route_number)
+        if preserve_planner_evidence and call["pickup_type"] in {"1", "2", "3"}:
+            record.setdefault("nonBoardingCalls", []).append({
+                "stopPointId": stop["id"],
+                "minute": departure,
+                "journeyIdentity": clean(trip.get("trip_id")) or None,
+                "stopSequence": call["stop_sequence"],
+                "pickupType": call["pickup_type"],
+                "dropOffType": call["drop_off_type"],
+                "occurrenceRole": "arrival" if call["pickup_type"] == "1" else "conditional-pickup",
+            })
+            continue
         schedule = record["stopSchedules"].setdefault(stop["id"], {day: [] for day in DAYS})
         for day in trip["active_days"]:
             schedule[day].append(departure)
 
 
-def process_region(path: Path, dates: dict[str, date], naptan_stops: dict, aliases: dict, shard_key_length: int, logical_groups: dict | None = None) -> tuple[str, dict[str, list[dict]], dict]:
+def process_region(path: Path, dates: dict[str, date], naptan_stops: dict, aliases: dict, shard_key_length: int, logical_groups: dict | None = None, preserve_planner_evidence: bool = False) -> tuple[str, dict[str, list[dict]], dict]:
     region = path.stem.replace("-", "_")
     services: dict[str, dict] = {}
     with zipfile.ZipFile(path) as archive:
@@ -630,13 +675,13 @@ def process_region(path: Path, dates: dict[str, date], naptan_stops: dict, alias
                 completed.add(current_id)
                 trip = trips.get(current_id)
                 if trip:
-                    process_trip(region, current_rows, trip, agencies, routes, gtfs_stops, calendars, exceptions, naptan_stops, aliases, services, logical_groups)
+                    process_trip(region, current_rows, trip, agencies, routes, gtfs_stops, calendars, exceptions, naptan_stops, aliases, services, logical_groups, preserve_planner_evidence)
                 current_id, current_rows = trip_id, []
             current_rows.append(row)
         if current_id:
             trip = trips.get(current_id)
             if trip:
-                process_trip(region, current_rows, trip, agencies, routes, gtfs_stops, calendars, exceptions, naptan_stops, aliases, services, logical_groups)
+                process_trip(region, current_rows, trip, agencies, routes, gtfs_stops, calendars, exceptions, naptan_stops, aliases, services, logical_groups, preserve_planner_evidence)
         feed_info = next(gtfs_rows(archive, "feed_info.txt"), {}) if "feed_info.txt" in archive.namelist() else {}
 
     route_groups: dict[tuple, list[dict]] = defaultdict(list)
@@ -680,7 +725,7 @@ def build(args: argparse.Namespace) -> dict:
     gtfs_dir = Path(args.gtfs_dir).resolve()
     output = Path(args.output).resolve()
     snapshot = date.fromisoformat(args.snapshot_date)
-    dates = representative_dates(snapshot, getattr(args, "snapshot_week", False))
+    dates = representative_dates(snapshot, getattr(args, 'snapshot_week', False))
     gtfs_paths = sorted(path for path in gtfs_dir.glob("*.zip") if path.is_file())
     if not gtfs_paths:
         raise ValueError("No GTFS zip files were found.")
@@ -690,7 +735,7 @@ def build(args: argparse.Namespace) -> dict:
     service_shards: dict[str, list[str]] = defaultdict(list)
     region_metadata = []
     for gtfs_path in gtfs_paths:
-        region, by_area, metadata = process_region(gtfs_path, dates, stops, aliases, args.service_shard_key_length)
+        region, by_area, metadata = process_region(gtfs_path, dates, stops, aliases, args.service_shard_key_length, preserve_planner_evidence=getattr(args, "snapshot_week", False))
         region_metadata.append({"region": region, **metadata})
         for area, records in sorted(by_area.items()):
             relative = f"services/{area}-{region}.json.gz"
@@ -750,7 +795,7 @@ def build_v2(args: argparse.Namespace) -> dict:
     gtfs_dir = Path(args.gtfs_dir).resolve()
     output = Path(args.output).resolve()
     snapshot = date.fromisoformat(args.snapshot_date)
-    dates = representative_dates(snapshot, getattr(args, "snapshot_week", False))
+    dates = representative_dates(snapshot, getattr(args, 'snapshot_week', False))
     gtfs_paths = sorted(path for path in gtfs_dir.glob("*.zip") if path.is_file())
     if not gtfs_paths:
         raise ValueError("No GTFS zip files were found.")
@@ -760,7 +805,7 @@ def build_v2(args: argparse.Namespace) -> dict:
     service_shards: dict[str, list[str]] = defaultdict(list)
     region_metadata = []
     for gtfs_path in gtfs_paths:
-        region, by_area, metadata = process_region(gtfs_path, dates, stops, aliases, args.service_shard_key_length, naptan.groups)
+        region, by_area, metadata = process_region(gtfs_path, dates, stops, aliases, args.service_shard_key_length, naptan.groups, preserve_planner_evidence=getattr(args, "snapshot_week", False))
         region_metadata.append({"region": region, **metadata})
         for area, records in sorted(by_area.items()):
             relative = f"services/{area}-{region}.json.gz"
@@ -798,6 +843,8 @@ def build_v2(args: argparse.Namespace) -> dict:
         relative = f"localities/{key}.json.gz"
         compact_json(output / relative, {"schema": LOCALITY_SCHEMA, "shardKey": key, "localities": sorted(records, key=lambda item: item["id"])})
         locality_shards[key] = relative
+    locality_shard_hashes = ({key: sha256(output / relative) for key, relative in sorted(locality_shards.items())}
+                             if getattr(args, "snapshot_week", False) else None)
 
     reference_groups: dict[str, list[dict]] = defaultdict(list)
     for stop_id, source in sorted(naptan.stops.items()):
@@ -827,11 +874,12 @@ def build_v2(args: argparse.Namespace) -> dict:
         "referenceStopFields": ["id", "name", "naptanCode", "indicator", "stopType", "busStopType", "transportMode", "knownTransportMode", "busPreparedEligible", "busDomainEligible", "timetableCallEligible", "timetableCallExpectation", "sourceValidity", "coordinateValid", "latitude", "longitude", "coordinateMethod", "status", "logicalGroupRefs", "nptgLocalityCode", "administrativeAreaCode", "modifiedAt", "provenance"],
         "sources": {
             "naptan": {"url": "https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=xml", **naptan.metadata, "stopCount": len(stops), "excludedRecordCount": excluded},
-            "nptg": {"url": "https://naptan.api.dft.gov.uk/v1/nptg", **nptg.metadata, "localityCount": len(nptg.localities), "districtCount": len(nptg.districts)},
+            "nptg": {"url": "https://naptan.api.dft.gov.uk/v1/nptg", **nptg.metadata,
+                     **({"sourceHash": nptg.metadata["sha256"]} if getattr(args, "snapshot_week", False) else {}), "localityCount": len(nptg.localities), "districtCount": len(nptg.districts)},
             "bods": {"url": BODS_URL, "sha256": combined_bods_hash, "regions": region_metadata},
         },
         "qa": {"naptan": naptan.qa, "nptg": nptg.qa},
-        "stopShards": stop_shards, "serviceShards": dict(sorted(service_shards.items())), "groupShards": group_shards, "localityShards": locality_shards, "referenceStopPointShards": reference_shards,
+        "stopShards": stop_shards, "serviceShards": dict(sorted(service_shards.items())), "groupShards": group_shards, "localityShards": locality_shards, **({"localityShardHashes": locality_shard_hashes} if locality_shard_hashes is not None else {}), "referenceStopPointShards": reference_shards,
         "counts": {"activeStopPointCount": len(stops), "logicalGroupCount": len(naptan.groups), "localityCount": len(nptg.localities), "districtCount": len(nptg.districts), "referenceStopPointCount": len(naptan.stops), "stopShardCount": len(stop_shards), "serviceShardCount": sum(len(paths) for paths in service_shards.values()), "logicalGroupShardCount": len(group_shards), "localityShardCount": len(locality_shards), "referenceStopPointShardCount": len(reference_shards)},
     }
     if getattr(args, "snapshot_week", False):
@@ -846,7 +894,7 @@ def main() -> None:
     parser.add_argument("--gtfs-dir", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--snapshot-date", required=True)
-    parser.add_argument("--snapshot-week", action="store_true", help="Use the week containing the source snapshot for retained-source qualification")
+    parser.add_argument("--snapshot-week", action="store_true", help="Use the source snapshot week for retained-source qualification")
     parser.add_argument("--generated-at", help="Validated candidate-generation timestamp shared by all prepared manifests")
     parser.add_argument("--grid-size", type=float, default=0.25)
     parser.add_argument("--service-shard-key-length", type=int, default=5)

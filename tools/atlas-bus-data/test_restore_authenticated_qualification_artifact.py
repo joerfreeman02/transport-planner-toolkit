@@ -1,5 +1,6 @@
 import hashlib
 import os
+from _test_environment import scoped_environment
 import tempfile
 import unittest
 import zipfile
@@ -55,7 +56,7 @@ class RestoreAuthenticatedArtifactTest(unittest.TestCase):
             stdout.write(self.archive.read_bytes())
 
         with patch.dict("restore_authenticated_qualification_artifact.ARTIFACTS", {"fixture": spec}), \
-                patch.dict(os.environ, {"GH_TOKEN": "fixture"}), \
+                scoped_environment({"GH_TOKEN": "fixture"}), \
                 patch("restore_authenticated_qualification_artifact.subprocess.run", side_effect=download):
             download_restore("fixture", self.root, destination_root=self.root)
             self.assertEqual(calls, [123])

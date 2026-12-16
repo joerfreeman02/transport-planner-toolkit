@@ -71,7 +71,7 @@ def build_pipers_prepared_record() -> dict:
             archive.writestr("stop_times.txt", "\n".join(stop_times_csv) + "\n")
 
         dates = BUILDER.representative_dates(date(2026, 9, 7))
-        _, by_area, _ = BUILDER.process_region(archive_path, dates, naptan_stops, {"atco": atco, "naptan": {}}, 5)
+        _, by_area, _ = BUILDER.process_region(archive_path, dates, naptan_stops, {"atco": atco, "naptan": {}}, 5, preserve_planner_evidence=True)
         return next(record for record in by_area["02101"] if record["routeNumber"] == "230")
 
 
@@ -555,6 +555,82 @@ class PreparedDataV2ParserTests(unittest.TestCase):
             rejected = subprocess.run([node, str(materializer), str(conflict_site)], capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("source hashes conflict", rejected.stderr)
+
+
+    def test_explicit_no_pickup_calls_are_retained_but_excluded_from_departures(self):
+        stops = {
+            "ORIGIN": {"id": "ORIGIN", "name": "Origin", "locality": "Town", "routes": set(), "timetableCallEligible": True},
+            "TERMINUS": {"id": "TERMINUS", "name": "Terminus", "locality": "Town", "routes": set(), "timetableCallEligible": True},
+        }
+        services = {}
+        rows = [
+            {"stop_sequence": "1", "stop_id": "origin", "departure_time": "19:10:00"},
+            {"stop_sequence": "2", "stop_id": "terminus", "arrival_time": "19:38:00", "departure_time": "19:38:00", "pickup_type": "1", "drop_off_type": "0"},
+        ]
+        BUILDER.process_trip(
+            "fixture", rows,
+            {"route_id": "r", "trip_id": "journey-1", "service_id": "daily", "direction_id": "0", "trip_headsign": "Terminus", "active_days": ["saturday"]},
+            {"a": {"agency_name": "Fixture operator"}},
+            {"r": {"route_short_name": "99", "route_type": "3", "agency_id": "a"}},
+            {"origin": {"stop_name": "Origin"}, "terminus": {"stop_name": "Terminus"}}, {}, {}, stops,
+            {"atco": {"origin": "ORIGIN", "terminus": "TERMINUS"}, "naptan": {}}, services, preserve_planner_evidence=True
+        )
+        record = next(iter(services.values()))
+        self.assertEqual(record["stopSchedules"]["ORIGIN"]["saturday"], [19 * 60 + 10])
+        self.assertNotIn("TERMINUS", record["stopSchedules"], "a set-down-only stop is not turned into a boardable scheduled departure")
+        self.assertEqual(record["nonBoardingCalls"], [{"stopPointId": "TERMINUS", "minute": 19 * 60 + 38, "journeyIdentity": "journey-1", "stopSequence": 2, "pickupType": "1", "dropOffType": "0", "occurrenceRole": "arrival"}])
+
+    def test_school_named_endpoint_does_not_infer_school_day_qualification(self):
+        stops = {
+            "ORIGIN": {"id": "ORIGIN", "name": "Bus Station", "locality": "Town", "routes": set(), "timetableCallEligible": True},
+            "SCHOOL": {"id": "SCHOOL", "name": "Birchwood High School", "locality": "Town", "routes": set(), "timetableCallEligible": True},
+        }
+        services = {}
+        rows = [
+            {"stop_sequence": "1", "stop_id": "origin", "departure_time": "07:30:00"},
+            {"stop_sequence": "2", "stop_id": "school", "departure_time": "08:00:00"},
+        ]
+        BUILDER.process_trip(
+            "fixture", rows,
+            {"route_id": "r", "trip_id": "trip", "service_id": "weekday", "direction_id": "0", "trip_headsign": "Birchwood High School", "active_days": ["monday"]},
+            {"a": {"agency_name": "Fixture operator"}},
+            {"r": {"route_short_name": "99", "route_type": "3", "agency_id": "a"}},
+            {"origin": {"stop_name": "Bus Station"}, "school": {"stop_name": "Birchwood High School"}},
+            {"weekday": {"monday": "1", "tuesday": "1", "wednesday": "1", "thursday": "1", "friday": "1", "saturday": "0", "sunday": "0", "start_date": "20260901", "end_date": "20270831"}},
+            {"weekday": {date(2026, 12, 25): 2, date(2026, 12, 26): 1}}, stops,
+            {"atco": {"origin": "ORIGIN", "school": "SCHOOL"}, "naptan": {}}, services, preserve_planner_evidence=True
+        )
+        record = next(iter(services.values()))
+        self.assertNotIn("School-day or term-time service identified in the source timetable; check the assessment date before formal use.", record["qualifications"])
+        calendar = record["calendarEvidence"][0]
+        self.assertEqual(calendar["daysOfWeek"], ["monday", "tuesday", "wednesday", "thursday", "friday"])
+        self.assertFalse(calendar.get("schoolDayOnly", False), "a school-named endpoint does not prove school-only operation")
+        self.assertEqual(calendar["validFrom"], "2026-09-01")
+        self.assertEqual(calendar["validTo"], "2027-08-31")
+        self.assertEqual(calendar["dateExceptionDetails"], [
+            {"date": "2026-12-25", "exceptionType": 2},
+            {"date": "2026-12-26", "exceptionType": 1},
+        ])
+
+
+
+    def test_default_preparation_keeps_the_existing_production_contract(self):
+        stops = {name: {"id": name, "name": name, "locality": "Town", "routes": set(), "timetableCallEligible": True}
+                 for name in ("ORIGIN", "SCHOOL")}
+        rows = [{"stop_sequence": "1", "stop_id": "origin", "departure_time": "07:30:00"},
+                {"stop_sequence": "2", "stop_id": "school", "departure_time": "08:00:00", "pickup_type": "1"}]
+        services = {}
+        BUILDER.process_trip("fixture", rows,
+            {"route_id": "r", "trip_id": "trip", "service_id": "weekday", "direction_id": "0", "trip_headsign": "High School", "active_days": ["monday"]},
+            {"a": "Operator"}, {"r": {"route_short_name": "99", "route_type": "3", "agency_id": "a"}},
+            {"origin": {"stop_name": "Origin"}, "school": {"stop_name": "High School"}}, {}, {}, stops,
+            {"atco": {"origin": "ORIGIN", "school": "SCHOOL"}, "naptan": {}}, services)
+        record = next(iter(services.values()))
+        self.assertNotIn("calendarEvidence", record)
+        self.assertNotIn("routePatternStops", record)
+        self.assertNotIn("nonBoardingCalls", record)
+        self.assertIn("SCHOOL", record["stopSchedules"])
+        self.assertIn("School-day or term-time service identified in the source timetable; check the assessment date before formal use.", record["qualifications"])
 
 
 if __name__ == "__main__":

@@ -2,10 +2,44 @@
 """Expand an authenticated retained Actions ZIP into a new, bounded directory."""
 import argparse
 import hashlib
+import os
 import shutil
 import stat
+import subprocess
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+
+ARTIFACTS = {
+    "run75": (12275615359, "5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471", 2549732499,
+              "retained-run75", ["candidate-site", "review-checkpoint"]),
+    "prepared": (16993115726, "8b6cf20cb8e560dd2d765a923f5a6380f1248c5b4cfdeb1d64f7394822eeb488", 4045760039,
+                 "retained-prepared", ["pages-site/atlas/data", "pages-site/atlas/config/atlas-release.json", "qualification-evidence/candidate-validation.json"]),
+    "diagnostics": (16992996349, "4fa2a465c06757d284f8c7422203facb9c6e68c0665a144e9e9c38e050cc0cf2", 38402,
+                    "retained-diagnostics", ["candidate-validation.json", "deterministic-atlas-suite.log", "primary-source-checkpoint.json",
+                                             "python-national-suite.log", "root-health.json", "sprint18-application-suite.log", "sprint18-python-national-suite.log"]),
+}
+
+
+def download_restore(kind, runner_temp, *, destination_root=None, download=None):
+    artifact_id, sha, size, destination, prefixes = ARTIFACTS[kind]
+    target = (destination_root or Path.cwd()) / destination
+    if target.exists():
+        raise ValueError("Retained artifact destination already exists.")
+    if download is None:
+        if not os.environ.get("GH_TOKEN"):
+            raise ValueError("An authenticated GitHub token is required.")
+
+        def download(artifact, stream):
+            subprocess.run(["gh", "api", f"repos/joerfreeman02/transport-planner-toolkit/actions/artifacts/{artifact}/zip"],
+                           stdout=stream, check=True)
+
+    # Only this invocation's temporary transfer is removed after verification.
+    with tempfile.TemporaryDirectory(prefix="atlas-retained-", dir=runner_temp) as temporary:
+        archive = Path(temporary) / "artifact.zip"
+        with archive.open("xb") as stream:
+            download(artifact_id, stream)
+        restore(archive, target, sha, size, prefixes)
 
 
 def restore(archive, destination, expected_sha, expected_size, prefixes):
@@ -48,10 +82,9 @@ def restore(archive, destination, expected_sha, expected_size, prefixes):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("sha256")
-    parser.add_argument("size", type=int)
-    parser.add_argument("prefix", nargs="+")
+    parser.add_argument("--download-kind", choices=ARTIFACTS, required=True)
     args = parser.parse_args()
-    restore(args.archive, args.destination, args.sha256, args.size, args.prefix)
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        parser.error("RUNNER_TEMP is required")
+    download_restore(args.download_kind, Path(runner_temp))

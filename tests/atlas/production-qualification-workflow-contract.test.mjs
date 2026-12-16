@@ -78,8 +78,10 @@ assert.match(workflow, /needs: historical-regression[\s\S]*name: Restore protect
 assert.match(workflowStep('Run final Sprint 18 application and runtime regression suite'),
   /ATLAS_TEST_BUS_DATA_ROOT=.*retained-run75[\s\S]*ATLAS_TEST_BUS_TNDS_DATA_ROOT=.*retained-run75/,
   'both historical data roots are explicitly mounted for the protected suite');
+assert.match(workflowStep('Authenticate immutable Run 75 artifact'), /restore_authenticated_qualification_artifact\.py --download-kind run75/);
+assert.doesNotMatch(workflow, /restore_retained_qualification_artifact\.sh/, 'all restore routes use the executable authenticated Python downloader');
 assert.match(workflowStep('Authenticate and restore the reviewed prepared national candidate'),
-  /verify_retained_qualification\.py authenticate[\s\S]*restore_retained_qualification_artifact\.sh prepared/,
+  /verify_retained_qualification\.py authenticate[\s\S]*restore_authenticated_qualification_artifact\.py --download-kind prepared/,
   'resumption authenticates the original producer before restoring the prepared candidate');
 assert.match(workflow, /lifecycle-qualification:[\s\S]*needs: production-qualification[\s\S]*checkpoint-qualification:[\s\S]*needs: lifecycle-qualification/,
   'national preparation, lifecycle and checkpoint restoration use separate ordered runners');

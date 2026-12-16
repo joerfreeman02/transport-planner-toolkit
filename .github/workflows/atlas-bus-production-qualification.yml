@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api repos/joerfreeman02/transport-planner-toolkit/actions/artifacts/12275615359 | python -c 'import json,sys; a=json.load(sys.stdin); r=a["workflow_run"]; assert a["name"]=="atlas-bus-beta-review-candidate-39430415441" and a["digest"]=="sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471" and not a["expired"] and r["id"]==39430415441 and r["head_sha"]=="151199cc914c235870f444d26b03c2309edbd035"'
-          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh run75
+          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind run75
           node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root retained-run75/candidate-site --checkpoint-root retained-run75/review-checkpoint --expected-run-id 39430415441 --expected-commit-sha 151199cc914c235870f444d26b03c2309edbd035
       - name: Run final Sprint 18 application and runtime regression suite
         working-directory: application-under-test
@@ -244,8 +244,8 @@ jobs:
           set -euo pipefail
           python tools/atlas-bus-data/verify_retained_qualification.py authenticate --producer-run "$RESUME_PREPARED"
           test ! -e pages-site
-          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh prepared
-          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh diagnostics
+          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
+          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind diagnostics
           cmp retained-prepared/qualification-evidence/candidate-validation.json retained-diagnostics/candidate-validation.json
           mv retained-prepared/pages-site pages-site
           cp retained-diagnostics/deterministic-atlas-suite.log qualification-evidence/deterministic-atlas-suite.log
@@ -498,7 +498,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node tests/atlas/s2c3-real-candidate-runtime-audit.mjs ../pages-site ../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.json 2>&1 | tee ../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.log
+          # The audit writes its complete report separately; its stdout duplicates
+          # that report and can exceed the Actions log limit on national data.
+          if ! node tests/atlas/s2c3-real-candidate-runtime-audit.mjs ../pages-site ../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.json > /dev/null 2> ../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.log; then
+            cat ../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.log
+            node --input-type=module -e "import fs from 'node:fs'; const p='../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.json'; if(fs.existsSync(p)) console.error(JSON.stringify(JSON.parse(fs.readFileSync(p,'utf8')).failures));"
+            exit 1
+          fi
           node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync('../qualification-evidence/sprint18-app-candidate-adapter-runtime-audit.json','utf8')); if(r.readiness?.outcome!=='READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE'||r.readiness.failureCount!==0||r.sourceAcquisition!==false||r.publicationAttempted!==false||r.deploymentAttempted!==false) process.exit(1);"
 
       - name: Verify deterministic success through this exact GitHub run
@@ -627,7 +633,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh prepared
+          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
           test ! -e pages-site
           mv retained-prepared/pages-site pages-site
       - name: Restore finalized status and qualification evidence
@@ -759,7 +765,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh prepared
+          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
           test ! -e pages-site
           mv retained-prepared/pages-site pages-site
       - name: Restore exact checkpoint and final status overlay

@@ -1,10 +1,12 @@
 import hashlib
+import os
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
-from restore_authenticated_qualification_artifact import restore
+from restore_authenticated_qualification_artifact import download_restore, restore
 
 
 class RestoreAuthenticatedArtifactTest(unittest.TestCase):
@@ -40,6 +42,28 @@ class RestoreAuthenticatedArtifactTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsafe"):
                     restore(self.archive, self.destination, digest, size, ["candidate-site"])
                 self.assertFalse(self.destination.exists())
+
+    def test_download_restores_only_pinned_bytes_and_never_overwrites(self):
+        digest, size = self.archive_with("candidate-site/data.json")
+        spec = (123, digest, size, "restored", ["candidate-site"])
+        calls = []
+
+        def download(command, *, stdout, check):
+            self.assertTrue(check)
+            self.assertEqual(command, ["gh", "api", "repos/joerfreeman02/transport-planner-toolkit/actions/artifacts/123/zip"])
+            calls.append(123)
+            stdout.write(self.archive.read_bytes())
+
+        with patch.dict("restore_authenticated_qualification_artifact.ARTIFACTS", {"fixture": spec}), \
+                patch.dict(os.environ, {"GH_TOKEN": "fixture"}), \
+                patch("restore_authenticated_qualification_artifact.subprocess.run", side_effect=download):
+            download_restore("fixture", self.root, destination_root=self.root)
+            self.assertEqual(calls, [123])
+            self.assertEqual((self.destination / "candidate-site/data.json").read_bytes(), b"verified payload")
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                download_restore("fixture", self.root, destination_root=self.root)
+            self.assertEqual(calls, [123])
+        self.assertFalse(list(self.root.glob("atlas-retained-*")))
 
 
 if __name__ == "__main__":

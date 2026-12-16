@@ -5,7 +5,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from refresh_bus_data import BODS_DOWNLOAD_ROOT, BODS_REGIONS, NAPTAN_XML_URL, NPTG_XML_URL, RefreshError, TNDS_REGIONS, acquire_bods, acquire_prepared_data_v2_sources, acquire_tnds, baseline_metrics, select_tnds_region_archives, source_outcome, source_snapshot_status, tnds_region_from_filename, validate_candidate
+from refresh_bus_data import BODS_DOWNLOAD_ROOT, BODS_REGIONS, NAPTAN_XML_URL, NPTG_XML_URL, RefreshError, TNDS_REGIONS, acquire_bods, acquire_prepared_data_v2_sources, acquire_tnds, baseline_metrics, load_release_metadata, select_tnds_region_archives, source_outcome, source_snapshot_status, tnds_region_from_filename, validate_candidate
 
 
 class IncompleteFtp:
@@ -78,6 +78,27 @@ class RefreshTests(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_release_metadata_accepts_beta_candidate_and_rejects_mismatched_build(self):
+        site = self.root / 'release-metadata'
+        metadata_path = site / 'atlas/config/atlas-release.json'
+        metadata_path.parent.mkdir(parents=True)
+        metadata_path.write_text(json.dumps({
+            'version': '2.0.0-beta.2',
+            'build': 'ATLAS-2.0.0-beta.2-20261211',
+        }), encoding='utf-8')
+
+        self.assertEqual(load_release_metadata(site), {
+            'version': '2.0.0-beta.2',
+            'build': 'ATLAS-2.0.0-beta.2-20261211',
+        })
+
+        metadata_path.write_text(json.dumps({
+            'version': '2.0.0-beta.2',
+            'build': 'ATLAS-2.0.0-alpha.7-20261211',
+        }), encoding='utf-8')
+        with self.assertRaisesRegex(RefreshError, 'invalid version/build identity'):
+            load_release_metadata(site)
 
     def test_missing_credentials_fails_without_network_or_prompt(self):
         with self.assertRaisesRegex(RefreshError, 'TNDS_USERNAME'):

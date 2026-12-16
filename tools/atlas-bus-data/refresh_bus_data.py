@@ -19,7 +19,7 @@ import time
 import urllib.request
 import urllib.error
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from source_snapshot import BODS_REGIONS, load_and_verify as load_and_verify_source_snapshot, materialise_for_preparation, snapshot_from_staging
@@ -59,7 +59,7 @@ def load_release_metadata(site: Path) -> dict[str, str]:
         build = str(metadata["build"])
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise RefreshError(f"ATLAS release metadata is missing or invalid: {metadata_path}") from error
-    if not re.fullmatch(r"\d+\.\d+\.\d+-alpha\.\d+", version) or not re.fullmatch(rf"ATLAS-{re.escape(version)}-\d{{8}}", build):
+    if not re.fullmatch(r"\d+\.\d+\.\d+-(?:alpha|beta)\.\d+", version) or not re.fullmatch(rf"ATLAS-{re.escape(version)}-\d{{8}}", build):
         raise RefreshError(f"ATLAS release metadata has invalid version/build identity: {metadata_path}")
     return {"version": version, "build": build}
 
@@ -80,6 +80,28 @@ def frozen_snapshot_date(snapshot_manifest: dict) -> str:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise RefreshError("Verified source snapshot manifest has missing or invalid createdAt acquisition timestamp")
     return parsed.date().isoformat()
+
+
+def source_acquisition_window(manifest: dict, label: str, *, now: datetime | None = None) -> dict:
+    """Check the original per-source acquisition times, never the reprocessing time."""
+    now = now or datetime.now(timezone.utc)
+    entries = manifest.get("sources")
+    if not isinstance(entries, list) or not entries:
+        raise RefreshError(f"{label} source acquisition timestamps are missing")
+    times = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise RefreshError(f"{label} source acquisition record is malformed")
+        try:
+            value = entry["acquiredAt"]
+            acquired = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if acquired.tzinfo is None or acquired > now or acquired < now - timedelta(days=8):
+                raise ValueError("outside freshness window")
+        except (KeyError, TypeError, AttributeError, ValueError) as error:
+            raise RefreshError(f"{label} source {entry.get('path', 'unknown')} has no eligible original acquisition timestamp") from error
+        times.append(acquired.astimezone(timezone.utc))
+    return {"sourceCount": len(times), "earliestAcquiredAt": min(times).isoformat().replace("+00:00", "Z"),
+            "latestAcquiredAt": max(times).isoformat().replace("+00:00", "Z")}
 
 
 def sha256(path: Path) -> str:
@@ -793,19 +815,31 @@ def run(args: argparse.Namespace) -> dict:
         raise RefreshError("prepared schema must be v1 or v2")
     if review_only and (prepared_schema != "v2" or bus_only):
         raise RefreshError("Review-only complete candidates require prepared schema v2")
+    snapshot_root = Path(args.source_snapshot).resolve() if getattr(args, "source_snapshot", None) else None
+    tnds_snapshot_root = Path(getattr(args, "tnds_source_snapshot", None)).resolve() if getattr(args, "tnds_source_snapshot", None) else None
+    if getattr(args, "acquisition_disabled", False) and (not snapshot_root or (not bus_only and not tnds_snapshot_root)):
+        raise RefreshError("--acquisition-disabled requires --source-snapshot and, for a complete candidate, --tnds-source-snapshot")
+    # Validate identity before any source acquisition, extraction or staging.
+    release = load_release_metadata(site)
     staging = site.parent / f"atlas-bus-refresh-staging-{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
+    if staging.exists():
+        raise RefreshError(f"Refresh staging already exists; preserve it before retrying: {staging}")
     staging.mkdir(parents=True)
     try:
-        snapshot_root = Path(args.source_snapshot).resolve() if getattr(args, "source_snapshot", None) else None
-        tnds_snapshot_root = Path(getattr(args, "tnds_source_snapshot", None)).resolve() if getattr(args, "tnds_source_snapshot", None) else None
-        if getattr(args, "acquisition_disabled", False) and (not snapshot_root or (not bus_only and not tnds_snapshot_root)):
-            raise RefreshError("--acquisition-disabled requires --source-snapshot and, for a complete candidate, --tnds-source-snapshot")
+        acquisition_windows = {}
+        if getattr(args, "require_fresh_sources", False) and not (snapshot_root and tnds_snapshot_root):
+            raise RefreshError("Fresh-source qualification requires both explicit retained source snapshots")
         snapshot_manifest = None
         if snapshot_root:
             if prepared_schema != "v2":
                 raise RefreshError("--source-snapshot requires prepared schema v2")
             verified_source_manifest = load_and_verify_source_snapshot(snapshot_root, expected_source_count=11)
+            if getattr(args, "require_fresh_sources", False):
+                verified_tnds = load_and_verify_tnds_snapshot(tnds_snapshot_root)
+                acquisition_windows = {
+                    "bus": source_acquisition_window(verified_source_manifest, "Bus"),
+                    "tnds": source_acquisition_window(verified_tnds, "TNDS"),
+                }
             source_bytes = sum(int(item.get("bytes", 0)) for item in verified_source_manifest.get("sources", []))
             primary_required = source_bytes * 2 + 1024**3
             if shutil.disk_usage(staging).free < primary_required:
@@ -932,12 +966,19 @@ def run(args: argparse.Namespace) -> dict:
             if nptg_note: sources["nptg"]["note"] = nptg_note
         if snapshot_manifest:
             sources["sourceSnapshot"] = source_snapshot_status(snapshot_manifest)
+            if acquisition_windows:
+                sources["sourceSnapshot"]["acquisitionWindow"] = acquisition_windows["bus"]
+                sources["sourceSnapshot"]["reused"] = True
+                sources["sourceSnapshot"]["reuseMode"] = "VERIFIED_RETAINED"
+                sources["sourceSnapshot"]["currentSourceFreshnessClaimed"] = False
+                sources["tnds"]["sourceSnapshot"]["acquisitionWindow"] = acquisition_windows["tnds"]
+                sources["tnds"]["sourceSnapshot"]["acquisitionMode"] = "VERIFIED_RETAINED"
+                sources["tnds"]["sourceSnapshot"]["currentSourceFreshnessClaimed"] = False
         notes = [("naptan", naptan_note), ("bods", bods_note)]
         if not bus_only:
             notes.append(("tnds", tnds_note))
         for source, note in notes:
             if note: sources[source]["note"] = note
-        release = load_release_metadata(site)
         status = {"schema": "atlas-bus-refresh-status-v1", "status": "sanity_checked" if bus_only else "validated", "candidateGeneratedAt": started, "version": release["version"], "build": release["build"], "repositoryCommit": os.environ.get("GITHUB_SHA"), "workflowRun": os.environ.get("GITHUB_RUN_ID"), "sources": sources, "preparedCounts": counts, "validation": "diagnostic_only" if bus_only else "passed", "diagnosticOnly": bus_only or review_only, "productionEligible": not bus_only and not review_only, "reviewOnly": review_only, "plannerEligible": False if (bus_only or review_only) else None, "publicationEligible": not (bus_only or review_only), "coverageLedger": coverage_result, "sanityThresholds": {"collapseMinimum": 0.5, "description": "Existing meaningful baselines must retain at least 50% of stop/service counts; BODS region count may not decrease."}}
         status_path = site / "atlas" / "data" / "status" / "manifest.json"
         status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -964,6 +1005,7 @@ def main() -> None:
     parser.add_argument("--source-snapshot-output", help="Write the freshly acquired v2 Bus sources as a reusable snapshot")
     parser.add_argument("--tnds-source-snapshot", help="Verified raw TNDS quarantine snapshot for offline review-candidate preparation")
     parser.add_argument("--acquisition-disabled", action="store_true", help="Fail closed unless an explicit verified source snapshot is supplied")
+    parser.add_argument("--require-fresh-sources", action="store_true", help="Require original per-source acquisition timestamps within the production freshness window")
     parser.add_argument("--review-only", action="store_true", help="Mark the resulting full candidate ineligible for planner, publication, and production use")
     args = parser.parse_args()
     try:

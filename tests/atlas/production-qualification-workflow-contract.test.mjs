@@ -30,28 +30,30 @@ assert.doesNotMatch(workflow, /pages:\s*write|id-token:\s*write|contents:\s*writ
 assert.doesNotMatch(workflow, /ATLAS_REFERENCE_DATA_TOKEN|ATLAS_BUS_DATA_REPOSITORY|ATLAS_TNDS_BANKS_JSON|deploy-pages|publish-bank\.mjs|publish-snapshot\.mjs|git push/i);
 assert.match(workflow, /persist-credentials: false/);
 assert.match(workflow, /resume_source_run_id:/);
-assert.match(workflow, /name: Acquire or resume verified primary raw source checkpoint\s+id: primary-acquire\s+if: inputs\.resume_source_run_id == '' \|\| steps\.resume-checkpoints\.outcome == 'success'/,
-  'a verified resumed primary checkpoint can re-enter durable source-resume logic');
-assert.match(workflow, /name: Acquire or resume verified quarantined TNDS raw checkpoint\s+id: tnds-acquire\s+if: inputs\.resume_source_run_id == '' \|\| steps\.resume-checkpoints\.outcome == 'success'/,
-  'a verified resumed TNDS checkpoint can re-enter durable regional source-resume logic');
-assert.match(workflow, /name: Preserve primary source checkpoint before preparation\s+if: always\(\) && \(steps\.primary-acquire\.outcome != 'skipped' \|\| steps\.resume-checkpoints\.outputs\.primary == 'true'\)/,
-  'primary checkpoint is retained before preparation whether acquired or restored');
-assert.match(workflow, /name: Preserve raw TNDS checkpoint before extraction or preparation\s+if: always\(\) && \(steps\.tnds-acquire\.outcome != 'skipped' \|\| steps\.resume-checkpoints\.outputs\.tnds == 'true'\)/,
-  'TNDS checkpoint is retained before preparation whether acquired or restored');
+assert.match(workflowStep('Acquire or resume verified primary raw source checkpoint'), /if: inputs\.resume_source_run_id == ''/,
+  'recovery must never reacquire primary sources');
+assert.match(workflowStep('Acquire or resume verified quarantined TNDS raw checkpoint'), /if: inputs\.resume_source_run_id == ''/,
+  'recovery must never reacquire TNDS sources');
+assert.match(workflowStep('Run metadata-only TNDS authentication and archive gate'), /if: inputs\.resume_source_run_id == ''/);
+assert.match(workflow, /if not valid\(primary\) or not valid\(tnds\):/);
+assert.match(workflowStep('Preserve primary source checkpoint before preparation'), /if: always\(\) && steps\.primary-acquire\.outcome != 'skipped'/);
+assert.match(workflowStep('Preserve raw TNDS checkpoint before extraction or preparation'), /if: always\(\) && steps\.tnds-acquire\.outcome != 'skipped'/);
 assert.match(workflowStep('Preserve primary source checkpoint before preparation'), /include-hidden-files: true/,
   'primary source checkpoint upload retains hidden per-source partial downloads for safe resume');
 assert.match(workflowStep('Preserve raw TNDS checkpoint before extraction or preparation'), /include-hidden-files: true/,
   'TNDS source checkpoint upload retains hidden per-region partial downloads for safe resume');
-assert.match(workflow, /rm -rf pages-site\s+mkdir -p pages-site qualification-evidence/,
+assert.match(workflow, /test ! -e pages-site\s+mkdir -p pages-site qualification-evidence/,
   'workspace reset preserves logs written by preliminary tests');
 assert.doesNotMatch(workflow, /rm -rf pages-site qualification-evidence/);
+assert.match(workflow, /rsync -a --exclude='\.git'[\s\S]*install -D -m 0644 application-under-test\/atlas\/config\/atlas-release\.json pages-site\/atlas\/config\/atlas-release\.json\s+cmp application-under-test\/atlas\/config\/atlas-release\.json pages-site\/atlas\/config\/atlas-release\.json[\s\S]*name: Verify all five-root bank identities/,
+  'the isolated data candidate uses the release identity from the exact application-under-test checkout');
 assert.match(workflow, /source_snapshot\.py --acquire --output source-snapshot/);
 assert.match(workflow, /tnds_trust_diagnostic\.py --acquire-only/);
 assert.match(workflow, /Preserve primary source checkpoint before preparation[\s\S]*retention-days: 1/);
 assert.match(workflow, /Preserve raw TNDS checkpoint before extraction or preparation[\s\S]*retention-days: 1/);
 assert.match(workflow, /source_snapshot\.py --verify source-snapshot --expected-source-count 11/);
 assert.match(workflow, /Bind both raw snapshots to exact repository and candidate provenance/);
-assert.match(workflow, /refresh_bus_data\.py[\s\S]*--prepared-schema v2 --acquisition-disabled[\s\S]*--source-snapshot source-snapshot[\s\S]*--tnds-source-snapshot/);
+assert.match(workflow, /refresh_bus_data\.py[\s\S]*--prepared-schema v2 --acquisition-disabled --require-fresh-sources[\s\S]*--source-snapshot source-snapshot[\s\S]*--tnds-source-snapshot/);
 assert.doesNotMatch(workflow, /refresh_bus_data\.py .*TNDS_USERNAME|refresh_bus_data\.py .*--prepared-schema v2$/m,
   'preparation consumes retained verified source snapshots instead of mixing acquisition and preparation');
 assert.match(workflow, /python -m unittest test_finalize_candidate_eligibility test_verify_github_candidate_evidence test_create_qualification_checkpoint/);
@@ -65,10 +67,18 @@ assert.match(workflow, /git worktree add --detach application-under-test "\$SPRI
   'the exact application candidate uses shared full-history objects and refs without a second checkout');
 assert.match(workflow, /cmp package\.json application-under-test\/package\.json[\s\S]*cmp pnpm-lock\.yaml application-under-test\/pnpm-lock\.yaml/,
   'the shared dependency tree is used only after pinned dependency manifests match');
-assert.equal((workflow.match(/^\s*uses: actions\/checkout@v4/gm) ?? []).length, 1,
-  'one full-history checkout supplies main and application worktrees');
-assert.equal((workflow.match(/^\s*run: pnpm install --frozen-lockfile/gm) ?? []).length, 1,
-  'locked dependencies are installed once');
+assert.equal((workflow.match(/^\s*uses: actions\/checkout@v4/gm) ?? []).length, 3,
+  'each isolated runner checks out the exact qualification commit');
+assert.equal((workflow.match(/^\s*pnpm install --frozen-lockfile/gm) ?? []).length, 2,
+  'isolated lifecycle and recovery runners install their own locked dependencies');
+assert.match(workflow, /lifecycle-qualification:[\s\S]*needs: production-qualification[\s\S]*checkpoint-qualification:[\s\S]*needs: lifecycle-qualification/,
+  'national preparation, lifecycle and checkpoint restoration use separate ordered runners');
+assert.match(workflowStep('Check out exact application and independent rollback artifact'), /git worktree add --detach application-rollback-under-test "\$SPRINT18_ROLLBACK_COMMIT_SHA"/);
+assert.match(workflowStep('Rehearse independent application and national data activation and rollback'), /sprint18-national-lifecycle\.mjs/);
+assert.match(workflowStep('Require disk headroom for isolated lifecycle copies'), /required_bytes=\$\(\(2 \* candidate_bytes/);
+assert.match(workflowStep('Require disk headroom for checkpoint recovery'), /required_bytes=\$\(\(2 \* candidate_bytes/);
+assert.match(workflowStep('Retain checkpoint and lifecycle evidence for independent restore job'), /atlas-checkpoint-input/);
+assert.match(workflowStep('Restore exact checkpoint and final status overlay'), /atlas-checkpoint-input/);
 assert.match(workflow, /name: Run the exact Sprint 18 application national preparation Python suite[\s\S]*mkdir -p \.\.\/qualification-evidence[\s\S]*tee \.\.\/qualification-evidence\/sprint18-python-national-suite\.log/,
   'the application suite creates its evidence directory before tee writes the complete test log');
 assert.match(workflow, /name: Check out exact main candidate without persisted credentials[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*fetch-depth: 0[\s\S]*persist-credentials: false/,
@@ -102,7 +112,7 @@ assert.match(workflow, /--application-commit-sha/);
 assert.match(workflow, /restore_qualification_checkpoint\.py/);
 assert.match(workflow, /sprint18-restored-checkpoint-audit\.json/);
 const finalizerBlock = workflow.match(/name: Finalize candidate technical eligibility[\s\S]*?\n\s+      - name:/)?.[0] ?? '';
-assert.match(finalizerBlock, /python tools\/atlas-bus-data\/finalize_candidate_eligibility\.py \\\n\s+--site-root pages-site \\\n\s+--validation-report qualification-evidence\/candidate-validation\.json \\\n\s+--run-evidence qualification-evidence\/github-run-evidence\.json \\\n\s+--measurement qualification-evidence\/capacity-primary-bank\.json \\\n\s+--alternate-measurement qualification-evidence\/capacity-alternate-bank\.json \\\n\s+--mode production > qualification-evidence\/eligibility-evidence\.json/,
+assert.match(finalizerBlock, /python tools\/atlas-bus-data\/finalize_candidate_eligibility\.py \\\n\s+--site-root pages-site \\\n\s+--validation-report qualification-evidence\/candidate-validation\.json \\\n\s+--run-evidence qualification-evidence\/github-run-evidence\.json \\\n\s+--measurement qualification-evidence\/capacity-primary-bank\.json \\\n\s+--alternate-measurement qualification-evidence\/capacity-alternate-bank\.json \\\n\s+--mode production --require-fresh-sources > qualification-evidence\/eligibility-evidence\.json/,
   'the finalizer receives every required argument in one executable Bash command and writes its evidence');
 assert.match(workflow, /actions\/upload-artifact@v4/);
 assert.ok(workflow.indexOf('verify-qualification-roots.mjs') < workflow.indexOf('refresh_bus_data.py'), 'publication infrastructure must be checked before national acquisition');
@@ -115,7 +125,13 @@ assert.ok(workflow.indexOf('name: Run deterministic ATLAS checks') < workflow.in
 assert.ok(workflow.indexOf('finalize_candidate_eligibility.py') < workflow.indexOf('name: Exercise the final application through the isolated runtime and normal UI'), 'normal runtime qualification uses the exact production eligibility evidence and occurs before checkpoint retention');
 assert.ok(workflow.indexOf('name: Exercise the final application through the isolated runtime and normal UI') < workflow.indexOf('create_qualification_checkpoint.py'), 'the normal-UI gate is mandatory before checkpoint creation');
 assert.ok(workflow.indexOf('name: Re-run the normal UI from the restored qualification checkpoint') < workflow.indexOf('name: Require safe runner disk headroom before retaining evidence'), 'the restored checkpoint UI gate precedes final evidence retention');
-assert.ok(workflow.indexOf('create_qualification_checkpoint.py') < workflow.indexOf('name: Retain candidate, checkpoint and qualification evidence'), 'the final candidate and checkpoint evidence are retained together after early raw-source checkpoints');
+assert.ok(workflow.indexOf('create_qualification_checkpoint.py') < workflow.indexOf('name: Retain candidate status overlay, checkpoint and qualification evidence'), 'the final candidate and checkpoint evidence are retained together after early raw-source checkpoints');
+assert.ok(workflow.indexOf('validate_candidate.py') < workflow.indexOf('name: Retain prepared national candidate before downstream qualification'));
+assert.ok(workflow.indexOf('name: Retain prepared national candidate before downstream qualification') < workflow.indexOf('name: Run deterministic ATLAS checks'));
+assert.match(workflowStep('Prepare isolated candidate workspace'), /load_release_metadata/);
+assert.match(workflowStep('Finalize candidate technical eligibility'), /--require-fresh-sources/);
+assert.doesNotMatch(workflowStep('Retain candidate status overlay, checkpoint and qualification evidence'), /pages-site\/atlas\/data\s*$/m,
+  'the final evidence upload must not duplicate the national payload');
 
 const branch = 'codex/atlas-s18-safe-main-qualification';
 const workflowDirectory = path.join(root, '.github/workflows');

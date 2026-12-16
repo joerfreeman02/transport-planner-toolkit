@@ -26,7 +26,8 @@ def gtfs_bytes():
 def tnds_bytes(region):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr(f"{region}.xml", "<Service />")
+        member = zipfile.ZipInfo(f"{region}.xml", date_time=(2020, 1, 1, 0, 0, 0))
+        archive.writestr(member, "<Service />")
     return output.getvalue()
 
 

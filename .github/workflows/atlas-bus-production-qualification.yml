@@ -171,9 +171,15 @@ jobs:
       - name: Prepare isolated candidate workspace
         run: |
           # Keep the pre-acquisition test logs already written to this directory.
-          rm -rf pages-site
+          test ! -e pages-site
           mkdir -p pages-site qualification-evidence
-          rsync -a --exclude='.git' --exclude='pages-site' --exclude='atlas/data/**' ./ pages-site/
+          rsync -a --exclude='.git' --exclude='pages-site' --exclude='application-under-test' --exclude='application-rollback-under-test' --exclude='qualification-evidence' --exclude='atlas/data/**' ./ pages-site/
+          # Bind the isolated data candidate to the exact loader/application
+          # under test. The deployed historical application identity is not
+          # changed; this workspace is qualification-only and cannot publish.
+          install -D -m 0644 application-under-test/atlas/config/atlas-release.json pages-site/atlas/config/atlas-release.json
+          cmp application-under-test/atlas/config/atlas-release.json pages-site/atlas/config/atlas-release.json
+          PYTHONPATH=tools/atlas-bus-data python -c "from pathlib import Path; from refresh_bus_data import load_release_metadata; print(load_release_metadata(Path('pages-site')))"
 
       - name: Verify all five-root bank identities and public health markers
         run: node tools/atlas-data-publication/verify-qualification-roots.mjs --banks-file tools/atlas-data-publication/qualification-five-root-banks.json > qualification-evidence/root-health.json
@@ -212,8 +218,8 @@ jobs:
           primary=found.get(f'atlas-reference-source-snapshot-{run_id}')
           tnds=found.get(f'atlas-tnds-quarantined-{run_id}')
           valid=lambda item: bool(item and item.get('expired') is False and int(item.get('size_in_bytes') or 0)>0)
-          if not valid(primary) and not valid(tnds):
-              raise SystemExit('Resume carrier has no unexpired, non-empty raw source checkpoint artifact.')
+          if not valid(primary) or not valid(tnds):
+              raise SystemExit('Resume requires both complete, unexpired raw source artifacts; no acquisition is permitted on resume.')
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write(f"primary={'true' if valid(primary) else 'false'}\n")
               output.write(f"tnds={'true' if valid(tnds) else 'false'}\n")
@@ -242,11 +248,11 @@ jobs:
 
       - name: Acquire or resume verified primary raw source checkpoint
         id: primary-acquire
-        if: inputs.resume_source_run_id == '' || steps.resume-checkpoints.outcome == 'success'
+        if: inputs.resume_source_run_id == ''
         run: python tools/atlas-bus-data/source_snapshot.py --acquire --output source-snapshot
 
       - name: Preserve primary source checkpoint before preparation
-        if: always() && (steps.primary-acquire.outcome != 'skipped' || steps.resume-checkpoints.outputs.primary == 'true')
+        if: always() && steps.primary-acquire.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: atlas-reference-source-snapshot-${{ github.run_id }}
@@ -260,6 +266,7 @@ jobs:
         run: python tools/atlas-bus-data/source_snapshot.py --verify source-snapshot --expected-source-count 11 > qualification-evidence/primary-source-checkpoint.json
 
       - name: Run metadata-only TNDS authentication and archive gate
+        if: inputs.resume_source_run_id == ''
         env:
           TNDS_USERNAME: ${{ secrets.TNDS_USERNAME }}
           TNDS_PASSWORD: ${{ secrets.TNDS_PASSWORD }}
@@ -270,7 +277,7 @@ jobs:
 
       - name: Acquire or resume verified quarantined TNDS raw checkpoint
         id: tnds-acquire
-        if: inputs.resume_source_run_id == '' || steps.resume-checkpoints.outcome == 'success'
+        if: inputs.resume_source_run_id == ''
         env:
           TNDS_USERNAME: ${{ secrets.TNDS_USERNAME }}
           TNDS_PASSWORD: ${{ secrets.TNDS_PASSWORD }}
@@ -278,7 +285,7 @@ jobs:
         run: python tools/atlas-bus-data/tnds_trust_diagnostic.py --acquire-only --snapshot "$RUNNER_TEMP/tnds-quarantined-snapshot" --evidence "$RUNNER_TEMP/tnds-evidence"
 
       - name: Preserve raw TNDS checkpoint before extraction or preparation
-        if: always() && (steps.tnds-acquire.outcome != 'skipped' || steps.resume-checkpoints.outputs.tnds == 'true')
+        if: always() && steps.tnds-acquire.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: atlas-tnds-quarantined-${{ github.run_id }}
@@ -346,7 +353,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
         run: >-
           python tools/atlas-bus-data/refresh_bus_data.py
-          --site-root pages-site --previous-root last-known-good --prepared-schema v2 --acquisition-disabled
+          --site-root pages-site --previous-root last-known-good --prepared-schema v2 --acquisition-disabled --require-fresh-sources
           --source-snapshot source-snapshot
           --tnds-source-snapshot "$RUNNER_TEMP/tnds-quarantined-snapshot"
 
@@ -365,6 +372,21 @@ jobs:
 
       - name: Validate complete prepared candidate and record exact identity
         run: python tools/atlas-bus-data/validate_candidate.py --site-root pages-site --report qualification-evidence/candidate-validation.json
+
+      # Keep a recoverable copy before any downstream browser or release gate.
+      # The final artifact below contains evidence and the final status overlay,
+      # avoiding a second upload of the national payload.
+      - name: Retain prepared national candidate before downstream qualification
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-prepared-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pages-site/atlas/data
+            pages-site/atlas/config/atlas-release.json
+            qualification-evidence/candidate-validation.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Run deterministic ATLAS checks
         shell: bash
@@ -427,7 +449,87 @@ jobs:
             --run-evidence qualification-evidence/github-run-evidence.json \
             --measurement qualification-evidence/capacity-primary-bank.json \
             --alternate-measurement qualification-evidence/capacity-alternate-bank.json \
-            --mode production > qualification-evidence/eligibility-evidence.json
+            --mode production --require-fresh-sources > qualification-evidence/eligibility-evidence.json
+
+      - name: Retain finalized qualification inputs for isolated lifecycle job
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-qualification-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pages-site/atlas/data/status/manifest.json
+            qualification-evidence
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Retain preparation failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-preparation-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: qualification-evidence
+          if-no-files-found: warn
+          retention-days: 1
+
+  lifecycle-qualification:
+    name: Isolated national lifecycle qualification
+    needs: production-qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+      SPRINT18_ROLLBACK_COMMIT_SHA: 6a0605da41c83c3d2501fe6c7824e8b74c3636b2
+    steps:
+      - name: Check out exact qualification commit for lifecycle rehearsal
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: pnpm
+      - name: Install locked lifecycle dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Check out exact application and independent rollback artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach application-under-test "$SPRINT18_APPLICATION_COMMIT_SHA"
+          git worktree add --detach application-rollback-under-test "$SPRINT18_ROLLBACK_COMMIT_SHA"
+          [[ $(git -C application-under-test rev-parse HEAD) == "$SPRINT18_APPLICATION_COMMIT_SHA" ]]
+          [[ $(git -C application-rollback-under-test rev-parse HEAD) == "$SPRINT18_ROLLBACK_COMMIT_SHA" ]]
+          cmp pnpm-lock.yaml application-under-test/pnpm-lock.yaml
+          cmp pnpm-lock.yaml application-rollback-under-test/pnpm-lock.yaml
+      - name: Restore the prepared national candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-prepared-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore finalized status and qualification evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-qualification-input-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Require disk headroom for isolated lifecycle copies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/atlas-runtime-product-candidate"
+          candidate_bytes=$(du -sb pages-site/atlas/data | awk '{print $1}')
+          free_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          required_bytes=$((2 * candidate_bytes + 1024 * 1024 * 1024))
+          printf 'Lifecycle free bytes: %s; required: %s\n' "$free_bytes" "$required_bytes"
+          (( free_bytes >= required_bytes ))
 
       - name: Exercise the final application through the isolated runtime and normal UI
         shell: bash
@@ -447,6 +549,15 @@ jobs:
             2>&1 | tee qualification-evidence/sprint18-app-candidate-runtime-audit.log
           node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync('qualification-evidence/sprint18-app-candidate-runtime-audit.json','utf8')); if(r.schema!=='atlas-s2d1-real-candidate-runtime-audit-v1'||r.readiness?.outcome!=='READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE'||r.readiness.failureCount!==0||r.sourceAcquisition!==false||r.publicationAttempted!==false||r.deploymentAttempted!==false||r.browser?.wordExport?.serviceRows<1||r.browser?.standaloneMap?.page!=='A3 landscape'||!r.runtimeQualification?.isolatedOnly) process.exit(1);"
 
+      - name: Rehearse independent application and national data activation and rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/atlas/sprint18-national-lifecycle.mjs \
+            pages-site "$RUNNER_TEMP/atlas-runtime-product-candidate" application-under-test application-rollback-under-test \
+            qualification-evidence/eligibility-evidence.json qualification-evidence/national-lifecycle.json \
+            2>&1 | tee qualification-evidence/national-lifecycle.log
+
       - name: Create isolated qualification checkpoint
         run: >-
           python tools/atlas-bus-data/create_qualification_checkpoint.py
@@ -461,6 +572,109 @@ jobs:
           --application-runtime-audit qualification-evidence/sprint18-app-candidate-runtime-audit.json
           --application-suite-log qualification-evidence/sprint18-application-suite.log
           --output qualification-evidence/production-qualification-checkpoint.json
+
+      - name: Retain checkpoint and lifecycle evidence for independent restore job
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-checkpoint-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pages-site/atlas/data/status/manifest.json
+            qualification-evidence
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Retain lifecycle failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-lifecycle-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: qualification-evidence
+          if-no-files-found: warn
+          retention-days: 1
+
+  checkpoint-qualification:
+    name: Independent checkpoint recovery qualification
+    needs: lifecycle-qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+    steps:
+      - name: Check out exact qualification commit for checkpoint recovery
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: pnpm
+      - name: Install locked recovery dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Check out exact application for checkpoint recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach application-under-test "$SPRINT18_APPLICATION_COMMIT_SHA"
+          [[ $(git -C application-under-test rev-parse HEAD) == "$SPRINT18_APPLICATION_COMMIT_SHA" ]]
+          cmp pnpm-lock.yaml application-under-test/pnpm-lock.yaml
+      - name: Restore retained prepared national candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-prepared-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore exact checkpoint and final status overlay
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-checkpoint-input-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Require disk headroom for checkpoint recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e restored-candidate-site
+          test ! -e "$RUNNER_TEMP/atlas-runtime-restored-candidate"
+          candidate_bytes=$(du -sb pages-site/atlas/data | awk '{print $1}')
+          free_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          required_bytes=$((2 * candidate_bytes + 1024 * 1024 * 1024))
+          printf 'Recovery free bytes: %s; required: %s\n' "$free_bytes" "$required_bytes"
+          (( free_bytes >= required_bytes ))
+
+      - name: Bind lifecycle evidence to the exact retained candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const bytes = file => fs.readFileSync(file);
+          const json = file => JSON.parse(bytes(file));
+          const hash = file => createHash('sha256').update(bytes(file)).digest('hex');
+          const evidence = 'qualification-evidence/';
+          const lifecycle = json(evidence + 'national-lifecycle.json');
+          const checkpoint = json(evidence + 'production-qualification-checkpoint.json');
+          assert.equal(lifecycle.schema, 'atlas-national-lifecycle-rehearsal-v1');
+          assert.equal(lifecycle.state, 'passed');
+          assert.equal(lifecycle.isolatedOnly, true);
+          assert.equal(lifecycle.livePublicationAttempted, false);
+          assert.equal(lifecycle.candidateStatusSha256, hash('pages-site/atlas/data/status/manifest.json'));
+          assert.equal(lifecycle.candidateStatusSha256, checkpoint.candidate.statusManifestSha256);
+          assert.equal(lifecycle.productionEligibilityEvidenceSha256, hash(evidence + 'eligibility-evidence.json'));
+          assert.equal(lifecycle.productionEligibilityEvidenceSha256, checkpoint.qualification.eligibilityEvidenceSha256);
+          assert.equal(lifecycle.outcomes.length, 5);
+          assert.equal(lifecycle.outcomes[1].application, process.env.SPRINT18_APPLICATION_COMMIT_SHA);
+          NODE
 
       - name: Restore checkpoint data into isolated Sprint 18 runtime site
         run: >-
@@ -509,13 +723,13 @@ jobs:
             exit 1
           fi
 
-      - name: Retain candidate, checkpoint and qualification evidence
-        if: always() && (hashFiles('pages-site/atlas/data/**') != '' || hashFiles('qualification-evidence/**') != '')
+      - name: Retain candidate status overlay, checkpoint and qualification evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: atlas-production-qualification-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            pages-site/atlas/data
+            pages-site/atlas/data/status/manifest.json
             pages-site/atlas/config/atlas-release.json
             qualification-evidence
           if-no-files-found: warn

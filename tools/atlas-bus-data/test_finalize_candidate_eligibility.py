@@ -26,6 +26,28 @@ def sha(path: Path) -> str:
 
 
 class CandidateEligibilityTests(unittest.TestCase):
+    def test_original_source_acquisition_windows_are_required_when_qualifying(self):
+        for age, succeeds in ((1, True), (9, False)):
+            with self.subTest(age=age), tempfile.TemporaryDirectory() as temporary:
+                site, validation, run_evidence, measurement = self.make_candidate(Path(temporary))
+                status_path = site / "atlas/data/status/manifest.json"
+                status = json.loads(status_path.read_text(encoding="utf-8"))
+                acquired = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=age)).isoformat()
+                status["sources"]["sourceSnapshot"] = {"acquisitionWindow": {
+                    "sourceCount": 11, "earliestAcquiredAt": acquired, "latestAcquiredAt": acquired}}
+                status["sources"]["tnds"]["sourceSnapshot"] = {"acquisitionWindow": {
+                    "sourceCount": 8, "earliestAcquiredAt": acquired, "latestAcquiredAt": acquired}}
+                write_json(status_path, status)
+                report = json.loads(validation.read_text(encoding="utf-8"))
+                report["candidateIdentity"]["statusManifestSha256"] = sha(status_path)
+                write_json(validation, report)
+                if succeeds:
+                    evidence = finalize(site, validation, run_evidence, measurement, require_fresh_sources=True)
+                    self.assertEqual(evidence["sourceAcquisition"]["tnds"]["sourceCount"], 8)
+                else:
+                    with self.assertRaisesRegex(ValueError, "original source acquisition"):
+                        finalize(site, validation, run_evidence, measurement, require_fresh_sources=True)
+
     def make_candidate(self, root: Path, *, diagnostic=False):
         site = root / "site"
         status_path = site / "atlas/data/status/manifest.json"

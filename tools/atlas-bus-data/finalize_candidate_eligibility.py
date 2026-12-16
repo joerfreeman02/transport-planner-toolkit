@@ -50,7 +50,7 @@ def source_record(sources: dict, name: str) -> dict:
     return item
 
 
-def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement: Path, *, alternate_measurement: Path | None = None, mode: str = "production", publication_version: str | None = None, application_commit_sha: str | None = None) -> dict:
+def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement: Path, *, alternate_measurement: Path | None = None, mode: str = "production", publication_version: str | None = None, application_commit_sha: str | None = None, require_fresh_sources: bool = False) -> dict:
     data = site / "atlas/data"
     status_path = data / "status/manifest.json"
     bus_path = data / "bus/manifest.json"
@@ -158,6 +158,18 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
     sources = status.get("sources") or {}
     for name in ("naptan", "bods", "tnds", "nptg"):
         source_record(sources, name)
+    acquisition_windows = {}
+    if require_fresh_sources:
+        for label, snapshot in (("bus", sources.get("sourceSnapshot")), ("tnds", sources["tnds"].get("sourceSnapshot"))):
+            window = (snapshot or {}).get("acquisitionWindow") or {}
+            expected_count = 11 if label == "bus" else 8
+            if window.get("sourceCount") != expected_count:
+                raise ValueError(f"{label} original source acquisition coverage is incomplete.")
+            first = valid_timestamp(window.get("earliestAcquiredAt"), f"{label} earliest source acquisition")
+            last = valid_timestamp(window.get("latestAcquiredAt"), f"{label} latest source acquisition")
+            if first > last or first < freshness_cutoff or last > dt.datetime.now(dt.timezone.utc):
+                raise ValueError(f"{label} original source acquisition is future-dated or outside the eight-day freshness window.")
+            acquisition_windows[label] = window
     expected_bods = BODS_REGIONS
     bods_rows = bus.get("sources", {}).get("bods", {}).get("regions", [])
     actual_bods = {str(row.get("region")) for row in bods_rows if isinstance(row, dict)}
@@ -301,6 +313,7 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             "publicationCompositionAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
             "meaning": "Publication composition time is distinct from retained source preparation timestamps.",
         },
+        **({"sourceAcquisition": acquisition_windows} if require_fresh_sources else {}),
         "checks": {
             "sourceAndStructuralValidation": {"state": "passed", "reportSha256": digest(validation), "candidateIdentity": candidate_identity},
             "deterministicAtlasSuite": {"state": "passed", "evidenceSha256": digest(run_evidence_path), "testLogSha256": run_evidence["testLogSha256"]},
@@ -339,9 +352,11 @@ def main() -> None:
     parser.add_argument("--mode", choices=("production", "isolated-test"), default="production")
     parser.add_argument("--publication-version", type=str)
     parser.add_argument("--application-commit-sha", type=str)
+    parser.add_argument("--require-fresh-sources", action="store_true")
     args = parser.parse_args()
     print(json.dumps(finalize(args.site_root, args.validation_report, args.run_evidence, args.measurement, alternate_measurement=args.alternate_measurement, mode=args.mode,
-                              publication_version=args.publication_version, application_commit_sha=args.application_commit_sha), indent=2))
+                              publication_version=args.publication_version, application_commit_sha=args.application_commit_sha,
+                              require_fresh_sources=args.require_fresh_sources), indent=2))
 
 
 if __name__ == "__main__":

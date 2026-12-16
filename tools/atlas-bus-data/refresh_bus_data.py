@@ -817,6 +817,9 @@ def run(args: argparse.Namespace) -> dict:
         raise RefreshError("Review-only complete candidates require prepared schema v2")
     snapshot_root = Path(args.source_snapshot).resolve() if getattr(args, "source_snapshot", None) else None
     tnds_snapshot_root = Path(getattr(args, "tnds_source_snapshot", None)).resolve() if getattr(args, "tnds_source_snapshot", None) else None
+    snapshot_week = bool(getattr(args, "snapshot_week", False))
+    if snapshot_week and not (snapshot_root and getattr(args, "acquisition_disabled", False) and prepared_schema == "v2" and not bus_only):
+        raise RefreshError("--snapshot-week requires a complete offline v2 candidate from verified source snapshots")
     if getattr(args, "acquisition_disabled", False) and (not snapshot_root or (not bus_only and not tnds_snapshot_root)):
         raise RefreshError("--acquisition-disabled requires --source-snapshot and, for a complete candidate, --tnds-source-snapshot")
     # Validate identity before any source acquisition, extraction or staging.
@@ -908,6 +911,8 @@ def run(args: argparse.Namespace) -> dict:
         site_bus.parent.mkdir(parents=True, exist_ok=True)
         snapshot_date = frozen_snapshot_date(snapshot_manifest) if snapshot_root else datetime.now(timezone.utc).date().isoformat()
         build_command = [sys.executable, str(Path(__file__).with_name("build_static_index.py")), "--gtfs-dir", str(gtfs), "--output", str(site_bus), "--snapshot-date", snapshot_date, "--generated-at", started]
+        if snapshot_week:
+            build_command.append("--snapshot-week")
         if prepared_schema == "v2":
             build_command.extend(["--schema", "atlas-prepared-bus-data-v2", "--naptan-xml", str(naptan), "--nptg-xml", str(nptg)])
         else:
@@ -1006,6 +1011,7 @@ def main() -> None:
     parser.add_argument("--tnds-source-snapshot", help="Verified raw TNDS quarantine snapshot for offline review-candidate preparation")
     parser.add_argument("--acquisition-disabled", action="store_true", help="Fail closed unless an explicit verified source snapshot is supplied")
     parser.add_argument("--require-fresh-sources", action="store_true", help="Require original per-source acquisition timestamps within the production freshness window")
+    parser.add_argument("--snapshot-week", action="store_true", help="Use the source snapshot week for a complete offline qualification candidate")
     parser.add_argument("--review-only", action="store_true", help="Mark the resulting full candidate ineligible for planner, publication, and production use")
     args = parser.parse_args()
     try:

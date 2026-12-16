@@ -139,7 +139,26 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
         item = evidence_root / filename
         if not item.is_file() or item.stat().st_size == 0:
             raise ValueError(f"Required retained qualification evidence is missing: {filename}.")
-    return {
+    execution_path = evidence_root / "qualification-execution.json"
+    execution = None
+    if execution_path.exists():
+        execution = read_json(execution_path)
+        if (execution.get("schema") != "atlas-resumed-qualification-execution-v1"
+                or execution.get("state") != "passed"
+                or execution.get("repository") != "joerfreeman02/transport-planner-toolkit"
+                or execution.get("producerRunId") != run_id
+                or execution.get("producerCommitSha") != commit_sha
+                or execution.get("applicationCommitSha") != application_commit_sha
+                or execution.get("ref") != ref or execution.get("runAttempt") != "1"
+                or not str(execution.get("runId", "")).isdigit()
+                or execution["runId"] == run_id or not COMMIT.fullmatch(str(execution.get("commitSha", "")))
+                or execution.get("candidateValidationSha256") != sha256(evidence_root / "candidate-validation.json")
+                or execution.get("applicationSuiteSha256") != sha256(application_suite_log)
+                or execution.get("applicationAuditSha256") != sha256(evidence_root / "sprint18-app-candidate-adapter-runtime-audit.json")
+                or execution.get("currentGithubEvidenceSha256") != sha256(evidence_root / "current-github-run-evidence.json")
+                or execution.get("currentDeterministicLogSha256") != sha256(evidence_root / "current-deterministic-atlas-suite.log")):
+            raise ValueError("Resumed qualification execution is not bound to the retained candidate and exact test evidence.")
+    result = {
         "schema": "atlas-main-production-qualification-checkpoint-v1",
         "state": "technically-qualified",
         "publicationAuthority": "not-authorized",
@@ -170,6 +189,10 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
                           "banks": sorted(bank_ids), "allocationMode": "service-shard-balanced-v1"},
         "limitations": ["Technical candidate eligibility does not authorize publication, pointer activation, application deployment, or schedule changes."],
     }
+    if execution is not None:
+        result["qualification"]["executionEvidenceSha256"] = sha256(execution_path)
+        result["qualificationExecution"] = {key: execution[key] for key in ("runId", "runAttempt", "commitSha", "jobId")}
+    return result
 
 
 def main() -> None:

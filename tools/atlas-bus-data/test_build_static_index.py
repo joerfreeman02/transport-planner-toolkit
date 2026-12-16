@@ -14,7 +14,7 @@ import tempfile
 import unittest
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 
@@ -76,6 +76,16 @@ def build_pipers_prepared_record() -> dict:
 
 
 class CircularIdentityTests(unittest.TestCase):
+    def test_snapshot_week_preserves_service_before_calendar_exclusions(self):
+        dates = BUILDER.representative_dates(date(2026, 12, 15), snapshot_week=True)
+        self.assertEqual(dates["monday"], date(2026, 12, 14))
+        self.assertEqual(dates["wednesday"], date(2026, 12, 16))
+        calendar = {day: "1" if index < 5 else "0" for index, day in enumerate(BUILDER.DAYS)}
+        calendar.update(start_date="20261212", end_date="20270912")
+        exclusions = {date(2026, 12, 21) + timedelta(days=i): 2 for i in range(7)}
+        self.assertEqual(BUILDER.active_days(calendar, exclusions, dates), list(BUILDER.DAYS[:5]))
+        self.assertEqual(BUILDER.active_days(calendar, exclusions, BUILDER.representative_dates(date(2026, 12, 15))), [])
+
     def test_pipers_bods_prepared_pattern_fixture_is_emitted_by_production_gtfs_builder(self):
         fixture_path = Path(__file__).parents[2] / "tests" / "atlas" / "fixtures" / "pipers-bods-prepared-service.json"
         prepared = json.loads(fixture_path.read_text(encoding="utf-8"))

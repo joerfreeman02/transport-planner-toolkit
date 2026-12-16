@@ -54,6 +54,8 @@ assert.match(workflow, /Preserve raw TNDS checkpoint before extraction or prepar
 assert.match(workflow, /source_snapshot\.py --verify source-snapshot --expected-source-count 11/);
 assert.match(workflow, /Bind both raw snapshots to exact repository and candidate provenance/);
 assert.match(workflow, /refresh_bus_data\.py[\s\S]*--prepared-schema v2 --acquisition-disabled --require-fresh-sources[\s\S]*--source-snapshot source-snapshot[\s\S]*--tnds-source-snapshot/);
+assert.match(workflowStep('Prepare complete production-schema candidate from verified snapshots'), /--snapshot-week/,
+  'retained-source qualification uses the source snapshot week so pre-holiday services are retained');
 assert.doesNotMatch(workflow, /refresh_bus_data\.py .*TNDS_USERNAME|refresh_bus_data\.py .*--prepared-schema v2$/m,
   'preparation consumes retained verified source snapshots instead of mixing acquisition and preparation');
 assert.match(workflow, /python -m unittest test_finalize_candidate_eligibility test_verify_github_candidate_evidence test_create_qualification_checkpoint/);
@@ -67,10 +69,18 @@ assert.match(workflow, /git worktree add --detach application-under-test "\$SPRI
   'the exact application candidate uses shared full-history objects and refs without a second checkout');
 assert.match(workflow, /cmp package\.json application-under-test\/package\.json[\s\S]*cmp pnpm-lock\.yaml application-under-test\/pnpm-lock\.yaml/,
   'the shared dependency tree is used only after pinned dependency manifests match');
-assert.equal((workflow.match(/^\s*uses: actions\/checkout@v4/gm) ?? []).length, 3,
+assert.equal((workflow.match(/^\s*uses: actions\/checkout@v4/gm) ?? []).length, 4,
   'each isolated runner checks out the exact qualification commit');
-assert.equal((workflow.match(/^\s*pnpm install --frozen-lockfile/gm) ?? []).length, 2,
-  'isolated lifecycle and recovery runners install their own locked dependencies');
+assert.equal((workflow.match(/^\s*pnpm install --frozen-lockfile/gm) ?? []).length, 3,
+  'historical, lifecycle and recovery runners install their own locked dependencies');
+assert.match(workflow, /needs: historical-regression[\s\S]*name: Restore protected historical application regression evidence/,
+  'the protected Run 75 suite completes independently before national qualification');
+assert.match(workflowStep('Run final Sprint 18 application and runtime regression suite'),
+  /ATLAS_TEST_BUS_DATA_ROOT=.*retained-run75[\s\S]*ATLAS_TEST_BUS_TNDS_DATA_ROOT=.*retained-run75/,
+  'both historical data roots are explicitly mounted for the protected suite');
+assert.match(workflowStep('Authenticate and restore the reviewed prepared national candidate'),
+  /verify_retained_qualification\.py authenticate[\s\S]*restore_retained_qualification_artifact\.sh prepared/,
+  'resumption authenticates the original producer before restoring the prepared candidate');
 assert.match(workflow, /lifecycle-qualification:[\s\S]*needs: production-qualification[\s\S]*checkpoint-qualification:[\s\S]*needs: lifecycle-qualification/,
   'national preparation, lifecycle and checkpoint restoration use separate ordered runners');
 assert.match(workflowStep('Check out exact application and independent rollback artifact'), /git worktree add --detach application-rollback-under-test "\$SPRINT18_ROLLBACK_COMMIT_SHA"/);
@@ -93,7 +103,7 @@ assert.match(workflow, /validate_candidate\.py .*--report/);
 assert.match(workflow, /name: Run deterministic ATLAS checks/);
 assert.match(workflow, /name: Rehearse publication preparation against the exact Sprint 18 loader[\s\S]*sprint18-preparation-loader-contract\.test\.mjs/,
   'actual publication preparation and the pinned application loader must agree before national acquisition');
-assert.match(workflow, /set -euo pipefail[\s\S]*node tests\/atlas\/run-all\.mjs 2>&1 \| tee qualification-evidence\/deterministic-atlas-suite\.log[\s\S]*grep -Fqx 'ATLAS Alpha\.15 deterministic suite passed\.'/,
+assert.match(workflowStep('Run deterministic ATLAS checks'), /set -euo pipefail[\s\S]*log=qualification-evidence\/deterministic-atlas-suite\.log[\s\S]*log=qualification-evidence\/current-deterministic-atlas-suite\.log[\s\S]*node tests\/atlas\/run-all\.mjs 2>&1 \| tee "\$log"[\s\S]*grep -Fqx 'ATLAS Alpha\.15 deterministic suite passed\.' "\$log"/,
   'deterministic run captures tee output without hiding Node failure and requires the exact completion marker');
 assert.match(workflow, /verify_github_candidate_evidence\.py/);
 assert.match(workflow, /--workflow-path \.github\/workflows\/atlas-bus-production-qualification\.yml/);

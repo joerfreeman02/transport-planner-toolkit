@@ -214,9 +214,11 @@ def british_national_grid_to_wgs84(easting: float, northing: float) -> tuple[flo
     return math.degrees(wgs_latitude), math.degrees(wgs_longitude)
 
 
-def representative_dates(snapshot: date) -> dict[str, date]:
-    days_until_monday = (7 - snapshot.weekday()) % 7
-    monday = snapshot + timedelta(days=days_until_monday)
+def representative_dates(snapshot: date, snapshot_week: bool = False) -> dict[str, date]:
+    # The snapshot week preserves services immediately before a holiday.
+    # Keep the existing default for the production preparation contract.
+    monday = (snapshot - timedelta(days=snapshot.weekday()) if snapshot_week else
+              snapshot + timedelta(days=(7 - snapshot.weekday()) % 7))
     return {day: monday + timedelta(days=index) for index, day in enumerate(DAYS)}
 
 
@@ -678,7 +680,7 @@ def build(args: argparse.Namespace) -> dict:
     gtfs_dir = Path(args.gtfs_dir).resolve()
     output = Path(args.output).resolve()
     snapshot = date.fromisoformat(args.snapshot_date)
-    dates = representative_dates(snapshot)
+    dates = representative_dates(snapshot, getattr(args, "snapshot_week", False))
     gtfs_paths = sorted(path for path in gtfs_dir.glob("*.zip") if path.is_file())
     if not gtfs_paths:
         raise ValueError("No GTFS zip files were found.")
@@ -733,6 +735,8 @@ def build(args: argparse.Namespace) -> dict:
         "stopShards": stop_shards,
         "serviceShards": dict(sorted(service_shards.items())),
     }
+    if getattr(args, "snapshot_week", False):
+        manifest["representativeWeekBasis"] = "source-snapshot-week"
     compact_json(output / "manifest.json", manifest)
     return {"output": str(output), "stops": len(stops), "stopShards": len(stop_shards), "serviceAreas": len(service_shards), "regions": region_metadata}
 
@@ -746,7 +750,7 @@ def build_v2(args: argparse.Namespace) -> dict:
     gtfs_dir = Path(args.gtfs_dir).resolve()
     output = Path(args.output).resolve()
     snapshot = date.fromisoformat(args.snapshot_date)
-    dates = representative_dates(snapshot)
+    dates = representative_dates(snapshot, getattr(args, "snapshot_week", False))
     gtfs_paths = sorted(path for path in gtfs_dir.glob("*.zip") if path.is_file())
     if not gtfs_paths:
         raise ValueError("No GTFS zip files were found.")
@@ -830,6 +834,8 @@ def build_v2(args: argparse.Namespace) -> dict:
         "stopShards": stop_shards, "serviceShards": dict(sorted(service_shards.items())), "groupShards": group_shards, "localityShards": locality_shards, "referenceStopPointShards": reference_shards,
         "counts": {"activeStopPointCount": len(stops), "logicalGroupCount": len(naptan.groups), "localityCount": len(nptg.localities), "districtCount": len(nptg.districts), "referenceStopPointCount": len(naptan.stops), "stopShardCount": len(stop_shards), "serviceShardCount": sum(len(paths) for paths in service_shards.values()), "logicalGroupShardCount": len(group_shards), "localityShardCount": len(locality_shards), "referenceStopPointShardCount": len(reference_shards)},
     }
+    if getattr(args, "snapshot_week", False):
+        manifest["representativeWeekBasis"] = "source-snapshot-week"
     compact_json(output / "manifest.json", manifest)
     return {"output": str(output), "schema": V2_SCHEMA, "stops": len(stops), "groups": len(naptan.groups), "localities": len(nptg.localities), "stopShards": len(stop_shards), "groupShards": len(group_shards), "localityShards": len(locality_shards), "serviceAreas": len(service_shards), "regions": region_metadata}
 
@@ -840,6 +846,7 @@ def main() -> None:
     parser.add_argument("--gtfs-dir", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--snapshot-date", required=True)
+    parser.add_argument("--snapshot-week", action="store_true", help="Use the week containing the source snapshot for retained-source qualification")
     parser.add_argument("--generated-at", help="Validated candidate-generation timestamp shared by all prepared manifests")
     parser.add_argument("--grid-size", type=float, default=0.25)
     parser.add_argument("--service-shard-key-length", type=int, default=5)

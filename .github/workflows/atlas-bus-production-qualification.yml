@@ -13,6 +13,11 @@ on:
         required: false
         default: ''
         type: string
+      resume_prepared_run_id:
+        description: Resume only the reviewed retained national candidate without acquisition or preparation.
+        required: false
+        default: ''
+        type: string
 
 permissions:
   actions: read
@@ -23,8 +28,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  historical-regression:
+    name: Protected Run 75 application regression
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.qualification_only == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+    steps:
+      - name: Check out qualification code for historical regression
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: pnpm
+      - name: Install historical regression dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          git worktree add --detach application-under-test "$SPRINT18_APPLICATION_COMMIT_SHA"
+          test "$(git -C application-under-test rev-parse HEAD)" = "$SPRINT18_APPLICATION_COMMIT_SHA"
+          cmp pnpm-lock.yaml application-under-test/pnpm-lock.yaml
+      - name: Authenticate immutable Run 75 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/joerfreeman02/transport-planner-toolkit/actions/artifacts/12275615359 | python -c 'import json,sys; a=json.load(sys.stdin); r=a["workflow_run"]; assert a["name"]=="atlas-bus-beta-review-candidate-39430415441" and a["digest"]=="sha256:5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471" and not a["expired"] and r["id"]==39430415441 and r["head_sha"]=="151199cc914c235870f444d26b03c2309edbd035"'
+          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh run75
+          node tools/atlas-data-publication/review-candidate-checkpoint.mjs verify --candidate-root retained-run75/candidate-site --checkpoint-root retained-run75/review-checkpoint --expected-run-id 39430415441 --expected-commit-sha 151199cc914c235870f444d26b03c2309edbd035
+      - name: Run final Sprint 18 application and runtime regression suite
+        working-directory: application-under-test
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ATLAS_TEST_BUS_DATA_ROOT="$GITHUB_WORKSPACE/retained-run75/candidate-site/atlas/data/bus"
+          export ATLAS_TEST_BUS_TNDS_DATA_ROOT="$GITHUB_WORKSPACE/retained-run75/candidate-site/atlas/data/bus-tnds"
+          mkdir -p ../historical-evidence
+          node tests/atlas/run-all.mjs 2>&1 | tee ../historical-evidence/sprint18-application-suite.log
+          grep -Fqx 'ATLAS Alpha.15 deterministic suite passed.' ../historical-evidence/sprint18-application-suite.log
+      - name: Retain immutable application regression evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-historical-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: historical-evidence/sprint18-application-suite.log
+          if-no-files-found: error
+          retention-days: 1
   production-qualification:
     name: Production qualification only
+    needs: historical-regression
     if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.qualification_only == true && github.run_attempt == 1
     # Pin to the Playwright 1.58.2-supported LTS image. ubuntu-latest
     # currently resolves to 26.04, which that locked browser package rejects.
@@ -168,7 +233,32 @@ jobs:
             exit 1
           fi
 
+      - name: Authenticate and restore the reviewed prepared national candidate
+        if: inputs.resume_prepared_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+          RESUME_PREPARED: ${{ inputs.resume_prepared_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/atlas-bus-data/verify_retained_qualification.py authenticate --producer-run "$RESUME_PREPARED"
+          test ! -e pages-site
+          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh prepared
+          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh diagnostics
+          cmp retained-prepared/qualification-evidence/candidate-validation.json retained-diagnostics/candidate-validation.json
+          mv retained-prepared/pages-site pages-site
+          cp retained-diagnostics/deterministic-atlas-suite.log qualification-evidence/deterministic-atlas-suite.log
+      - name: Reject mixed resume selectors
+        shell: bash
+        env:
+          RAW_RUN: ${{ inputs.resume_source_run_id }}
+          PREPARED_RUN: ${{ inputs.resume_prepared_run_id }}
+        run: |
+          set -euo pipefail
+          [[ -z "$PREPARED_RUN" || ( "$PREPARED_RUN" == "49762622801" && -z "$RAW_RUN" ) ]]
       - name: Prepare isolated candidate workspace
+        if: inputs.resume_prepared_run_id == ''
         run: |
           # Keep the pre-acquisition test logs already written to this directory.
           test ! -e pages-site
@@ -180,7 +270,6 @@ jobs:
           install -D -m 0644 application-under-test/atlas/config/atlas-release.json pages-site/atlas/config/atlas-release.json
           cmp application-under-test/atlas/config/atlas-release.json pages-site/atlas/config/atlas-release.json
           PYTHONPATH=tools/atlas-bus-data python -c "from pathlib import Path; from refresh_bus_data import load_release_metadata; print(load_release_metadata(Path('pages-site')))"
-
       - name: Verify all five-root bank identities and public health markers
         run: node tools/atlas-data-publication/verify-qualification-roots.mjs --banks-file tools/atlas-data-publication/qualification-five-root-banks.json > qualification-evidence/root-health.json
 
@@ -189,7 +278,7 @@ jobs:
 
       - name: Verify exact source-checkpoint resume run
         id: resume-checkpoints
-        if: inputs.resume_source_run_id != ''
+        if: inputs.resume_source_run_id != '' && inputs.resume_prepared_run_id == ''
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ inputs.resume_source_run_id }}
@@ -225,9 +314,8 @@ jobs:
               output.write(f"tnds={'true' if valid(tnds) else 'false'}\n")
           print(f'Ancestor main qualification carrier {run_id} at {carrier_sha}; primary={valid(primary)} TNDS={valid(tnds)}.')
           PY
-
       - name: Restore primary raw source checkpoint
-        if: inputs.resume_source_run_id != '' && steps.resume-checkpoints.outputs.primary == 'true'
+        if: inputs.resume_source_run_id != '' && steps.resume-checkpoints.outputs.primary == 'true' && inputs.resume_prepared_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: atlas-reference-source-snapshot-${{ inputs.resume_source_run_id }}
@@ -235,9 +323,8 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: source-snapshot
-
       - name: Restore quarantined TNDS raw checkpoint
-        if: inputs.resume_source_run_id != '' && steps.resume-checkpoints.outputs.tnds == 'true'
+        if: inputs.resume_source_run_id != '' && steps.resume-checkpoints.outputs.tnds == 'true' && inputs.resume_prepared_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: atlas-tnds-quarantined-${{ inputs.resume_source_run_id }}
@@ -245,14 +332,12 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/tnds-quarantined-snapshot
-
       - name: Acquire or resume verified primary raw source checkpoint
         id: primary-acquire
-        if: inputs.resume_source_run_id == ''
+        if: inputs.resume_source_run_id == '' && inputs.resume_prepared_run_id == ''
         run: python tools/atlas-bus-data/source_snapshot.py --acquire --output source-snapshot
-
       - name: Preserve primary source checkpoint before preparation
-        if: always() && steps.primary-acquire.outcome != 'skipped'
+        if: always() && steps.primary-acquire.outcome != 'skipped' && inputs.resume_prepared_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: atlas-reference-source-snapshot-${{ github.run_id }}
@@ -261,12 +346,11 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 1
-
       - name: Verify primary source checkpoint identity and coverage
+        if: inputs.resume_prepared_run_id == ''
         run: python tools/atlas-bus-data/source_snapshot.py --verify source-snapshot --expected-source-count 11 > qualification-evidence/primary-source-checkpoint.json
-
       - name: Run metadata-only TNDS authentication and archive gate
-        if: inputs.resume_source_run_id == ''
+        if: inputs.resume_source_run_id == '' && inputs.resume_prepared_run_id == ''
         env:
           TNDS_USERNAME: ${{ secrets.TNDS_USERNAME }}
           TNDS_PASSWORD: ${{ secrets.TNDS_PASSWORD }}
@@ -274,18 +358,16 @@ jobs:
         run: |
           python tools/atlas-bus-data/tnds_capability_probe.py --output "$RUNNER_TEMP/tnds-capability-probe.json"
           PYTHONPATH=tools/atlas-bus-data python -c "import json,os; from pathlib import Path; from tnds_capability_probe import validate_metadata_probe; validate_metadata_probe(json.loads(Path(os.environ['RUNNER_TEMP'], 'tnds-capability-probe.json').read_text()))"
-
       - name: Acquire or resume verified quarantined TNDS raw checkpoint
         id: tnds-acquire
-        if: inputs.resume_source_run_id == ''
+        if: inputs.resume_source_run_id == '' && inputs.resume_prepared_run_id == ''
         env:
           TNDS_USERNAME: ${{ secrets.TNDS_USERNAME }}
           TNDS_PASSWORD: ${{ secrets.TNDS_PASSWORD }}
           RUNNER_TEMP: ${{ runner.temp }}
         run: python tools/atlas-bus-data/tnds_trust_diagnostic.py --acquire-only --snapshot "$RUNNER_TEMP/tnds-quarantined-snapshot" --evidence "$RUNNER_TEMP/tnds-evidence"
-
       - name: Preserve raw TNDS checkpoint before extraction or preparation
-        if: always() && steps.tnds-acquire.outcome != 'skipped'
+        if: always() && steps.tnds-acquire.outcome != 'skipped' && inputs.resume_prepared_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: atlas-tnds-quarantined-${{ github.run_id }}
@@ -294,13 +376,13 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 1
-
       - name: Validate TNDS snapshot capacity before preparation
+        if: inputs.resume_prepared_run_id == ''
         env:
           RUNNER_TEMP: ${{ runner.temp }}
         run: python tools/atlas-bus-data/tnds_trust_diagnostic.py --capacity-only --snapshot "$RUNNER_TEMP/tnds-quarantined-snapshot" --evidence "$RUNNER_TEMP/tnds-evidence"
-
       - name: Bind both raw snapshots to exact repository and candidate provenance
+        if: inputs.resume_prepared_run_id == ''
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SOURCE_SHA: ${{ github.sha }}
@@ -346,18 +428,18 @@ jobs:
               raise SystemExit('Both raw source snapshots must be complete and verified before preparation.')
           print('Authenticated immutable source producers: ' + '; '.join(producers))
           PY
-
       - name: Prepare complete production-schema candidate from verified snapshots
+        if: inputs.resume_prepared_run_id == ''
         env:
           ATLAS_NODE: node
           RUNNER_TEMP: ${{ runner.temp }}
         run: >-
           python tools/atlas-bus-data/refresh_bus_data.py
-          --site-root pages-site --previous-root last-known-good --prepared-schema v2 --acquisition-disabled --require-fresh-sources
+          --site-root pages-site --previous-root last-known-good --prepared-schema v2 --acquisition-disabled --require-fresh-sources --snapshot-week
           --source-snapshot source-snapshot
           --tnds-source-snapshot "$RUNNER_TEMP/tnds-quarantined-snapshot"
-
       - name: Recheck runner disk headroom after acquisition
+        if: inputs.resume_prepared_run_id == ''
         shell: bash
         run: |
           set -euo pipefail
@@ -369,14 +451,18 @@ jobs:
             echo 'Runner disk headroom fell below the safe validation and artifact-retention minimum.' >&2
             exit 1
           fi
-
       - name: Validate complete prepared candidate and record exact identity
         run: python tools/atlas-bus-data/validate_candidate.py --site-root pages-site --report qualification-evidence/candidate-validation.json
 
-      # Keep a recoverable copy before any downstream browser or release gate.
+      - name: Compare restored structural validation with original producer evidence
+        if: inputs.resume_prepared_run_id != ''
+        run: |
+          python -c 'import json; from pathlib import Path; a=json.loads(Path("qualification-evidence/candidate-validation.json").read_text()); b=json.loads(Path("retained-diagnostics/candidate-validation.json").read_text()); assert a==b, "Restored candidate validation differs from the producer report"'
+      # Keep a recoverable copy of the national payload before any downstream qualification gate.
       # The final artifact below contains evidence and the final status overlay,
       # avoiding a second upload of the national payload.
       - name: Retain prepared national candidate before downstream qualification
+        if: inputs.resume_prepared_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: atlas-prepared-candidate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -387,23 +473,25 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
-
       - name: Run deterministic ATLAS checks
         shell: bash
         env:
           ATLAS_SPRINT18_APPLICATION_ROOT: ${{ github.workspace }}/application-under-test
+          PREPARED_RUN: ${{ inputs.resume_prepared_run_id }}
         run: |
           set -euo pipefail
-          node tests/atlas/run-all.mjs 2>&1 | tee qualification-evidence/deterministic-atlas-suite.log
-          grep -Fqx 'ATLAS Alpha.15 deterministic suite passed.' qualification-evidence/deterministic-atlas-suite.log
+          log=qualification-evidence/deterministic-atlas-suite.log
+          if [[ -n "$PREPARED_RUN" ]]; then log=qualification-evidence/current-deterministic-atlas-suite.log; fi
+          node tests/atlas/run-all.mjs 2>&1 | tee "$log"
+          grep -Fqx 'ATLAS Alpha.15 deterministic suite passed.' "$log"
 
-      - name: Run final Sprint 18 application and runtime regression suite
-        working-directory: application-under-test
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/atlas/run-all.mjs 2>&1 | tee ../qualification-evidence/sprint18-application-suite.log
-          grep -Fqx 'ATLAS Alpha.15 deterministic suite passed.' ../qualification-evidence/sprint18-application-suite.log
+      - name: Restore protected historical application regression evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: atlas-historical-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: qualification-evidence
+      - name: Require completed protected application regression
+        run: grep -Fqx 'ATLAS Alpha.15 deterministic suite passed.' qualification-evidence/sprint18-application-suite.log
 
       - name: Exercise Sprint 18 Browser and Word outputs against acquired candidate
         working-directory: application-under-test
@@ -416,19 +504,29 @@ jobs:
       - name: Verify deterministic success through this exact GitHub run
         env:
           GH_READ_TOKEN: ${{ github.token }}
-        run: >-
-          python tools/atlas-bus-data/verify_github_candidate_evidence.py
-          --api-url "$GITHUB_API_URL"
-          --repository "$GITHUB_REPOSITORY"
-          --token "$GH_READ_TOKEN"
-          --run-id "$GITHUB_RUN_ID"
-          --run-attempt "$GITHUB_RUN_ATTEMPT"
-          --commit-sha "$GITHUB_SHA"
-          --ref "$GITHUB_REF"
-          --test-log qualification-evidence/deterministic-atlas-suite.log
-          --workflow-path .github/workflows/atlas-bus-production-qualification.yml
-          --job-name 'Production qualification only'
-          --output qualification-evidence/github-run-evidence.json
+          PREPARED_RUN: ${{ inputs.resume_prepared_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$PREPARED_RUN" ]]; then
+              python tools/atlas-bus-data/verify_github_candidate_evidence.py \
+              --api-url "$GITHUB_API_URL" --repository "$GITHUB_REPOSITORY" --token "$GH_READ_TOKEN" \
+              --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --commit-sha "$GITHUB_SHA" --ref "$GITHUB_REF" \
+              --test-log qualification-evidence/current-deterministic-atlas-suite.log \
+              --workflow-path .github/workflows/atlas-bus-production-qualification.yml \
+              --job-name 'Production qualification only' --output qualification-evidence/current-github-run-evidence.json
+            producer_run=49762622801
+            producer_sha=bbaba2bf15e1230d3c1ed1014c340f8490b8e3c6
+          else
+            producer_run="$GITHUB_RUN_ID"
+            producer_sha="$GITHUB_SHA"
+          fi
+          python tools/atlas-bus-data/verify_github_candidate_evidence.py \
+          --api-url "$GITHUB_API_URL" --repository "$GITHUB_REPOSITORY" --token "$GH_READ_TOKEN" \
+          --run-id "$producer_run" --run-attempt 1 --commit-sha "$producer_sha" --ref "$GITHUB_REF" \
+          --test-log qualification-evidence/deterministic-atlas-suite.log \
+          --workflow-path .github/workflows/atlas-bus-production-qualification.yml \
+            --job-name 'Production qualification only' --output qualification-evidence/github-run-evidence.json
 
       - name: Measure both five-root balanced publication banks
         run: >-
@@ -451,6 +549,11 @@ jobs:
             --alternate-measurement qualification-evidence/capacity-alternate-bank.json \
             --mode production --require-fresh-sources > qualification-evidence/eligibility-evidence.json
 
+      - name: Bind resumed qualification execution to its original data producer
+        if: inputs.resume_prepared_run_id != ''
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python tools/atlas-bus-data/verify_retained_qualification.py execution --producer-run 49762622801
       - name: Retain finalized qualification inputs for isolated lifecycle job
         uses: actions/upload-artifact@v4
         with:
@@ -513,9 +616,20 @@ jobs:
           cmp pnpm-lock.yaml application-under-test/pnpm-lock.yaml
           cmp pnpm-lock.yaml application-rollback-under-test/pnpm-lock.yaml
       - name: Restore the prepared national candidate
+        if: inputs.resume_prepared_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: atlas-prepared-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore authenticated retained national data for resumed qualification
+        if: inputs.resume_prepared_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh prepared
+          test ! -e pages-site
+          mv retained-prepared/pages-site pages-site
       - name: Restore finalized status and qualification evidence
         uses: actions/download-artifact@v4
         with:
@@ -559,14 +673,17 @@ jobs:
             2>&1 | tee qualification-evidence/national-lifecycle.log
 
       - name: Create isolated qualification checkpoint
+        env:
+          QUALIFICATION_PRODUCER_RUN: ${{ inputs.resume_prepared_run_id || github.run_id }}
+          QUALIFICATION_PRODUCER_SHA: ${{ inputs.resume_prepared_run_id && 'bbaba2bf15e1230d3c1ed1014c340f8490b8e3c6' || github.sha }}
         run: >-
           python tools/atlas-bus-data/create_qualification_checkpoint.py
           --site-root pages-site
           --evidence-root qualification-evidence
           --banks-file tools/atlas-data-publication/qualification-five-root-banks.json
-          --run-id "$GITHUB_RUN_ID"
-          --run-attempt "$GITHUB_RUN_ATTEMPT"
-          --commit-sha "$GITHUB_SHA"
+          --run-id "$QUALIFICATION_PRODUCER_RUN"
+          --run-attempt 1
+          --commit-sha "$QUALIFICATION_PRODUCER_SHA"
           --application-commit-sha "$SPRINT18_APPLICATION_COMMIT_SHA"
           --ref "$GITHUB_REF"
           --application-runtime-audit qualification-evidence/sprint18-app-candidate-runtime-audit.json
@@ -631,9 +748,20 @@ jobs:
           [[ $(git -C application-under-test rev-parse HEAD) == "$SPRINT18_APPLICATION_COMMIT_SHA" ]]
           cmp pnpm-lock.yaml application-under-test/pnpm-lock.yaml
       - name: Restore retained prepared national candidate
+        if: inputs.resume_prepared_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: atlas-prepared-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore authenticated retained national data for resumed qualification
+        if: inputs.resume_prepared_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/atlas-bus-data/restore_retained_qualification_artifact.sh prepared
+          test ! -e pages-site
+          mv retained-prepared/pages-site pages-site
       - name: Restore exact checkpoint and final status overlay
         uses: actions/download-artifact@v4
         with:

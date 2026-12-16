@@ -155,6 +155,30 @@ class QualificationCheckpointTests(unittest.TestCase):
             create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
                               run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
 
+    def test_resumed_execution_must_bind_both_producer_and_current_test_evidence(self):
+        adapter = self.evidence / "sprint18-app-candidate-adapter-runtime-audit.json"
+        current_log = self.evidence / "current-deterministic-atlas-suite.log"
+        current_github = self.evidence / "current-github-run-evidence.json"
+        for file in (adapter, current_log, current_github):
+            file.write_text("test evidence", encoding="utf-8")
+        execution = {"schema": "atlas-resumed-qualification-execution-v1", "state": "passed",
+                     "repository": "joerfreeman02/transport-planner-toolkit",
+                     "producerRunId": RUN, "producerCommitSha": COMMIT, "applicationCommitSha": "b" * 40,
+                     "ref": "refs/heads/main", "runId": "987654", "runAttempt": "1",
+                     "commitSha": "c" * 40, "jobId": "123",
+                     "candidateValidationSha256": sha256(self.validation),
+                     "applicationSuiteSha256": sha256(self.evidence / "sprint18-application-suite.log"),
+                     "applicationAuditSha256": sha256(adapter), "currentGithubEvidenceSha256": sha256(current_github),
+                     "currentDeterministicLogSha256": sha256(current_log)}
+        write_json(self.evidence / "qualification-execution.json", execution)
+        result = create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
+                                   run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
+        self.assertEqual(result["qualificationExecution"]["runId"], "987654")
+        current_log.write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Resumed qualification execution"):
+            create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
+                              run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -48,7 +48,7 @@ const syntheticBase = ({ routeNumber = 'X', calendarProfileId, calendarEvidence,
 const unresolved = buildPlannerBusServiceSummaries([syntheticBase({ routeNumber: 'U1', calendarProfileId: 'unresolved', serviceNote: 'Calendar applicability is not confirmed.' })], [{ id: 'A', name: 'Origin', distanceMetres: 1 }])[0];
 assert.equal(unresolved.plannerNotes.serviceQualification, 'Operating days could not be fully confirmed; check the timetable before use.');
 assert.equal(unresolved.serviceNote, '');
-assert.match(unresolved.routeGroupNote, /Service qualification: Operating days could not be fully confirmed; check the timetable before use\./);
+assert.match(unresolved.routeGroupNote, /Service note: Operating days could not be fully confirmed; check the timetable before use\./);
 
 const school = buildPlannerBusServiceSummaries([syntheticBase({ routeNumber: 'S1', calendarProfileId: 'school-day', serviceNote: 'School-day-only service.' })], [{ id: 'A', name: 'Origin', distanceMetres: 1 }])[0];
 assert.match(`${school.routeGroupNote} ${school.plannerNotes.serviceQualification}`, /School-day journeys only\./);

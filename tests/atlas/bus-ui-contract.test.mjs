@@ -45,7 +45,7 @@ assert.match(app, /describeReviewDiagnostics\(reviewDiagnostics\)/, 'safe supple
 assert.match(app, /reviewBadge\.dataset\.topicCount/);
 assert.match(app, /reviewBadge\.dataset\.recordCount/);
 assert.match(app, /How timetable periods and frequency ranges are used/);
-assert.match(app, /const reviewRequired = \(currentBusResult\?\.reviewItems\?\.length \?\? 0\) > 0/, 'diagnostic records cannot bypass or trigger the material acknowledgement gate');
+assert.match(app, /const reviewRequired = \(selectedResult\(\)\?\.reviewItems\?\.length \?\? 0\) > 0/, 'diagnostic records cannot bypass or trigger the material acknowledgement gate');
 assert.match(html, /atlas-mark-node-one[\s\S]*atlas-mark-path-three[\s\S]*atlas-mark-complete/);
 assert.match(workspaceCss, /atlas-a-stage-one[\s\S]*atlas-a-stage-complete/);
 assert.match(workspaceCss, /#taskStatus\[aria-busy="true"\]/);

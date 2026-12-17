@@ -5,7 +5,7 @@ import { scopeBusAssessment } from '../../src/atlas/domain/bus-assessment-scope.
 import { formatPlannerDistance } from '../../src/atlas/presentation/planner-distance.mjs';
 import { withNumericMapReferences } from '../../src/atlas/presentation/bus-map-references.mjs';
 import { buildBusWordTables, buildBusTransportStatement } from '../../src/atlas/presentation/bus-word-export.mjs';
-import { plannerServiceNoteForDisplay } from '../../src/atlas/domain/bus-source-presentation.mjs';
+import { plannerServiceNoteForDisplay, plannerEvidenceReviewNotes } from '../../src/atlas/domain/bus-source-presentation.mjs';
 
 for (const [value, expected] of [[0, '~0 m'], [2.49, '~0 m'], [2.5, '~5 m'], [12.5, '~15 m'], [1234.9, '~1,235 m'], [null, ''], [-1, ''], [Infinity, '']]) {
   assert.equal(formatPlannerDistance(value), expected);
@@ -13,7 +13,8 @@ for (const [value, expected] of [[0, '~0 m'], [2.49, '~0 m'], [2.5, '~5 m'], [12
 assert.equal(plannerServiceNoteForDisplay({ serviceNote: 'School-day journeys only. Check the operator timetable.',
   plannerNotes: { serviceQualification: 'School-day journeys only.' } }), 'Check the operator timetable.');
 assert.equal(plannerServiceNoteForDisplay({ serviceNote: 'Operating days could not be fully confirmed.',
-  plannerNotes: { serviceQualification: 'School-day journeys only.' } }), 'Operating days could not be fully confirmed.');
+  plannerNotes: { serviceQualification: 'School-day journeys only.' } }), '');
+assert.deepEqual(plannerEvidenceReviewNotes({ serviceNote: 'Operating days could not be fully confirmed.' }), ['Operating days could not be fully confirmed.']);
 const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const week = minutes => Object.fromEntries(days.map(day => [day, [...minutes]]));
 const stops = [

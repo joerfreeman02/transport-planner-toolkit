@@ -148,6 +148,16 @@ export function describeReviewTopic(topic, context = {}) {
     evidenceBased: true
   });
 
+  if (messages.length && messages.every(message => /operating days could not be fully confirmed|calendar not confirmed|unresolved calendar/i.test(message))) {
+    return Object.freeze({
+      heading: 'Operating days need checking',
+      what: `${source} does not fully establish the operating calendar for ${routeText} at ${stopText}.`,
+      impact: 'The service table shows confirmed timing information only. Additional journeys have unconfirmed operating days.',
+      action: 'Check the operator timetable for the applicable days before relying on these journeys.',
+      evidenceBased: true
+    });
+  }
+
   if (topic?.code === 'planner-endpoint-resolution') {
     const rows = routes.map(route => rowsForRoute(context, route).find(row =>
       (Array.isArray(row?.typicalFrequencyLines) ? row.typicalFrequencyLines.some(text) : text(row?.typicalFrequencyLines))

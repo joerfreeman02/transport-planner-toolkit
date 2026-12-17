@@ -31,6 +31,7 @@ export function stopRoutesPresentation(stop = {}, { selectedForReport = true } =
   let result;
   const timetableStatus = String(stop.timetableEvidenceStatus ?? '').toUpperCase();
   if (routes.length) result = routes.join(', ');
+  else if (stop.hadRecordedRoutes) result = 'No selected service';
   else {
     const status = timetableStatus;
     if (stop.groupCompleted === true && stop.timetableMatch === false) result = 'No routes recorded by NaPTAN · candidate not assessed in detail';
@@ -182,5 +183,61 @@ export function plannerServiceNoteForDisplay(service = {}) {
     ...(service.typicalFrequencyLines ?? []), ...(service.operatingPeriodLines ?? [])
   ].map(key).filter(Boolean));
   return plannerFacingServiceNote(service.serviceNote).split(/(?<=[.!?])\s+/u)
-    .filter(sentence => sentence && !structured.has(key(sentence))).join(' ');
+    .filter(sentence => sentence && !structured.has(key(sentence)) && !isPlannerEvidenceReview(sentence))
+    .map(sentence => intermediatePatternWording(sentence, service))
+    .filter(Boolean).join(' ');
+}
+
+// Keep evidence requiring verification out of the professional service table.
+export function isPlannerEvidenceReview(value) {
+  return /operating days could not be fully confirmed|calendar (?:not confirmed|applicability is not confirmed|evidence (?:is |remains )?unresolved)|unresolved calendar|requires review before formal use|check the timetable before use/i.test(text(value));
+}
+
+function intermediatePatternWording(sentence, service) {
+  const match = sentence.match(/^Intermediate stop patterns vary, including (.+?)(?:; other intermediate calls also vary)?\.$/i);
+  if (!match) return sentence;
+  const records = (service.rawServiceSummaries ?? []).flatMap(item => item.rawServiceSummaries ?? [item]);
+  const patterns = records.map(record => {
+    const stops = record.plannerLocalityPatternStops?.length ? record.plannerLocalityPatternStops : record.routePatternStops ?? [];
+    return new Set(stops.map(stop => normalizeBusText(stop?.name || stop?.commonName || stop?.locality || stop?.localityName).toLowerCase()).filter(Boolean));
+  }).filter(pattern => pattern.size);
+  if (patterns.length < 2) return '';
+  const names = match[1].split(/,\s*|;\s*|\s+and\s+/u).map(name => name.trim()).filter(name => {
+    const key = name.toLowerCase() === 'the stop labelled “school”' ? 'school' : name.toLowerCase();
+    const count = patterns.filter(pattern => pattern.has(key)).length;
+    return count > 0 && count < patterns.length;
+  });
+  if (!names.length) return '';
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Some journeys also serve ${list}.`;
+}
+
+export function plannerTimingLines(service, field) {
+  const lines = service[field] ?? [];
+  const confirmed = lines.filter(line => !/^Calendar not confirmed(?: \(additional\))?:/i.test(text(line)));
+  return confirmed.length ? confirmed : ['Not confirmed'];
+}
+
+export function plannerNotesForDisplay(service = {}) {
+  const notes = service.plannerNotes ?? {};
+  const frequency = service.typicalFrequencyLines ?? [];
+  const periods = service.operatingPeriodLines ?? [];
+  const weekdaysShown = [...frequency, ...periods].some(line => /Mon-Fri:/i.test(text(line)))
+    && [...frequency, ...periods].some(line => /Sat-Sun: No scheduled service/i.test(text(line)))
+    && ![...frequency, ...periods].some(line => /Calendar not confirmed/i.test(text(line)));
+  const qualifications = text(notes.serviceQualification).split(';').map(part => part.trim()).filter(part => {
+    if (!part || isPlannerEvidenceReview(part) || /^check the timetable before use\.?$/i.test(part)) return false;
+    const weekdays = part.match(/^(?:Route\s+)?([\w]+)\s*[–-]\s*weekdays only\.?$/i);
+    const routes = service.publicRouteNumbers ?? [service.routeNumber];
+    return !(weekdays && weekdaysShown && routes.length === 1 && String(routes[0]).toLowerCase() === weekdays[1].toLowerCase());
+  }).map(part => intermediatePatternWording(part, service)).filter(Boolean);
+  return { ...notes, serviceQualification: qualifications.join('; ') || null, reviewNote: null };
+}
+
+export function plannerEvidenceReviewNotes(service = {}) {
+  const notes = [service.serviceNote, service.plannerNotes?.serviceQualification, service.plannerNotes?.reviewNote]
+    .flatMap(value => text(value).split(/(?<=[.!?])\s+/u)).filter(isPlannerEvidenceReview);
+  const unconfirmed = [...(service.typicalFrequencyLines ?? []), ...(service.operatingPeriodLines ?? [])]
+    .filter(line => /^Calendar not confirmed(?: \(additional\))?:/i.test(text(line)));
+  return [...new Set([...notes, ...unconfirmed].map(text).filter(Boolean))];
 }

@@ -12,6 +12,7 @@ import {
   selectAuthoritativeDepartureEvidence
 } from './bus-service-assessment.mjs';
 import { formatPlannerDistance } from '../presentation/planner-distance.mjs';
+import { hasScheduledEvidence } from './scheduled-evidence.mjs';
 import { calendarProfileLabel, deriveCalendarProfileId } from './service-calendar.mjs';
 import {
   endpointIdentity,
@@ -3528,7 +3529,7 @@ function formattedPlannerAnnotations(notes = {}) {
     notes.terminus ? `Route terminus: ${sentence(notes.terminus)}.` : null,
     notes.additionalServices ? `Additional services: ${sentence(notes.additionalServices)}.` : null,
     notes.shortWorkings ? `Short workings: ${sentence(notes.shortWorkings)}.` : null,
-    qualificationText ? `Service qualification: ${sentence(qualificationText)}.` : null,
+    qualificationText ? `Service note: ${sentence(qualificationText)}.` : null,
     notes.circularService ? `Circular service: ${notes.circularService.replace(/\.$/, '')}.` : null,
     notes.reviewNote ? `Review note: ${notes.reviewNote}` : null
   ].filter(Boolean);
@@ -3963,6 +3964,39 @@ export function foldLowVolumeContainedPlannerRows(rows = []) {
   return output;
 }
 
+// An exact ordered terminal is an arrival even without a reciprocal departure in scope.
+export function isTerminalArrivalRow(row) {
+  const decision = row.terminusDecision;
+  const stops = row.stopIds ?? [];
+  if (!decision?.proven || decision.presentation !== 'arrival-only-suppress' || !stops.length
+    || !stops.every(id => (decision.terminalStopPointIds ?? []).includes(id))) return false;
+  const records = (row.rawServiceSummaries ?? []).flatMap(summary => summary.rawServiceSummaries ?? [summary]);
+  return stops.every(id => {
+    const matching = records.filter(record => hasScheduledEvidence(record.stopSchedules?.[id]));
+    return matching.length > 0 && matching.every(record => {
+      if (record.circular) return false;
+      const pattern = explicitPattern(record);
+      const endpoints = record.source?.orderedPatternEndpoints ?? record.orderedPatternEndpoints ?? [];
+      const ordered = pattern.length ? pattern : endpoints.map(text).filter(Boolean);
+      const departures = Object.values(record.departureEvidenceByDay ?? {}).flat();
+      const calls = [...(record.nonBoardingCalls ?? []), ...departures];
+      const boarding = calls.some(call => {
+        if (text(call?.stopPointId) !== text(id)) return false;
+        const role = text(call?.occurrenceRole || call?.terminalOccurrenceRole || call?.stopOccurrenceRole);
+        if (/^(?:boarding|pickup|departure|origin)$/i.test(role) || ['0','2','3'].includes(text(call?.pickupType))) return true;
+        // Some TNDS terminal calls carry times without a pickup role. Suppress
+        // these only when the terminus decision has separate arrival evidence.
+        const corroboratedArrival = (decision.arrivalEvidence?.length ?? 0) > 0
+          && (decision.departureEvidence?.length ?? 0) === 0;
+        return departures.includes(call) && !corroboratedArrival
+          && !/^(?:arrival|set-down-only|non-boarding)$/i.test(role) && text(call?.pickupType) !== '1';
+      });
+      return !boarding && ordered.length >= 2 && ordered.at(-1) === id && !ordered.slice(0, -1).includes(id);
+    });
+  });
+}
+
+
 export function buildPlannerBusServiceSummaries(serviceSummaries = [], stops = []) {
   const sourceRecords = serviceSummaries ?? [];
   // Keep every source summary in the domain grouping input.  Supplementary
@@ -3999,7 +4033,7 @@ export function buildPlannerBusServiceSummaries(serviceSummaries = [], stops = [
     && candidate.terminusDecision.terminalSides.includes('origin')
     && candidate.terminusDecision.assessedPlace === row.terminusDecision?.assessedPlace);
   const suppressedArrivals = familyRows.filter(row => row.terminusDecision?.presentation === 'arrival-only-suppress' && hasDepartingTerminus(row));
-  let rows = foldLowVolumeContainedPlannerRows(familyRows.filter(row => !suppressedArrivals.includes(row)));
+  let rows = foldLowVolumeContainedPlannerRows(familyRows.filter(row => !suppressedArrivals.includes(row) && !isTerminalArrivalRow(row)));
   rows = rows.map(row => {
     if (!row.terminusDecision?.proven || !row.terminusDecision.terminalSides.includes('origin')) return row;
     const matchedSuppressed = suppressedArrivals.filter(candidate => candidate.routeNumber === row.routeNumber

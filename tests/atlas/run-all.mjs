@@ -35,6 +35,7 @@ await import('./tfl-operating-period-1b.test.mjs');
 await import('./tfl-operating-period-1c.test.mjs');
 await import('./bus-word-export.test.mjs');
 await import('./bus-assessment-scope.test.mjs');
+await import('./final-polish.test.mjs');
 await import('./bus-map-references.test.mjs');
 await import('./bus-map-pdf.test.mjs');
 await import('./bus-ui-contract.test.mjs');

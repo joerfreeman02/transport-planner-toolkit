@@ -8,7 +8,7 @@ import {
 import { buildPlannerBusServiceSummaries, plannerSourceWarning, resolvedPlannerDestination } from '../domain/bus-planner-summary.mjs';
 import { DEFAULT_TFL_REQUEST_LIMIT } from '../adapters/tfl-request-scheduler.mjs';
 import { deriveTimetableConclusion, hasScheduledEvidence } from '../domain/scheduled-evidence.mjs';
-import { buildStopTimetableSourcePresentation } from '../domain/bus-source-presentation.mjs';
+import { buildStopTimetableSourcePresentation, plannerEvidenceReviewNotes } from '../domain/bus-source-presentation.mjs';
 import { reviewItemTaxonomy } from '../domain/review-item-taxonomy.mjs';
 import { resolvePlannerEndpointDecisions } from '../domain/planner-endpoint-decision.mjs';
 
@@ -239,6 +239,10 @@ function buildReviewItems({ selectedStops = [], services = [], serviceSummaries 
       factKey: fields.join('|'),
       message: `Material ${supplementary} disagreement with ${authority} evidence affects ${fields.join(', ')}; the authoritative schedule was retained, but route identity requires professional review before formal use.`
     });
+  }
+  for (const service of plannerServiceSummaries ?? []) for (const message of plannerEvidenceReviewNotes(service)) {
+    add({ code: 'service-source-evidence', route: service.routeNumber,
+      stop: service.frequencyBasisStopId, source: service.timetableSource || service.provider || 'timetable source', message });
   }
   for (const service of serviceSummaries ?? []) for (const message of service.plannerReviewWarnings ?? []) {
     const route = String(service.routeNumber ?? '').trim();

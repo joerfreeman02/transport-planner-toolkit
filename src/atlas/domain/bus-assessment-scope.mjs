@@ -32,9 +32,12 @@ export function scopeBusAssessment(result, selectedStops, selectedServices) {
   }
   const scopedStops = stops.map(stop => {
     const routes = new Set(rows.filter(row => row.stopIds?.some(id => String(id) === stopId(stop))).flatMap(routeNumbers));
-    return { ...stop, routes: (stop.routes ?? []).filter(route => routes.has(String(route))) };
+    return { ...stop, hadRecordedRoutes: (stop.routes ?? []).length > 0, routes: (stop.routes ?? []).filter(route => routes.has(String(route))) };
   });
   const rawRecords = rows.flatMap(row => (row.rawServiceSummaries ?? []).flatMap(summary => summary.rawServiceSummaries ?? []));
   const uniqueRecords = [...new Map(rawRecords.map(record => [String(record.id), record])).values()];
-  return { ...result, assessmentScope: 'selected', stops: scopedStops, serviceSummaries: buildServiceSummaries(scopedStops, uniqueRecords), plannerServiceSummaries: rows };
+  const routes = new Set(rows.flatMap(routeNumbers));
+  const inSelection = item => (!item.stop || ids.has(String(item.stop))) && (!item.route || routes.has(String(item.route)));
+  return { ...result, assessmentScope: 'selected', stops: scopedStops, serviceSummaries: buildServiceSummaries(scopedStops, uniqueRecords), plannerServiceSummaries: rows,
+    reviewItems: (result.reviewItems ?? []).filter(inSelection), reviewDiagnostics: (result.reviewDiagnostics ?? []).filter(inSelection) };
 }

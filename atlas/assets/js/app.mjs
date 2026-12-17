@@ -27,7 +27,7 @@ import { buildAssessmentMapPdf } from '../../../src/atlas/presentation/bus-map-p
 import { createAtlasTaskStatus } from '../../../src/atlas/presentation/atlas-task-status.mjs';
 import { buildBusTimetablePresentationNote, plannerRouteDisplayNumber, plannerServiceSummariesForResult, PLANNER_TERMINUS_PRESENTATION_NOTE } from '../../../src/atlas/domain/bus-planner-summary.mjs';
 import { buildServicePresentation, formatServiceOriginDestination } from '../../../src/atlas/domain/bus-service-assessment.mjs';
-import { buildStopDiscoverySourceLabel, buildTimetableSourcePresentation, isOtherNearbyStopRecord, partialTimetableQualification, plannerFacingServiceNote, plannerServiceNoteForDisplay, stopRoutesPresentation } from '../../../src/atlas/domain/bus-source-presentation.mjs';
+import { buildStopDiscoverySourceLabel, buildTimetableSourcePresentation, isOtherNearbyStopRecord, partialTimetableQualification, plannerFacingServiceNote, plannerServiceNoteForDisplay, stopRoutesPresentation, plannerNotesForDisplay, plannerTimingLines } from '../../../src/atlas/domain/bus-source-presentation.mjs';
 import { plannerStopWarning, recommendedBusStop } from '../../../src/atlas/domain/bus-planner-trust.mjs';
 import { describeReviewDiagnostics, describeReviewTopic, groupReviewItems, plannerSourceLabel, reviewStopLabel } from '../../../src/atlas/domain/review-topics.mjs';
 import { downloadWordDocument } from '../../../assets/js/word-export.js';
@@ -339,13 +339,13 @@ function compactSiteLabel(site) {
 }
 
 function plannerAnnotationEntries(service) {
-  const notes = service?.plannerNotes ?? {};
+  const notes = plannerNotesForDisplay(service);
   const sentence = value => String(value ?? '').trim().replace(/[.]+$/u, '');
   return [
     notes.terminus ? ['Route terminus', `${sentence(notes.terminus)}.`] : null,
     notes.additionalServices ? ['Additional services', `${sentence(notes.additionalServices)}.`] : null,
     notes.shortWorkings ? ['Short workings', `${sentence(notes.shortWorkings)}.`] : null,
-    notes.serviceQualification ? ['Service qualification', `${sentence(notes.serviceQualification)}.`] : null,
+    notes.serviceQualification ? ['Service note', `${sentence(notes.serviceQualification)}.`] : null,
     notes.circularService ? ['Circular service', notes.circularService] : null,
     notes.reviewNote ? ['Review note', notes.reviewNote] : null
   ].filter(Boolean);
@@ -776,6 +776,7 @@ function excludedChoices(tableBody, label) {
   wrapper?.parentElement?.querySelector(':scope > .excluded-choices')?.remove();
   const details = document.createElement('details');
   details.className = 'excluded-choices';
+  details.dataset.selectionKind = label;
   details.hidden = true;
   const summary = document.createElement('summary');
   const table = document.createElement('table');
@@ -791,7 +792,10 @@ function excludedChoices(tableBody, label) {
   } };
 }
 
-function renderAssessment(result) {
+let selectionScrollRestore = 0;
+let selectionAnchorStyle = '';
+function renderAssessment(result, { selectionUpdate = false } = {}) {
+  if (!selectionUpdate) $('evidencePanel').style.minHeight = '';
   currentBusResult = result;
   result = withNumericMapReferences(result);
   const originalServices = plannerServiceSummariesForResult(result);
@@ -817,8 +821,7 @@ function renderAssessment(result) {
   const detailRows = $('serviceDetailRows');
   const detailToggle = $('toggleDetailedEvidence');
   panel.hidden = false;
-  moveResultsMap(true);
-  collapseAssessmentSetup(true);
+  if (!selectionUpdate) { moveResultsMap(true); collapseAssessmentSetup(true); }
   rows.replaceChildren();
   rows.closest('.table-wrap')?.parentElement?.querySelector('.other-nearby-stop-records')?.remove();
   serviceRows.replaceChildren();
@@ -918,10 +921,10 @@ function renderAssessment(result) {
     appendCell(row, 'Served at', service.servedAtText || service.frequencyBasisStopName || 'Representative stop not supplied');
     appendCell(row, 'Principal locations', service.principalLocationsText || service.presentation?.principalLocationsText || 'See route origin / destination');
     const frequencies = document.createElement('ul'); frequencies.className = 'period-lines';
-    (service.typicalFrequencyLines || String(service.typicalFrequencyText || 'Frequency unavailable').split('\n')).forEach(line => { const item = document.createElement('li'); item.textContent = line; frequencies.append(item); });
+    (service.typicalFrequencyLines?.length ? plannerTimingLines(service, 'typicalFrequencyLines') : String(service.typicalFrequencyText || 'Frequency unavailable').split('\n')).forEach(line => { const item = document.createElement('li'); item.textContent = line; frequencies.append(item); });
     appendCell(row, 'Typical frequency', frequencies);
     const periods = document.createElement('ul'); periods.className = 'period-lines';
-    service.operatingPeriodLines.forEach(line => { const item = document.createElement('li'); item.textContent = line; periods.append(item); });
+    plannerTimingLines(service, 'operatingPeriodLines').forEach(line => { const item = document.createElement('li'); item.textContent = line; periods.append(item); });
     appendCell(row, 'Operating period at stop', periods);
     const sourceBadge = document.createElement('span');
     sourceBadge.className = 'timetable-source-badge';
@@ -948,7 +951,7 @@ function renderAssessment(result) {
           const label = document.createElement('strong'); label.textContent = `${labelText}: `;
           noteCell.append(label, value); noteRow.append(noteCell); serviceRows.append(noteRow);
         }
-      } else if (plannerFacingServiceNote(service.routeGroupNote)) {
+      } else if (!service.plannerNotes && plannerFacingServiceNote(service.routeGroupNote)) {
         const noteRow = document.createElement('tr'); noteRow.className = 'service-note route-group-note';
         const noteCell = document.createElement('td'); noteCell.colSpan = 9;
         const label = document.createElement('strong'); label.textContent = 'Service note: ';
@@ -1023,8 +1026,8 @@ function renderAssessment(result) {
   const timetableLabel = timetablePresentation.label;
   $('resultSource').textContent = `${stopSource}; ${timetableLabel}; OpenStreetMap routing`;
   $('resultChecked').textContent = checked;
-  const reviewItems = result.reviewItems ?? [];
-  const reviewDiagnostics = result.reviewDiagnostics ?? [];
+  const reviewItems = scopedReport.reviewItems ?? [];
+  const reviewDiagnostics = scopedReport.reviewDiagnostics ?? [];
   const reviewTopics = groupReviewItems(reviewItems);
   const rawEndpointEvidence = $('rawEndpointEvidence');
   if (rawEndpointEvidence) {
@@ -1182,12 +1185,36 @@ function renderAssessment(result) {
   }
   diagnostics.append(stopAreaList);
   }
-  activateWorkflowStage(5);
+  activateWorkflowStage(5, { scrollToStage: !selectionUpdate });
 }
 
 function updateSelectionPresentation() {
   const acknowledged = $('plannerReviewAcknowledgement').checked;
-  renderAssessment(currentBusResult);
+  const top = window.scrollY, left = window.scrollX;
+  const panel = $('evidencePanel');
+  panel.style.minHeight = `${Math.ceil(panel.getBoundingClientRect().height)}px`;
+  const html = document.documentElement;
+  if (html.style.overflowAnchor !== 'none') selectionAnchorStyle = html.style.overflowAnchor;
+  html.style.overflowAnchor = 'none';
+  const restore = ++selectionScrollRestore;
+  const active = document.activeElement;
+  const row = active?.closest('tr[data-stop-id], tr[data-service-id]');
+  const stopId = row?.dataset.stopId, serviceId = row?.dataset.serviceId;
+  const open = new Set([...document.querySelectorAll('.excluded-choices[open]')].map(item => item.dataset.selectionKind));
+  renderAssessment(currentBusResult, { selectionUpdate: true });
+  document.querySelectorAll('.excluded-choices').forEach(item => { if (open.has(item.dataset.selectionKind)) item.open = true; });
+  const selector = stopId ? `tr[data-stop-id="${CSS.escape(stopId)}"] input`
+    : serviceId ? `tr[data-service-id="${CSS.escape(serviceId)}"] input` : null;
+  if (selector) {
+    const replacement = document.querySelector(selector);
+    if (replacement) { const details = replacement.closest('details'); if (details) details.open = true; replacement.focus({ preventScroll: true }); }
+  }
+  window.scrollTo({ top, left, behavior: 'instant' });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (restore !== selectionScrollRestore) return;
+    window.scrollTo({ top, left, behavior: 'instant' });
+    html.style.overflowAnchor = selectionAnchorStyle;
+  }));
   if (acknowledged) {
     $('plannerReviewAcknowledgement').checked = true;
     $('plannerReviewAcknowledgement').dispatchEvent(new Event('change'));
@@ -1333,7 +1360,7 @@ async function loadStops(forceRefresh, mode = lastAssessmentMode, { skipScope = 
 }
 
 function updateFormalExportAvailability() {
-  const reviewRequired = (currentBusResult?.reviewItems?.length ?? 0) > 0;
+  const reviewRequired = (selectedResult()?.reviewItems?.length ?? 0) > 0;
   const acknowledged = !reviewRequired || Boolean($('plannerReviewAcknowledgement')?.checked);
   $('exportBusWord').disabled = !currentBusResult?.ok || !acknowledged;
   $('exportAssessmentMap').disabled = !currentBusResult?.ok || !acknowledged;
@@ -1373,8 +1400,8 @@ function escapeSvg(value) {
 
 async function exportAssessmentMap({ download = true, includeStopKey = download } = {}) {
   if (!currentBusResult?.ok || !confirmedSite) { if (download) setCallout($('exportStatus'), 'Build a Bus assessment before exporting the map.', 'warning'); return null; }
-  if ((currentBusResult.reviewItems?.length ?? 0) && !$('plannerReviewAcknowledgement').checked) { if (download) setCallout($('exportStatus'), 'Review the flagged Sources & Checks and acknowledge them before formal export.', 'warning'); return null; }
   const selectedReport = selectedResult();
+  if ((selectedReport.reviewItems?.length ?? 0) && !$('plannerReviewAcknowledgement').checked) { if (download) setCallout($('exportStatus'), 'Review the flagged Sources & Checks and acknowledge them before formal export.', 'warning'); return null; }
   const report = withNumericMapReferences(selectedReport, { referenceStops: selectedReport.stops });
   const assessedStops = report.stops.filter(stop => !isOtherNearbyStopRecord(stop));
   const mapReferenceByStopId = new Map(assessedStops.map((stop, index) => {
@@ -1557,8 +1584,8 @@ $('refreshStops').addEventListener('click', () => loadStops(true, lastAssessment
 $('exportBusWord').addEventListener('click', exportBusWord);
 $('clearRoutes').addEventListener('click', clearRouteLines);
 $('recommendedSelection').addEventListener('click', () => { selectionInitialised = false; renderAssessment(currentBusResult); });
-  $('selectAllRows').addEventListener('click', () => { selectedStopIds = new Set((currentBusResult?.stops ?? []).filter(stop => !isOtherNearbyStopRecord(stop)).map(stopKey)); selectedServiceIds = new Set((currentBusResult?.plannerServiceSummaries ?? currentBusResult?.serviceSummaries ?? []).map(serviceKey)); selectionInitialised = true; renderAssessment(currentBusResult); });
-$('clearAllRows').addEventListener('click', () => { selectedStopIds = new Set(); selectedServiceIds = new Set(); selectionInitialised = true; renderAssessment(currentBusResult); });
+  $('selectAllRows').addEventListener('click', () => { selectedStopIds = new Set((currentBusResult?.stops ?? []).filter(stop => !isOtherNearbyStopRecord(stop)).map(stopKey)); selectedServiceIds = new Set((currentBusResult?.plannerServiceSummaries ?? currentBusResult?.serviceSummaries ?? []).map(serviceKey)); selectionInitialised = true; updateSelectionPresentation(); });
+$('clearAllRows').addEventListener('click', () => { selectedStopIds = new Set(); selectedServiceIds = new Set(); selectionInitialised = true; updateSelectionPresentation(); });
 $('toggleDetailedEvidence').addEventListener('click', () => { detailedEvidenceVisible = !detailedEvidenceVisible; renderAssessment(currentBusResult); });
 $('refreshDataStatus').addEventListener('click', refreshDataStatus);
 const localMaintenance = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);

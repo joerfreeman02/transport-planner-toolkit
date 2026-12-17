@@ -2,7 +2,8 @@ import { plannerServiceNoteForDisplay } from '../domain/bus-source-presentation.
 import { formatPlannerDistance } from './planner-distance.mjs';
 import { buildServicePresentation, formatServiceOriginDestination } from '../domain/bus-service-assessment.mjs';
 import { buildBusTimetablePresentationNote, plannerRouteDisplayNumber, PLANNER_METHODOLOGY_NOTE, PLANNER_TERMINUS_PRESENTATION_NOTE } from '../domain/bus-planner-summary.mjs';
-import { isOtherNearbyStopRecord, plannerFacingServiceNote } from '../domain/bus-source-presentation.mjs';
+import { isOtherNearbyStopRecord, plannerFacingServiceNote, plannerNotesForDisplay, plannerTimingLines } from '../domain/bus-source-presentation.mjs';
+import { groupReviewItems, describeReviewTopic, reviewStopLabel, plannerSourceLabel } from '../domain/review-topics.mjs';
 import { withNumericMapReferences } from './bus-map-references.mjs';
 
 function text(value) { return String(value ?? '').trim(); }
@@ -14,7 +15,7 @@ function assessedStopRecords(stops) {
 function stopRouteNumbers(stop) {
   const routes = [...new Set((stop?.routes ?? []).map(text).filter(Boolean))]
     .sort((left, right) => left.localeCompare(right, 'en-GB', { numeric: true }));
-  return routes.length ? routes.join(', ') : 'No route recorded';
+  return routes.length ? routes.join(', ') : stop?.hadRecordedRoutes ? 'No selected service' : 'No route recorded';
 }
 
 export function buildBusTransportStatement(result, { services = result?.plannerServiceSummaries ?? result?.serviceSummaries ?? [], nearestGroupName = result?.nearestGroup?.name ?? null } = {}) {
@@ -74,13 +75,13 @@ function principalLocationsText(service) {
 }
 
 function plannerAnnotationRows(service) {
-  const notes = service?.plannerNotes ?? {};
+  const notes = plannerNotesForDisplay(service);
   const sentence = value => text(value).replace(/[.]+$/u, '');
   return [
     notes.terminus ? `Route terminus: ${sentence(notes.terminus)}.` : null,
     notes.additionalServices ? `Additional services: ${sentence(notes.additionalServices)}.` : null,
     notes.shortWorkings ? `Short workings: ${sentence(notes.shortWorkings)}.` : null,
-    notes.serviceQualification ? `Service qualification: ${sentence(notes.serviceQualification)}.` : null,
+    notes.serviceQualification ? `Service note: ${sentence(notes.serviceQualification)}.` : null,
     notes.circularService ? `Circular service: ${notes.circularService}` : null,
   ].filter(Boolean);
 }
@@ -90,8 +91,7 @@ function noteRow(note, semantic = 'explanatory-note') {
   const review = /^Planner review required:/i.test(note);
   const annotationSemantic = /^Additional services:/i.test(note) ? 'additional-services'
     : /^Circular service:/i.test(note) ? 'circular-service'
-      : /^Service qualification:/i.test(note) ? 'service-qualification'
-        : /^Review note:/i.test(note) ? 'review-note'
+      : /^Review note:/i.test(note) ? 'review-note'
           : /^Route terminus:/i.test(note) ? 'terminus'
             : semantic;
   return {
@@ -130,16 +130,16 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
         service.directionPatternText || formatServiceOriginDestination(service, ' – '),
         (includeMap ? remapStopReference(service.servedAtText || 'Representative stop not supplied', referenceByPrevious) : String(service.servedAtText || 'Representative stop not supplied').replace(/\s*\[\d+\]/gu, '')),
         principalLocationsText(service),
-        service.typicalFrequencyText || 'Frequency unavailable',
-        (service.operatingPeriodLines ?? []).join('\n')
+        service.typicalFrequencyLines?.length ? plannerTimingLines(service, 'typicalFrequencyLines').join('\n') : service.typicalFrequencyText || 'Frequency unavailable',
+        plannerTimingLines(service, 'operatingPeriodLines').join('\n')
       ]
       : [
         service.routeNumber,
         service.operator,
         formatServiceOriginDestination(service, ' – '),
         principalLocationsText(service),
-        service.typicalFrequencyText || 'Frequency unavailable',
-        (service.operatingPeriodLines ?? []).join('\n')
+        service.typicalFrequencyLines?.length ? plannerTimingLines(service, 'typicalFrequencyLines').join('\n') : service.typicalFrequencyText || 'Frequency unavailable',
+        plannerTimingLines(service, 'operatingPeriodLines').join('\n')
     ]);
     const visibleServiceNote = plannerServiceNoteForDisplay(service);
     if (visibleServiceNote) serviceRows.push(noteRow(`Service note: ${visibleServiceNote}`));
@@ -147,9 +147,9 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
     const next = services[index + 1];
     if (hasPlannerSummary && (!next || next.publicRouteFamilyKey !== service.publicRouteFamilyKey)) {
       if (plannerAnnotations.length) {
-        plannerAnnotations.forEach(textValue => serviceRows.push(noteRow(textValue)));
+        plannerAnnotations.forEach(textValue => serviceRows.push(noteRow(textValue, /^Service note:/i.test(textValue) ? 'service-qualification' : 'explanatory-note')));
       }
-      else if (plannerFacingServiceNote(service.routeGroupNote)) serviceRows.push(noteRow(`Service note: ${plannerFacingServiceNote(service.routeGroupNote)}`));
+      else if (!service.plannerNotes && plannerFacingServiceNote(service.routeGroupNote)) serviceRows.push(noteRow(`Service note: ${plannerFacingServiceNote(service.routeGroupNote)}`));
     }
   });
   const tables = [
@@ -169,6 +169,21 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
       widths: hasPlannerSummary ? [6, 12, 17, 17, 22, 13, 13] : [7, 14, 22, 25, 17, 15]
     }
   ];
+  const reviewTopics = groupReviewItems(result.reviewItems ?? []);
+  if (reviewTopics.length) {
+    const plain = value => String(value ?? '').replace(/\bATLAS\b/g, 'the assessment');
+    tables.push({
+      caption: 'Sources & Checks - Review items',
+      headers: ['Route / stop / source', 'Review and action'],
+      rows: reviewTopics.map(topic => {
+        const explanation = describeReviewTopic(topic, { plannerServiceSummaries: services, stops: result.stops });
+        const scope = [topic.routes?.length ? `Route ${topic.routes.join(', ')}` : 'Assessment',
+          topic.stop ? reviewStopLabel(result, topic.stop) : null, plannerSourceLabel(topic.source)].filter(Boolean).join(' · ');
+        const timing = topic.items.map(item => item.message).filter(message => /^Calendar not confirmed(?: \(additional\))?:/i.test(message));
+        return [scope, [explanation.heading, explanation.what, explanation.impact, ...timing, explanation.action].map(plain).join(' ')];
+      }), widths: [30, 70]
+    });
+  }
   if (result.provenance?.timetables?.tflIbusSourceState === 'intentionally-omitted') {
     tables.push({
       caption: 'Table 3.4 - Bus Data Details',

@@ -37,7 +37,7 @@ jobs:
       actions: read
       contents: read
     env:
-      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+      SPRINT18_APPLICATION_COMMIT_SHA: 29f8c94caf15956964c645a8e34c72231f3f6ebb
     steps:
       - name: Check out qualification code for historical regression
         uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
       contents: read
     env:
       ATLAS_NODE: node
-      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+      SPRINT18_APPLICATION_COMMIT_SHA: 29f8c94caf15956964c645a8e34c72231f3f6ebb
       QUALIFICATION_RUN_ID: ${{ github.run_id }}
       QUALIFICATION_RUN_ATTEMPT: ${{ github.run_attempt }}
       QUALIFICATION_COMMIT: ${{ github.sha }}
@@ -244,11 +244,19 @@ jobs:
           set -euo pipefail
           python tools/atlas-bus-data/verify_retained_qualification.py authenticate --producer-run "$RESUME_PREPARED"
           test ! -e pages-site
-          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
-          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind diagnostics
-          cmp retained-prepared/qualification-evidence/candidate-validation.json retained-diagnostics/candidate-validation.json
-          mv retained-prepared/pages-site pages-site
-          cp retained-diagnostics/deterministic-atlas-suite.log qualification-evidence/deterministic-atlas-suite.log
+          if [[ "$RESUME_PREPARED" == "49819470700" ]]; then
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind qualified-prepared
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind qualified-input
+            python tools/atlas-bus-data/assemble_retained_qualified_candidate.py \
+              --prepared retained-prepared/pages-site --inputs retained-qualified-input \
+              --site pages-site --evidence qualification-evidence
+          else
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind diagnostics
+            cmp retained-prepared/qualification-evidence/candidate-validation.json retained-diagnostics/candidate-validation.json
+            mv retained-prepared/pages-site pages-site
+            cp retained-diagnostics/deterministic-atlas-suite.log qualification-evidence/deterministic-atlas-suite.log
+          fi
       - name: Reject mixed resume selectors
         shell: bash
         env:
@@ -256,7 +264,7 @@ jobs:
           PREPARED_RUN: ${{ inputs.resume_prepared_run_id }}
         run: |
           set -euo pipefail
-          [[ -z "$PREPARED_RUN" || ( "$PREPARED_RUN" == "49762622801" && -z "$RAW_RUN" ) ]]
+          [[ -z "$PREPARED_RUN" || ( ( "$PREPARED_RUN" == "49762622801" || "$PREPARED_RUN" == "49819470700" ) && -z "$RAW_RUN" ) ]]
       - name: Prepare isolated candidate workspace
         if: inputs.resume_prepared_run_id == ''
         run: |
@@ -452,10 +460,27 @@ jobs:
             exit 1
           fi
       - name: Validate complete prepared candidate and record exact identity
+        if: inputs.resume_prepared_run_id != '49819470700'
         run: python tools/atlas-bus-data/validate_candidate.py --site-root pages-site --report qualification-evidence/candidate-validation.json
+      - name: Revalidate finalized retained candidate without changing its identity
+        if: inputs.resume_prepared_run_id == '49819470700'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/atlas-bus-data/validate_candidate.py --site-root pages-site --report qualification-evidence/restored-candidate-validation.json > /dev/null
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('qualification-evidence')
+          a=json.loads((root/'restored-candidate-validation.json').read_text())
+          b=json.loads((root/'candidate-validation.json').read_text())
+          assert a['candidateIdentity'].pop('statusManifestSha256') == '9c394e9956092a5d34abb080213923fe82488162eadca3e35fda8a19d46cca6a'
+          assert b['candidateIdentity'].pop('statusManifestSha256') == '77da70c4e0366b307d232e0edb7ffcc40f90480c424344e12919b38d10faa649'
+          assert a == b, 'Restored structural evidence differs from the original producer'
+          PY
 
       - name: Compare restored structural validation with original producer evidence
-        if: inputs.resume_prepared_run_id != ''
+        if: inputs.resume_prepared_run_id == '49762622801'
         run: |
           python -c 'import json; from pathlib import Path; a=json.loads(Path("qualification-evidence/candidate-validation.json").read_text()); b=json.loads(Path("retained-diagnostics/candidate-validation.json").read_text()); assert a==b, "Restored candidate validation differs from the producer report"'
       # Keep a recoverable copy of the national payload before any downstream qualification gate.
@@ -521,6 +546,10 @@ jobs:
               --test-log qualification-evidence/current-deterministic-atlas-suite.log \
               --workflow-path .github/workflows/atlas-bus-production-qualification.yml \
               --job-name 'Production qualification only' --output qualification-evidence/current-github-run-evidence.json
+            if [[ "$PREPARED_RUN" == "49819470700" ]]; then
+              # Original producer evidence was authenticated and restored unchanged.
+              exit 0
+            fi
             producer_run=49762622801
             producer_sha=bbaba2bf15e1230d3c1ed1014c340f8490b8e3c6
           else
@@ -535,6 +564,7 @@ jobs:
             --job-name 'Production qualification only' --output qualification-evidence/github-run-evidence.json
 
       - name: Measure both five-root balanced publication banks
+        if: inputs.resume_prepared_run_id != '49819470700'
         run: >-
           node tools/atlas-data-publication/measure-both-banks.mjs
           --candidate-site pages-site
@@ -543,7 +573,13 @@ jobs:
           --primary-output qualification-evidence/capacity-primary-bank.json
           --alternate-output qualification-evidence/capacity-alternate-bank.json
 
+      - name: Verify retained technical eligibility
+        if: inputs.resume_prepared_run_id == '49819470700'
+        run: >-
+          python tools/atlas-bus-data/revalidate_retained_qualified_candidate.py
+          --site pages-site --evidence qualification-evidence
       - name: Finalize candidate technical eligibility
+        if: inputs.resume_prepared_run_id != '49819470700'
         shell: bash
         run: |
           set -euo pipefail
@@ -559,7 +595,7 @@ jobs:
         if: inputs.resume_prepared_run_id != ''
         env:
           GH_READ_TOKEN: ${{ github.token }}
-        run: python tools/atlas-bus-data/verify_retained_qualification.py execution --producer-run 49762622801
+        run: python tools/atlas-bus-data/verify_retained_qualification.py execution --producer-run "${{ inputs.resume_prepared_run_id }}"
       - name: Retain finalized qualification inputs for isolated lifecycle job
         uses: actions/upload-artifact@v4
         with:
@@ -588,7 +624,7 @@ jobs:
       actions: read
       contents: read
     env:
-      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+      SPRINT18_APPLICATION_COMMIT_SHA: 29f8c94caf15956964c645a8e34c72231f3f6ebb
       SPRINT18_ROLLBACK_COMMIT_SHA: 6a0605da41c83c3d2501fe6c7824e8b74c3636b2
     steps:
       - name: Check out exact qualification commit for lifecycle rehearsal
@@ -630,10 +666,17 @@ jobs:
         if: inputs.resume_prepared_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+          PREPARED_RUN: ${{ inputs.resume_prepared_run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
+          python tools/atlas-bus-data/verify_retained_qualification.py authenticate --producer-run "$PREPARED_RUN"
+          if [[ "$PREPARED_RUN" == "49819470700" ]]; then
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind qualified-prepared
+          else
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
+          fi
           test ! -e pages-site
           mv retained-prepared/pages-site pages-site
       - name: Restore finalized status and qualification evidence
@@ -681,7 +724,7 @@ jobs:
       - name: Create isolated qualification checkpoint
         env:
           QUALIFICATION_PRODUCER_RUN: ${{ inputs.resume_prepared_run_id || github.run_id }}
-          QUALIFICATION_PRODUCER_SHA: ${{ inputs.resume_prepared_run_id && 'bbaba2bf15e1230d3c1ed1014c340f8490b8e3c6' || github.sha }}
+          QUALIFICATION_PRODUCER_SHA: ${{ inputs.resume_prepared_run_id == '49819470700' && 'e0f193f39b9877a6f087ee09cfda121fff804afc' || inputs.resume_prepared_run_id && 'bbaba2bf15e1230d3c1ed1014c340f8490b8e3c6' || github.sha }}
         run: >-
           python tools/atlas-bus-data/create_qualification_checkpoint.py
           --site-root pages-site
@@ -724,7 +767,7 @@ jobs:
       actions: read
       contents: read
     env:
-      SPRINT18_APPLICATION_COMMIT_SHA: 19587ab65b59ec80a3d6026901b7f04cf8281558
+      SPRINT18_APPLICATION_COMMIT_SHA: 29f8c94caf15956964c645a8e34c72231f3f6ebb
     steps:
       - name: Check out exact qualification commit for checkpoint recovery
         uses: actions/checkout@v4
@@ -762,10 +805,17 @@ jobs:
         if: inputs.resume_prepared_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+          PREPARED_RUN: ${{ inputs.resume_prepared_run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
+          python tools/atlas-bus-data/verify_retained_qualification.py authenticate --producer-run "$PREPARED_RUN"
+          if [[ "$PREPARED_RUN" == "49819470700" ]]; then
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind qualified-prepared
+          else
+            python tools/atlas-bus-data/restore_authenticated_qualification_artifact.py --download-kind prepared
+          fi
           test ! -e pages-site
           mv retained-prepared/pages-site pages-site
       - name: Restore exact checkpoint and final status overlay

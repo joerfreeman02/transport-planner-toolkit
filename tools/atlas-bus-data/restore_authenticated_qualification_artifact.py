@@ -11,6 +11,10 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ARTIFACTS = {
+    'qualified-prepared': (17019933624, '5dfe75eb4d4251403b064caa985876dde0a9f67fa8a5bc4a0b3b9fa48efee67d', 4198472261,
+                           'retained-prepared', ['pages-site/atlas/data', 'pages-site/atlas/config/atlas-release.json', 'qualification-evidence/candidate-validation.json']),
+    'qualified-input': (17022240313, '956f1761768e346791027c735e412bba2e7987d3e8b6010d4214d6026da9c76d', 9629959,
+                        'retained-qualified-input', ['pages-site/atlas/data/status/manifest.json', 'qualification-evidence']),
     "run75": (12275615359, "5cad24e0a47a4c77a8ec8616d746bf9f538404420fcb9505f297607632e1a471", 2549732499,
               "retained-run75", ["candidate-site", "review-checkpoint"]),
     "prepared": (16993115726, "8b6cf20cb8e560dd2d765a923f5a6380f1248c5b4cfdeb1d64f7394822eeb488", 4045760039,

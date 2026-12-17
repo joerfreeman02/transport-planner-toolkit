@@ -155,7 +155,9 @@ try {
 
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage();
-  await page.clock.install({ time: new Date(`${candidateAssessmentDate}T12:00:00Z`) });
+  const assessmentClock = new Date(Math.max(Date.parse(`${candidateAssessmentDate}T12:00:00Z`), Date.parse(sourceStatus.candidateGeneratedAt) + 60000));
+  assert.equal(assessmentClock.toISOString().slice(0, 10), candidateAssessmentDate, 'Assessment clock must remain on the selected source-valid date.');
+  await page.clock.install({ time: assessmentClock });
   const pageErrors = [];
   const ibusRequests = [];
   const tflResponses = [];

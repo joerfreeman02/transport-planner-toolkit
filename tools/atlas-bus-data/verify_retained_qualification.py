@@ -29,11 +29,19 @@ def read(path):
 
 
 def main():
+    global PRODUCER_RUN, PRODUCER_SHA, ARTIFACTS
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["authenticate", "execution"])
     parser.add_argument("--producer-run", required=True)
     parser.add_argument("--evidence-root", type=Path, default=Path("qualification-evidence"))
     args = parser.parse_args()
+    if args.producer_run == '49819470700':
+        PRODUCER_RUN = '49819470700'
+        PRODUCER_SHA = 'e0f193f39b9877a6f087ee09cfda121fff804afc'
+        ARTIFACTS = {
+            '17019933624': ('atlas-prepared-candidate-49819470700-1', '5dfe75eb4d4251403b064caa985876dde0a9f67fa8a5bc4a0b3b9fa48efee67d'),
+            '17022240313': ('atlas-qualification-input-49819470700-1', '956f1761768e346791027c735e412bba2e7987d3e8b6010d4214d6026da9c76d'),
+        }
     if args.producer_run != PRODUCER_RUN or os.environ.get("GITHUB_REPOSITORY") != REPOSITORY:
         raise SystemExit("Only the reviewed retained national candidate is authorised.")
     token = os.environ["GH_READ_TOKEN"]
@@ -50,6 +58,10 @@ def main():
     matches = [job for job in jobs if job["name"] == "Production qualification only"]
     required = {"Validate complete prepared candidate and record exact identity", "Run deterministic ATLAS checks",
                 "Retain prepared national candidate before downstream qualification"}
+    if PRODUCER_RUN == '49819470700':
+        required |= {'Measure both five-root balanced publication banks', 'Finalize candidate technical eligibility',
+                     'Retain finalized qualification inputs for isolated lifecycle job',
+                     'Exercise Sprint 18 Browser and Word outputs against acquired candidate'}
     if len(matches) != 1:
         raise SystemExit("Retained producer job is ambiguous.")
     succeeded = {s["name"] for s in matches[0]["steps"] if s.get("status") == "completed" and s.get("conclusion") == "success"}
@@ -79,6 +91,9 @@ def main():
     if len(matches) != 1:
         raise SystemExit("Resumed qualification job is ambiguous.")
     succeeded = {s["name"] for s in matches[0]["steps"] if s.get("status") == "completed" and s.get("conclusion") == "success"}
+    if PRODUCER_RUN == '49819470700':
+        required.discard('Finalize candidate technical eligibility')
+        required.add('Verify retained technical eligibility')
     if not required <= succeeded:
         raise SystemExit("Resumed qualification gates are not independently confirmed.")
     historical = [job for job in jobs if job["name"] == "Protected Run 75 application regression"]
@@ -95,6 +110,13 @@ def main():
             or current_evidence.get("state") != "passed"
             or current_evidence.get("testLogSha256") != digest(evidence / "current-deterministic-atlas-suite.log")):
         raise SystemExit("Current deterministic evidence is not bound to the resumed execution.")
+    if PRODUCER_RUN == '49819470700':
+        current_eligibility = read(evidence / 'current-eligibility-revalidation.json')
+        if (current_eligibility.get('schema') != 'atlas-retained-eligibility-revalidation-v1'
+                or current_eligibility.get('state') != 'passed'
+                or current_eligibility.get('originalEvidenceSha256') != digest(evidence / 'eligibility-evidence.json')
+                or current_eligibility.get('producerRunId') != PRODUCER_RUN):
+            raise SystemExit('Current retained-candidate eligibility was not independently revalidated.')
     result = {"schema": "atlas-resumed-qualification-execution-v1", "state": "passed",
               "repository": REPOSITORY, "runId": current_id, "runAttempt": "1", "commitSha": current_sha,
               "ref": "refs/heads/main", "jobId": str(matches[0]["id"]),
@@ -106,6 +128,8 @@ def main():
               "applicationAuditSha256": digest(evidence / "sprint18-app-candidate-adapter-runtime-audit.json"),
               "currentGithubEvidenceSha256": digest(evidence / "current-github-run-evidence.json"),
               "currentDeterministicLogSha256": digest(evidence / "current-deterministic-atlas-suite.log")}
+    if PRODUCER_RUN == '49819470700':
+        result['currentEligibilitySha256'] = digest(evidence / 'current-eligibility-revalidation.json')
     (evidence / "qualification-execution.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Bound resumed qualification {current_id} at {current_sha} to producer {PRODUCER_RUN}.")
 

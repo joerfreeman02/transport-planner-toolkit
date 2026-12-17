@@ -50,9 +50,11 @@ def source_record(sources: dict, name: str) -> dict:
     return item
 
 
-def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement: Path, *, alternate_measurement: Path | None = None, mode: str = "production", publication_version: str | None = None, application_commit_sha: str | None = None, require_fresh_sources: bool = False) -> dict:
+def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement: Path, *, alternate_measurement: Path | None = None, mode: str = "production", publication_version: str | None = None, application_commit_sha: str | None = None, require_fresh_sources: bool = False, verify_only: bool = False, status_snapshot: Path | None = None) -> dict:
+    if status_snapshot is not None and not verify_only:
+        raise ValueError("A retained status snapshot may only be used for read-only verification.")
     data = site / "atlas/data"
-    status_path = data / "status/manifest.json"
+    status_path = status_snapshot or data / "status/manifest.json"
     bus_path = data / "bus/manifest.json"
     tnds_path = data / "bus-tnds/manifest.json"
     nptg_path = data / "nptg/manifest.json"
@@ -326,7 +328,7 @@ def finalize(site: Path, validation: Path, run_evidence_path: Path, measurement:
             "optionalEnrichment": {"tflIbus": {**ibus_state, "manifestSha256": ibus_hash}},
         },
     }
-    if mode == "production":
+    if mode == "production" and not verify_only:
         status["successfulRefreshAt"] = generated_at
         status["plannerEligible"] = True
         # The Sprint 18 runtime loader requires an explicit, truthful

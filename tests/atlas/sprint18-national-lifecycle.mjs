@@ -93,7 +93,9 @@ async function assess(rootDir, expectedApp, expectedVersion, phase) {
     preferredPort: port, maximumPort: port, tflIbusProfile: 'optional-preview', openBrowser: false });
   const page = await browser.newPage();
   try {
-    await page.clock.install({ time: new Date(date + 'T12:00:00Z') });
+    const assessmentClock = new Date(Math.max(Date.parse(date + 'T12:00:00Z'), Date.parse(sourceStatus.candidateGeneratedAt) + 60000));
+    assert.equal(assessmentClock.toISOString().slice(0, 10), date, 'Assessment clock must stay on the selected date.');
+    await page.clock.install({ time: assessmentClock });
     await mockMapTiles(page);
     await mockAccessRouting(page);
     await page.route('https://nominatim.openstreetmap.org/**', route => route.fulfill({

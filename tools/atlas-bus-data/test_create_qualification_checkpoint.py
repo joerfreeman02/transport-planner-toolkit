@@ -49,6 +49,12 @@ class QualificationCheckpointTests(unittest.TestCase):
         write_json(self.evidence / "sprint18-app-candidate-runtime-audit.json", {
             "schema": "atlas-s2d1-real-candidate-runtime-audit-v1",
             "sourceAcquisition": False, "publicationAttempted": False, "deploymentAttempted": False,
+            "runtimeQualification": {"applicationCommitSha": "b" * 40, "isolatedOnly": True},
+            "browser": {"releaseIdentity": {"sourceRevision": "b" * 40, "worktreeDirty": False},
+                        "siteConfirmedThroughUi": True, "assessmentSettingsReachedThroughUi": True,
+                        "sourcesAndChecksVisible": True, "pageErrors": [],
+                        "wordExport": {"validDocxArchive": True, "serviceRows": 1},
+                        "standaloneMap": {"validPdf": True, "page": "A3 landscape"}},
             "readiness": {"outcome": "READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE", "failureCount": 0}
         })
         original_status = {"schema": "atlas-bus-refresh-status-v1", "status": "validated", "validation": "passed",
@@ -154,6 +160,19 @@ class QualificationCheckpointTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Sprint 18 application runtime audit"):
             create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
                               run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
+
+    def test_rejects_audit_for_a_different_app_or_without_real_exports(self):
+        audit_path = self.evidence / "sprint18-app-candidate-runtime-audit.json"
+        original = json.loads(audit_path.read_text(encoding="utf-8"))
+        for field in ("application", "word", "map"):
+            audit = json.loads(json.dumps(original))
+            if field == "application": audit["runtimeQualification"]["applicationCommitSha"] = "c" * 40
+            if field == "word": audit["browser"]["wordExport"]["serviceRows"] = 0
+            if field == "map": audit["browser"]["standaloneMap"]["validPdf"] = False
+            write_json(audit_path, audit)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Sprint 18 application runtime audit"):
+                create_checkpoint(self.site, self.evidence, self.banks_path, run_id=RUN,
+                                  run_attempt="1", commit_sha=COMMIT, application_commit_sha="b" * 40, ref="refs/heads/main")
 
     def test_resumed_execution_must_bind_both_producer_and_current_test_evidence(self):
         adapter = self.evidence / "sprint18-app-candidate-adapter-runtime-audit.json"

@@ -69,12 +69,23 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
     if eligibility.get("state") != "passed" or eligibility.get("mode") != "production":
         raise ValueError("Production finalizer evidence is absent or did not pass.")
     application_suite_log = evidence_root / "sprint18-application-suite.log"
+    browser = application_audit.get("browser") or {}
+    release_identity = browser.get("releaseIdentity") or {}
+    word = browser.get("wordExport") or {}
+    map_export = browser.get("standaloneMap") or {}
+    runtime = application_audit.get("runtimeQualification") or {}
     if (application_audit.get("schema") != "atlas-s2d1-real-candidate-runtime-audit-v1"
             or application_audit.get("readiness", {}).get("outcome") != "READY_FOR_TECHNICAL_DIRECTOR_REVIEW_BEFORE_MANUAL_ACCEPTANCE"
             or application_audit.get("readiness", {}).get("failureCount") != 0
             or application_audit.get("sourceAcquisition") is not False
             or application_audit.get("publicationAttempted") is not False
             or application_audit.get("deploymentAttempted") is not False
+            or runtime.get("applicationCommitSha") != application_commit_sha or runtime.get("isolatedOnly") is not True
+            or release_identity.get("sourceRevision") != application_commit_sha or release_identity.get("worktreeDirty") is not False
+            or browser.get("siteConfirmedThroughUi") is not True or browser.get("assessmentSettingsReachedThroughUi") is not True
+            or browser.get("sourcesAndChecksVisible") is not True or browser.get("pageErrors") != []
+            or word.get("validDocxArchive") is not True or not isinstance(word.get("serviceRows"), int) or word["serviceRows"] < 1
+            or map_export.get("validPdf") is not True or map_export.get("page") != "A3 landscape"
             or not application_suite_log.is_file()
             or "ATLAS Alpha.15 deterministic suite passed." not in application_suite_log.read_text(encoding="utf-8", errors="replace")):
         raise ValueError("Exact Sprint 18 application runtime audit or completed application regression suite is missing or failed.")
@@ -141,8 +152,17 @@ def create_checkpoint(site: Path, evidence_root: Path, banks_path: Path, *, run_
             raise ValueError(f"Required retained qualification evidence is missing: {filename}.")
     execution_path = evidence_root / "qualification-execution.json"
     execution = None
+    if run_id in ('49819470700', '49762622801') and not execution_path.is_file():
+        raise ValueError('Resumed qualification requires independently verified current execution evidence.')
     if execution_path.exists():
         execution = read_json(execution_path)
+        if run_id == '49819470700':
+            current_path = evidence_root / 'current-eligibility-revalidation.json'
+            current = read_json(current_path)
+            if (current.get('schema') != 'atlas-retained-eligibility-revalidation-v1' or current.get('state') != 'passed'
+                    or current.get('producerRunId') != run_id or current.get('originalEvidenceSha256') != sha256(evidence_root / 'eligibility-evidence.json')
+                    or execution.get('currentEligibilitySha256') != sha256(current_path)):
+                raise ValueError('Current retained eligibility is not bound to this checkpoint.')
         if (execution.get("schema") != "atlas-resumed-qualification-execution-v1"
                 or execution.get("state") != "passed"
                 or execution.get("repository") != "joerfreeman02/transport-planner-toolkit"

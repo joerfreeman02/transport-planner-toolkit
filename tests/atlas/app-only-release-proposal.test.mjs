@@ -4,12 +4,10 @@ const workflow = (await fs.readFile(new URL('../../.github/workflows/atlas-app-o
 assert.match(workflow, /^on:\s*\n\s+workflow_dispatch:/m);
 assert.doesNotMatch(workflow, /^\s+(?:push|schedule):/m);
 assert.match(workflow, /authorize_publication:\s*[\s\S]*?default: false/);
-assert.match(workflow, /github\.ref == 'refs\/heads\/main' && inputs\.authorize_publication == true/);
-assert.match(workflow, /assert-reviewed-candidate\.mjs --pin-only "\$APP_SHA"[\s\S]*git fetch --no-tags origin "\$APP_SHA"[\s\S]*assert-reviewed-candidate\.mjs "\$APP_SHA"/);
-assert.match(workflow, /fetch-last-known-good\.mjs[^\n]+https:\/\/joerfreeman02\.github\.io\/atlas-bus-data\/active\.json/);
-assert.match(workflow, /renderAtlasDataSourcesModule\(config\)/);
-assert.match(workflow, /pointer_sha256=\$\(sha256sum last-known-good\/active-runtime-pointer\.json/);
-assert.match(workflow, /Check the independent data pointer before deployment[\s\S]*?assert-runtime-pointer\.mjs[\s\S]*?actions\/deploy-pages@v4/);
-assert.match(workflow, /Verify the independent data pointer remains unchanged[\s\S]*?assert-runtime-pointer\.mjs/);
+assert.match(workflow, /github\.ref == 'refs\/heads\/main' && github\.event_name == 'workflow_dispatch' && inputs\.authorize_publication == true && github\.run_attempt == 1/);
+assert.match(workflow, /assert-reviewed-candidate\.mjs --pin-only "[^"]+"[\s\S]*git fetch --no-tags origin[\s\S]*assert-reviewed-candidate\.mjs "[^"]+"/);
+assert.match(workflow, /assert-qualification-evidence\.mjs metadata[\s\S]*actions\/download-artifact@v4[\s\S]*assert-qualification-evidence\.mjs checkpoint/);
+assert.match(workflow, /app-only-release-preparation\.test\.mjs[\s\S]*prepare-app-only-release\.mjs prepare/);
+assert.match(workflow, /assert-runtime-pointer\.mjs[\s\S]*actions\/deploy-pages@v4[\s\S]*assert-runtime-pointer\.mjs/);
 assert.doesNotMatch(workflow, /refresh_bus_data\.py|publish-bank\.mjs|publish-snapshot\.mjs|runtime-activation\.mjs --config/);
-console.log('PASS proposed app-only workflow remains manual, pinned, data-independent and approval gated.');
+console.log('PASS proposed app-only workflow remains manual, pinned, independently qualified, data-independent and approval gated.');

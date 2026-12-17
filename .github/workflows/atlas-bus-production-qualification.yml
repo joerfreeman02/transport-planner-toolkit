@@ -37,7 +37,7 @@ jobs:
       actions: read
       contents: read
     env:
-      SPRINT18_APPLICATION_COMMIT_SHA: 6e025d18bbb083b4234fed28e028c57c3ecc5dc5
+      SPRINT18_APPLICATION_COMMIT_SHA: 4bb428b516b2d13f8b0007fc4415400f501d44e7
     steps:
       - name: Check out qualification code for historical regression
         uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
       contents: read
     env:
       ATLAS_NODE: node
-      SPRINT18_APPLICATION_COMMIT_SHA: 6e025d18bbb083b4234fed28e028c57c3ecc5dc5
+      SPRINT18_APPLICATION_COMMIT_SHA: 4bb428b516b2d13f8b0007fc4415400f501d44e7
       QUALIFICATION_RUN_ID: ${{ github.run_id }}
       QUALIFICATION_RUN_ATTEMPT: ${{ github.run_attempt }}
       QUALIFICATION_COMMIT: ${{ github.sha }}
@@ -624,7 +624,7 @@ jobs:
       actions: read
       contents: read
     env:
-      SPRINT18_APPLICATION_COMMIT_SHA: 6e025d18bbb083b4234fed28e028c57c3ecc5dc5
+      SPRINT18_APPLICATION_COMMIT_SHA: 4bb428b516b2d13f8b0007fc4415400f501d44e7
       SPRINT18_ROLLBACK_COMMIT_SHA: 6a0605da41c83c3d2501fe6c7824e8b74c3636b2
     steps:
       - name: Check out exact qualification commit for lifecycle rehearsal
@@ -767,7 +767,7 @@ jobs:
       actions: read
       contents: read
     env:
-      SPRINT18_APPLICATION_COMMIT_SHA: 6e025d18bbb083b4234fed28e028c57c3ecc5dc5
+      SPRINT18_APPLICATION_COMMIT_SHA: 4bb428b516b2d13f8b0007fc4415400f501d44e7
     steps:
       - name: Check out exact qualification commit for checkpoint recovery
         uses: actions/checkout@v4

@@ -42,7 +42,16 @@ try {
   const stop = page.locator('#evidenceRows tr[data-stop-id]').filter({ has: page.locator('td[data-label="Map reference"]').filter({ hasText: new RegExp(`^${ref}$`) }) });
   const stopId = await stop.getAttribute('data-stop-id');
   const stopName = (await stop.locator('td[data-label="Stop name"] strong').innerText()).trim();
-  await stop.locator('input[type=checkbox]').click();
+  const stableToggle = async (input, id) => {
+    await input.scrollIntoViewIfNeeded(); await input.focus();
+    const top = await page.evaluate(() => window.scrollY);
+    await input.press('Space');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const state = await page.evaluate(() => ({ top: window.scrollY, id: document.activeElement?.closest('tr')?.dataset.stopId || document.activeElement?.closest('tr')?.dataset.serviceId }));
+    assert.equal(state.id, id, 'Keyboard focus remains on the selected record.');
+    assert.ok(Math.abs(state.top - top) <= 3, `Viewport moved from ${top} to ${state.top}`);
+  };
+  await stableToggle(stop.locator('input[type=checkbox]'), stopId);
   const after = await service.locator('td[data-label="Served at"]').innerText();
   assert.ok(!after.includes(stopName));
   assert.notEqual(before, after);
@@ -51,15 +60,18 @@ try {
   assert.equal(await stopsPanel.evaluate(e => e.open), true, 'Excluded stops open by default');
   await stopsPanel.locator('summary').click();
   assert.equal(await stopsPanel.evaluate(e => e.open), false, 'Stops can be collapsed manually');
-  await service.locator('input[type=checkbox]').click();
+  await stableToggle(service.locator('input[type=checkbox]'), serviceId);
   assert.equal(await page.locator(`#serviceRows tr[data-service-id="${serviceId}"]`).count(), 0);
   assert.equal(await page.locator('.excluded-choices').filter({ has: page.locator(`tr[data-stop-id="${stopId}"]`) }).count(), 1, 'Repeated rendering must not leave stale excluded stops.');
   const servicesPanel = page.locator('.excluded-choices').filter({ hasText: 'Services excluded' });
   assert.equal(await servicesPanel.evaluate(e => e.open), true, 'Excluded services open by default');
   assert.equal(await stopsPanel.evaluate(e => e.open), false, 'Manual collapse survives rerendering');
-  await page.locator(`.excluded-choices tr[data-service-id="${serviceId}"] input`).click();
+  await servicesPanel.locator('summary').click();
+  assert.equal(await servicesPanel.evaluate(e => e.open), false, 'Services can be collapsed manually');
+  await servicesPanel.locator('summary').click();
+  await stableToggle(page.locator(`.excluded-choices tr[data-service-id="${serviceId}"] input`), serviceId);
   await stopsPanel.locator('summary').click();
-  await page.locator(`.excluded-choices tr[data-stop-id="${stopId}"] input`).click();
+  await stableToggle(page.locator(`.excluded-choices tr[data-stop-id="${stopId}"] input`), stopId);
   assert.equal(await page.locator(`#evidenceRows tr[data-stop-id="${stopId}"]`).count(), 1);
   console.log('PASS selection updates map and served-at evidence and permits reselection.');
 } finally {

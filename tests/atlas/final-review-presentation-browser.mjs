@@ -48,8 +48,8 @@ try {
   assert.equal(await topic.locator('.review-topic-evidence li').count(), 9, 'All original records remain available.');
   await page.locator('#goToExportBottom').click();
   const ack = page.locator('#plannerReviewAcknowledgement'); assert.ok(await ack.isVisible());
-  await page.locator('#exportBusWord').click();
-  assert.match(await page.locator('#exportStatus').innerText(), /acknowledge/i);
+  assert.equal(await page.locator('#exportBusWord').isEnabled(), false, 'Word export stays gated before acknowledgement.');
+  assert.equal(await page.locator('#exportAssessmentMap').isEnabled(), false, 'A3 export stays gated before acknowledgement.');
   await ack.check();
   const wordWait = page.waitForEvent('download'); await page.locator('#exportBusWord').click();
   const word = await wordWait; const xml = unzipDocument(await readFile(await word.path()));

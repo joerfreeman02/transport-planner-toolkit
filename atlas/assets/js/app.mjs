@@ -773,8 +773,7 @@ function labelledReviewNote(labelText, value, className) {
 
 function excludedChoices(tableBody, label) {
   const wrapper = tableBody.closest('.table-wrap');
-  const previous = wrapper?.nextElementSibling;
-  if (previous?.classList.contains('excluded-choices')) previous.remove();
+  wrapper?.parentElement?.querySelector(':scope > .excluded-choices')?.remove();
   const details = document.createElement('details');
   details.className = 'excluded-choices';
   details.hidden = true;
@@ -839,7 +838,7 @@ function renderAssessment(result) {
     });
     appendCell(row, 'Include', include);
     const scopedStop = scopedReport.stops.find(item => stopKey(item) === stopKey(stop));
-+    appendCell(row, 'Map reference', plannerStopLabel(scopedStop || stop));
+    appendCell(row, 'Map reference', plannerStopLabel(scopedStop || stop));
     const stopCell = document.createElement('span');
     const stopName = document.createElement('strong'); stopName.textContent = displayName;
     const mapLink = document.createElement('a'); mapLink.href = googleMapsUrl(stop); mapLink.target = '_blank'; mapLink.rel = 'noopener noreferrer'; mapLink.textContent = 'Open in Google Maps';

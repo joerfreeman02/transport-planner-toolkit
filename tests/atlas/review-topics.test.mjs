@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describeReviewDiagnostics, describeReviewTopic, groupReviewItems, plannerSourceLabel, reviewStopLabel } from '../../src/atlas/domain/review-topics.mjs';
+import { describeReviewDiagnostics, describeReviewTopic, groupReviewItems, plannerSourceLabel, reviewStopLabel, reviewTopicTimingEvidence } from '../../src/atlas/domain/review-topics.mjs';
 
 const terminalMessage = 'Frozen BODS data at this selected terminal does not retain stop-time boarding or alighting roles; verify the operator timetable before formal use.';
 const records = [
@@ -21,6 +21,24 @@ assert.notEqual(topics.find(topic => topic.stop === 'STOP-B'), grouped, 'differe
 assert.notEqual(topics.find(topic => topic.source === 'TfL'), grouped, 'different sources stay separate');
 assert.equal(topics.filter(topic => topic.source === 'TNDS').length, 1, 'same scoped calendar cause can be one topic across affected routes');
 assert.equal(groupReviewItems([records[0]]).length, 1, 'a single-issue assessment remains concise');
+
+const calendarBase = { code: 'service-source-evidence', route: '66', stop: 'STOP-C', source: 'BODS', severity: 'warning', actionability: 'review' };
+const calendarRecords = [
+  { ...calendarBase, id: 'general', message: 'Operating days could not be fully confirmed; check the timetable before use.' },
+  { ...calendarBase, id: 'weekday', message: 'Calendar not confirmed (additional): Mon-Fri: 3 journeys/day' },
+  { ...calendarBase, id: 'saturday', message: 'Calendar not confirmed (additional): Sat: 2 journeys/day' },
+  { ...calendarBase, id: 'duplicate', message: 'Calendar not confirmed (additional): Sat: 2 journeys/day' }
+];
+const calendarTopics = groupReviewItems([...calendarRecords,
+  { ...calendarRecords[1], id: 'other-route', route: '67' },
+  { ...calendarRecords[1], id: 'other-stop', stop: 'STOP-D' },
+  { ...calendarRecords[1], id: 'other-source', source: 'TNDS' },
+  { ...calendarBase, id: 'conflict', message: 'Route 66 operating-day records conflicted; verify the operator timetable before formal use.' }
+]);
+assert.equal(calendarTopics.length, 5, 'calendar issues remain separate across route, stop, source and conflict type');
+assert.deepEqual(calendarTopics[0].items, calendarRecords, 'all original calendar records remain available');
+assert.deepEqual(reviewTopicTimingEvidence(calendarTopics[0]), [calendarRecords[1].message, calendarRecords[2].message], 'distinct timing profiles remain visible once');
+assert.match(describeReviewTopic(calendarTopics[0]).impact, /remain unconfirmed/);
 
 const stop440 = { id: '210021703440', name: 'Bus Station', indicator: 'C', displayDirection: 'Stop C', mapReference: 'B' };
 const stop420 = { id: '210021703420', name: 'Bus Station', indicator: 'B', displayDirection: 'Stop B', mapReference: 'A' };

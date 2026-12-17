@@ -3,7 +3,7 @@ import { formatPlannerDistance } from './planner-distance.mjs';
 import { buildServicePresentation, formatServiceOriginDestination } from '../domain/bus-service-assessment.mjs';
 import { buildBusTimetablePresentationNote, plannerRouteDisplayNumber, PLANNER_METHODOLOGY_NOTE, PLANNER_TERMINUS_PRESENTATION_NOTE } from '../domain/bus-planner-summary.mjs';
 import { isOtherNearbyStopRecord, plannerFacingServiceNote, plannerNotesForDisplay, plannerTimingLines } from '../domain/bus-source-presentation.mjs';
-import { groupReviewItems, describeReviewTopic, reviewStopLabel, plannerSourceLabel } from '../domain/review-topics.mjs';
+import { groupReviewItems, describeReviewTopic, reviewStopLabel, plannerSourceLabel, reviewTopicTimingEvidence } from '../domain/review-topics.mjs';
 import { withNumericMapReferences } from './bus-map-references.mjs';
 
 function text(value) { return String(value ?? '').trim(); }
@@ -179,7 +179,7 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
         const explanation = describeReviewTopic(topic, { plannerServiceSummaries: services, stops: result.stops });
         const scope = [topic.routes?.length ? `Route ${topic.routes.join(', ')}` : 'Assessment',
           topic.stop ? reviewStopLabel(result, topic.stop) : null, plannerSourceLabel(topic.source)].filter(Boolean).join(' · ');
-        const timing = topic.items.map(item => item.message).filter(message => /^Calendar not confirmed(?: \(additional\))?:/i.test(message));
+        const timing = reviewTopicTimingEvidence(topic);
         return [scope, [explanation.heading, explanation.what, explanation.impact, ...timing, explanation.action].map(plain).join(' ')];
       }), widths: [30, 70]
     });

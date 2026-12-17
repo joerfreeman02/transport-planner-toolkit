@@ -29,7 +29,7 @@ import { buildBusTimetablePresentationNote, plannerRouteDisplayNumber, plannerSe
 import { buildServicePresentation, formatServiceOriginDestination } from '../../../src/atlas/domain/bus-service-assessment.mjs';
 import { buildStopDiscoverySourceLabel, buildTimetableSourcePresentation, isOtherNearbyStopRecord, partialTimetableQualification, plannerFacingServiceNote, plannerServiceNoteForDisplay, stopRoutesPresentation, plannerNotesForDisplay, plannerTimingLines } from '../../../src/atlas/domain/bus-source-presentation.mjs';
 import { plannerStopWarning, recommendedBusStop } from '../../../src/atlas/domain/bus-planner-trust.mjs';
-import { describeReviewDiagnostics, describeReviewTopic, groupReviewItems, plannerSourceLabel, reviewStopLabel } from '../../../src/atlas/domain/review-topics.mjs';
+import { describeReviewDiagnostics, describeReviewTopic, groupReviewItems, plannerSourceLabel, reviewStopLabel, reviewTopicTimingEvidence } from '../../../src/atlas/domain/review-topics.mjs';
 import { downloadWordDocument } from '../../../assets/js/word-export.js';
 
 const $ = id => document.getElementById(id);
@@ -777,6 +777,7 @@ function excludedChoices(tableBody, label) {
   const details = document.createElement('details');
   details.className = 'excluded-choices';
   details.dataset.selectionKind = label;
+  details.open = true;
   details.hidden = true;
   const summary = document.createElement('summary');
   const table = document.createElement('table');
@@ -1128,7 +1129,15 @@ function renderAssessment(result, { selectionUpdate = false } = {}) {
       const evidenceList = document.createElement('ul');
       topic.items.forEach(item => { const evidence = document.createElement('li'); evidence.textContent = reviewItemText(item); evidenceList.append(evidence); });
       raw.append(rawSummary, sourceReference, evidenceList);
-      detail.append(summary, what, impact, action, raw); line.append(detail); list.append(line);
+      const timing = reviewTopicTimingEvidence(topic);
+      detail.append(summary, what, impact);
+      if (timing.length) {
+        const timingHeading = document.createElement('strong'); timingHeading.textContent = 'Unconfirmed timing records';
+        const timingList = document.createElement('ul');
+        timing.forEach(message => { const entry = document.createElement('li'); entry.textContent = message; timingList.append(entry); });
+        detail.append(timingHeading, timingList);
+      }
+      detail.append(action, raw); line.append(detail); list.append(line);
     });
     plannerChecks.append(heading, list);
   }
@@ -1200,10 +1209,10 @@ function updateSelectionPresentation() {
   const active = document.activeElement;
   const row = active?.closest('tr[data-stop-id], tr[data-service-id]');
   const stopId = row?.dataset.stopId, serviceId = row?.dataset.serviceId;
-  const open = new Set([...document.querySelectorAll('.excluded-choices[open]')].map(item => item.dataset.selectionKind));
+  const panelStates = new Map([...document.querySelectorAll('.excluded-choices')].map(item => [item.dataset.selectionKind, item.open]));
   renderAssessment(currentBusResult, { selectionUpdate: true });
   taskStatus.update({ phase: currentBusResult.status, reviewCount: selectedResult().reviewItems?.length ?? 0 });
-  document.querySelectorAll('.excluded-choices').forEach(item => { if (open.has(item.dataset.selectionKind)) item.open = true; });
+  document.querySelectorAll('.excluded-choices').forEach(item => { item.open = panelStates.get(item.dataset.selectionKind) ?? true; });
   const selector = stopId ? `tr[data-stop-id="${CSS.escape(stopId)}"] input`
     : serviceId ? `tr[data-service-id="${CSS.escape(serviceId)}"] input` : null;
   if (selector) {

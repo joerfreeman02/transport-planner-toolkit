@@ -152,7 +152,7 @@ export function describeReviewTopic(topic, context = {}) {
     return Object.freeze({
       heading: 'Operating days need checking',
       what: `${source} does not fully establish the operating calendar for ${routeText} at ${stopText}.`,
-      impact: 'The service table shows confirmed timing information only. Additional journeys have unconfirmed operating days.',
+      impact: 'The service table shows confirmed timing information only. Operating days for the affected records remain unconfirmed.',
       action: 'Check the operator timetable for the applicable days before relying on these journeys.',
       evidenceBased: true
     });
@@ -234,6 +234,17 @@ function topicMessage(item) {
   return text(item?.message).replace(routePattern(item?.route), 'route {route}');
 }
 
+function isUnconfirmedCalendar(item) {
+  return item?.code === 'service-source-evidence' && Boolean(text(item.route) && text(item.stop) && text(item.source))
+    && /^(?:Operating days could not be fully confirmed(?:[;.]|$)|Calendar not confirmed(?: \(additional\))?:)/i.test(text(item.message));
+}
+
+// Keep each distinct timing statement available in both presentation formats.
+export function reviewTopicTimingEvidence(topic) {
+  return [...new Set((topic?.items ?? []).map(item => text(item?.message))
+    .filter(message => /^Calendar not confirmed(?: \(additional\))?:/i.test(message)))];
+}
+
 /**
  * Group repeated review records only when cause, source, and exact StopPoint
  * scope agree. The returned records are the original objects, unchanged.
@@ -241,8 +252,12 @@ function topicMessage(item) {
 export function groupReviewItems(items = []) {
   const groups = new Map();
   for (const item of items) {
-    const key = [item?.code, item?.source, item?.stop, topicMessage(item)]
-      .map(value => text(value).toLowerCase()).join('|');
+    // A calendar's separate frequency and period lines describe the same review
+    // issue. Keep their route, physical stop, source and original records intact.
+    const keyParts = isUnconfirmedCalendar(item)
+      ? [item.code, item.source, item.stop, item.route, item.severity, item.actionability, 'unconfirmed-calendar']
+      : [item?.code, item?.source, item?.stop, topicMessage(item)];
+    const key = keyParts.map(value => text(value).toLowerCase()).join('|');
     const group = groups.get(key) ?? { key, code: item?.code ?? 'other', source: item?.source ?? 'source not supplied', stop: item?.stop ?? null, message: topicMessage(item), items: [] };
     group.items.push(item);
     groups.set(key, group);

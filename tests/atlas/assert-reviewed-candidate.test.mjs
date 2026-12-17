@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { assertReviewedCandidate } from '../../tools/atlas-release/assert-reviewed-candidate.mjs';
+import fs from 'node:fs/promises';
+const manifest = JSON.parse(await fs.readFile(new URL('../../tools/atlas-release/reviewed-application-candidate.json', import.meta.url)));
+assert.equal(assertReviewedCandidate(manifest.candidateSha, manifest, manifest.changedPaths), true);
+assert.throws(() => assertReviewedCandidate('0'.repeat(40), manifest, manifest.changedPaths), /pinned/);
+assert.throws(() => assertReviewedCandidate(manifest.candidateSha, manifest, [...manifest.changedPaths, 'unreviewed.mjs']), /delta/);
+assert.throws(() => assertReviewedCandidate(manifest.candidateSha, manifest, manifest.changedPaths.slice(1)), /delta/);
+assert.throws(() => assertReviewedCandidate(manifest.candidateSha, { ...manifest, changedPaths:[...manifest.changedPaths, manifest.changedPaths[0]] }), /unique/);
+console.log('PASS exact reviewed candidate pin and changed-path rejection controls.');

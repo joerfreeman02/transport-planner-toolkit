@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { assertRuntimePointer } from '../../tools/atlas-release/assert-runtime-pointer.mjs';
+const pointer = { schema:'atlas-data-activation-v1', publicationVersion:'qualification-1' };
+const digest = createHash('sha256').update(`${JSON.stringify(pointer,null,2)}\n`).digest('hex');
+assert.equal(assertRuntimePointer(pointer, digest), true);
+assert.throws(() => assertRuntimePointer({ ...pointer, publicationVersion:'qualification-2' }, digest), /changed/);
+assert.throws(() => assertRuntimePointer({ ...pointer, qualificationMode:'isolated-test' }, digest), /production pointer/);
+assert.throws(() => assertRuntimePointer(pointer, ''), /digest/);
+console.log('PASS independent pointer identity and production-isolation controls.');

@@ -37,7 +37,16 @@ export function scopeBusAssessment(result, selectedStops, selectedServices) {
   const rawRecords = rows.flatMap(row => (row.rawServiceSummaries ?? []).flatMap(summary => summary.rawServiceSummaries ?? []));
   const uniqueRecords = [...new Map(rawRecords.map(record => [String(record.id), record])).values()];
   const routes = new Set(rows.flatMap(routeNumbers));
-  const inSelection = item => (!item.stop || ids.has(String(item.stop))) && (!item.route || routes.has(String(item.route)));
+  const originalRoutes = new Set(originalRows.flatMap(routeNumbers));
+  // A terminal-only source record can require review without a departing row.
+  // Retain its evidence at selected stops. Explicitly excluded rows stay excluded.
+  const inSelection = item => {
+    if (item.stop && !ids.has(String(item.stop))) return false;
+    if (!item.route || routes.has(String(item.route))) return true;
+    if (originalRoutes.has(String(item.route))) return false;
+    return stops.some(stop => (!item.stop || stopId(stop) === String(item.stop))
+      && (stop.routes ?? []).map(String).includes(String(item.route)));
+  };
   return { ...result, assessmentScope: 'selected', stops: scopedStops, serviceSummaries: buildServiceSummaries(scopedStops, uniqueRecords), plannerServiceSummaries: rows,
     reviewItems: (result.reviewItems ?? []).filter(inSelection), reviewDiagnostics: (result.reviewDiagnostics ?? []).filter(inSelection) };
 }

@@ -1202,6 +1202,7 @@ function updateSelectionPresentation() {
   const stopId = row?.dataset.stopId, serviceId = row?.dataset.serviceId;
   const open = new Set([...document.querySelectorAll('.excluded-choices[open]')].map(item => item.dataset.selectionKind));
   renderAssessment(currentBusResult, { selectionUpdate: true });
+  taskStatus.update({ phase: currentBusResult.status, reviewCount: selectedResult().reviewItems?.length ?? 0 });
   document.querySelectorAll('.excluded-choices').forEach(item => { if (open.has(item.dataset.selectionKind)) item.open = true; });
   const selector = stopId ? `tr[data-stop-id="${CSS.escape(stopId)}"] input`
     : serviceId ? `tr[data-service-id="${CSS.escape(serviceId)}"] input` : null;
@@ -1345,7 +1346,7 @@ async function loadStops(forceRefresh, mode = lastAssessmentMode, { skipScope = 
     }
     renderAssessment(result);
     syncRadiusCircle(result.provenance.stops?.actualDiscoveryRadiusMetres ?? result.provenance.stops?.radiusMetres ?? selectedRadius());
-    const reviewCount = result.reviewItems?.length ?? 0;
+    const reviewCount = selectedResult()?.reviewItems?.length ?? 0;
     taskStatus.update({ phase: result.status, reviewCount });
     $('stopStatus').hidden = true;
   } catch {
@@ -1583,7 +1584,7 @@ $('findStops').addEventListener('click', () => loadStops(false, 'full'));
 $('refreshStops').addEventListener('click', () => loadStops(true, lastAssessmentMode));
 $('exportBusWord').addEventListener('click', exportBusWord);
 $('clearRoutes').addEventListener('click', clearRouteLines);
-$('recommendedSelection').addEventListener('click', () => { selectionInitialised = false; renderAssessment(currentBusResult); });
+$('recommendedSelection').addEventListener('click', () => { selectionInitialised = false; updateSelectionPresentation(); });
   $('selectAllRows').addEventListener('click', () => { selectedStopIds = new Set((currentBusResult?.stops ?? []).filter(stop => !isOtherNearbyStopRecord(stop)).map(stopKey)); selectedServiceIds = new Set((currentBusResult?.plannerServiceSummaries ?? currentBusResult?.serviceSummaries ?? []).map(serviceKey)); selectionInitialised = true; updateSelectionPresentation(); });
 $('clearAllRows').addEventListener('click', () => { selectedStopIds = new Set(); selectedServiceIds = new Set(); selectionInitialised = true; updateSelectionPresentation(); });
 $('toggleDetailedEvidence').addEventListener('click', () => { detailedEvidenceVisible = !detailedEvidenceVisible; renderAssessment(currentBusResult); });

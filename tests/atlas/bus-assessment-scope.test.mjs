@@ -57,5 +57,10 @@ assert.ok(!JSON.stringify(word).includes('First stop'));
 assert.equal(scopeBusAssessment(original, new Set(['A', 'B']), new Set()).plannerServiceSummaries.length, 0);
 assert.deepEqual(scopeBusAssessment(original, new Set(['A', 'B']), new Set()).stops[0].routes, []);
 assert.equal(scopeBusAssessment(original, new Set(['A', 'B']), all).plannerServiceSummaries.length, 2);
+const terminalReview = { ...original, stops: [{ ...stops[0], routes: ['10','20','99'] }, stops[1]],
+  reviewItems: [{ route:'99', stop:'A', code:'calendar-conflict' }, { route:'20', stop:'A', code:'calendar-conflict' }] };
+const selectedTen = scopeBusAssessment(terminalReview, new Set(['A']), new Set([ten.id]));
+assert.deepEqual(selectedTen.reviewItems.map(item => item.route), ['99'], 'Retain a terminal source disagreement while excluding a deliberately deselected service.');
+assert.equal(scopeBusAssessment(terminalReview, new Set(['B']), all).reviewItems.length, 0, 'Remove review evidence for an excluded stop.');
 assert.equal(JSON.stringify(original), snapshot, 'Selection must leave source evidence unchanged.');
 console.log('Planner distance and reversible assessment-scope controls passed.');

@@ -19,6 +19,18 @@ on:
         description: Exact GitHub SHA-256 digest of the recorded TfL replay artifact
         required: true
         type: string
+      qualification_run_id:
+        description: Successful production-qualification workflow run for this exact main commit
+        required: true
+        type: string
+      qualification_artifact_id:
+        description: Exact retained qualification evidence artifact ID
+        required: true
+        type: string
+      qualification_artifact_digest:
+        description: Exact SHA-256 digest of the qualification evidence artifact
+        required: true
+        type: string
       approved_live_data_identity_sha256:
         description: Independently approved SHA-256 of the currently published data identity manifest
         required: true
@@ -82,6 +94,40 @@ jobs:
           git cat-file -e "$APP_SHA^{commit}"
           node tools/atlas-release/assert-reviewed-candidate.mjs "$APP_SHA"
           echo "APP_SHA=$APP_SHA" >> "$GITHUB_ENV"
+      - name: Authenticate the successful exact-main qualification run and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.qualification_run_id }}
+          ARTIFACT_ID: ${{ inputs.qualification_artifact_id }}
+          ARTIFACT_DIGEST: ${{ inputs.qualification_artifact_digest }}
+          MAIN_SHA: ${{ github.sha }}
+          APP_SHA: ${{ inputs.application_commit_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$ARTIFACT_ID" =~ ^[0-9]+$ && "$ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/qualification-metadata"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/qualification-metadata/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/qualification-metadata/artifact.json"
+          node tools/atlas-release/assert-qualification-evidence.mjs metadata "$RUNNER_TEMP/qualification-metadata" \
+            "$RUN_ID" "$ARTIFACT_ID" "$ARTIFACT_DIGEST" "$MAIN_SHA" "$APP_SHA"
+      - name: Restore authenticated qualification evidence
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.qualification_artifact_id }}
+          run-id: ${{ inputs.qualification_run_id }}
+          repository: joerfreeman02/transport-planner-toolkit
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: qualified-evidence
+      - name: Bind lifecycle and recovery evidence to the pinned application
+        env:
+          RUN_ID: ${{ inputs.qualification_run_id }}
+          ARTIFACT_ID: ${{ inputs.qualification_artifact_id }}
+          ARTIFACT_DIGEST: ${{ inputs.qualification_artifact_digest }}
+          MAIN_SHA: ${{ github.sha }}
+          APP_SHA: ${{ inputs.application_commit_sha }}
+        run: node tools/atlas-release/assert-qualification-evidence.mjs checkpoint qualified-evidence "$RUN_ID" "$ARTIFACT_ID" "$ARTIFACT_DIGEST" "$MAIN_SHA" "$APP_SHA"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.application_commit_sha }}

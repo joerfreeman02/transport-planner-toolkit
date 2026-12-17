@@ -4,9 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       application_commit_sha:
-        description: Exact reviewed application commit
+        description: Exact reviewed forward or rollback application commit
         required: true
         type: string
+      operation:
+        description: Select the reviewed forward release or rehearsed application rollback
+        required: true
+        default: release
+        type: choice
+        options:
+          - release
+          - rollback
       qualification_run_id:
         description: Successful qualification run on this exact main commit
         required: true
@@ -24,7 +32,12 @@ on:
         required: true
         type: string
       authorize_publication:
-        description: Explicit Product Owner approval for this exact release
+        description: Explicit Product Owner approval for the forward release
+        required: true
+        default: false
+        type: boolean
+      authorize_rollback:
+        description: Explicit Product Owner approval for the application rollback
         required: true
         default: false
         type: boolean
@@ -37,9 +50,12 @@ concurrency:
   group: atlas-bus-pages
   cancel-in-progress: false
 
+env:
+  QUALIFIED_APP_SHA: 141b3ff9c68a7abdc1c6470173a267f35d48a555
+
 jobs:
   prepare:
-    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.authorize_publication == true && github.run_attempt == 1
+    if: github.repository == 'joerfreeman02/transport-planner-toolkit' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && ((inputs.operation == 'release' && inputs.authorize_publication == true && inputs.authorize_rollback != true) || (inputs.operation == 'rollback' && inputs.authorize_rollback == true && inputs.authorize_publication != true))
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -61,25 +77,27 @@ jobs:
       - name: Pin the reviewed application before checkout
         env:
           APP_SHA: ${{ inputs.application_commit_sha }}
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          node tools/atlas-release/assert-reviewed-candidate.mjs --pin-only "$APP_SHA"
+          node tools/atlas-release/assert-release-target.mjs target "$OPERATION" "$APP_SHA"
           git fetch --no-tags origin "$APP_SHA"
-          node tools/atlas-release/assert-reviewed-candidate.mjs "$APP_SHA"
+          git fetch --no-tags origin "$QUALIFIED_APP_SHA"
+          node tools/atlas-release/assert-reviewed-candidate.mjs "$QUALIFIED_APP_SHA"
+          git merge-base --is-ancestor "$APP_SHA" "$QUALIFIED_APP_SHA"
       - name: Authenticate successful exact-main qualification
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.qualification_run_id }}
           ARTIFACT_ID: ${{ inputs.qualification_artifact_id }}
           DIGEST: ${{ inputs.qualification_artifact_digest }}
-          APP_SHA: ${{ inputs.application_commit_sha }}
           MAIN_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/qualification-metadata"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/qualification-metadata/run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/qualification-metadata/artifact.json"
-          node tools/atlas-release/assert-qualification-evidence.mjs metadata "$RUNNER_TEMP/qualification-metadata" "$RUN_ID" "$ARTIFACT_ID" "$DIGEST" "$MAIN_SHA" "$APP_SHA"
+          node tools/atlas-release/assert-qualification-evidence.mjs metadata "$RUNNER_TEMP/qualification-metadata" "$RUN_ID" "$ARTIFACT_ID" "$DIGEST" "$MAIN_SHA" "$QUALIFIED_APP_SHA"
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ inputs.qualification_artifact_id }}
@@ -93,9 +111,14 @@ jobs:
           RUN_ID: ${{ inputs.qualification_run_id }}
           ARTIFACT_ID: ${{ inputs.qualification_artifact_id }}
           DIGEST: ${{ inputs.qualification_artifact_digest }}
-          APP_SHA: ${{ inputs.application_commit_sha }}
           MAIN_SHA: ${{ github.sha }}
-        run: node tools/atlas-release/assert-qualification-evidence.mjs checkpoint qualified-evidence "$RUN_ID" "$ARTIFACT_ID" "$DIGEST" "$MAIN_SHA" "$APP_SHA"
+          APP_SHA: ${{ inputs.application_commit_sha }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          node tools/atlas-release/assert-qualification-evidence.mjs checkpoint qualified-evidence "$RUN_ID" "$ARTIFACT_ID" "$DIGEST" "$MAIN_SHA" "$QUALIFIED_APP_SHA"
+          node tools/atlas-release/assert-release-target.mjs evidence "$OPERATION" "$APP_SHA" qualified-evidence
+          node tools/atlas-release/assert-release-target.mjs live "$OPERATION" "$APP_SHA"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.application_commit_sha }}
@@ -131,7 +154,7 @@ jobs:
 
   deploy:
     needs: prepare
-    if: needs.prepare.result == 'success' && inputs.authorize_publication == true && github.ref == 'refs/heads/main'
+    if: needs.prepare.result == 'success' && github.ref == 'refs/heads/main' && ((inputs.operation == 'release' && inputs.authorize_publication == true && inputs.authorize_rollback != true) || (inputs.operation == 'rollback' && inputs.authorize_rollback == true && inputs.authorize_publication != true))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -150,7 +173,12 @@ jobs:
       - name: Confirm data pointer is unchanged immediately before deployment
         env:
           EXPECTED: ${{ needs.prepare.outputs.pointer_sha256 }}
-        run: node tools/atlas-release/assert-runtime-pointer.mjs "$EXPECTED"
+          OPERATION: ${{ inputs.operation }}
+          APP_SHA: ${{ inputs.application_commit_sha }}
+        run: |
+          set -euo pipefail
+          node tools/atlas-release/assert-runtime-pointer.mjs "$EXPECTED"
+          node tools/atlas-release/assert-release-target.mjs live "$OPERATION" "$APP_SHA"
       - uses: actions/deploy-pages@v4
 
   verify:

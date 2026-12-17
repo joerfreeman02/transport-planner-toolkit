@@ -2,6 +2,7 @@
   "schema": "atlas-reviewed-application-candidate-v1",
   "reviewedApplicationSha": "4bb428b516b2d13f8b0007fc4415400f501d44e7",
   "candidateSha": "141b3ff9c68a7abdc1c6470173a267f35d48a555",
+  "rollbackApplicationSha": "6a0605da41c83c3d2501fe6c7824e8b74c3636b2",
   "changedPaths": [
     "atlas/assets/js/app.mjs",
     "src/atlas/domain/review-topics.mjs",

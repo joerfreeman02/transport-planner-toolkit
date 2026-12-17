@@ -4,8 +4,11 @@ const workflow = (await fs.readFile(new URL('../../.github/workflows/atlas-app-o
 assert.match(workflow, /^on:\s*\n\s+workflow_dispatch:/m);
 assert.doesNotMatch(workflow, /^\s+(?:push|schedule):/m);
 assert.match(workflow, /authorize_publication:\s*[\s\S]*?default: false/);
-assert.match(workflow, /github\.ref == 'refs\/heads\/main' && github\.event_name == 'workflow_dispatch' && inputs\.authorize_publication == true && github\.run_attempt == 1/);
-assert.match(workflow, /assert-reviewed-candidate\.mjs --pin-only "[^"]+"[\s\S]*git fetch --no-tags origin[\s\S]*assert-reviewed-candidate\.mjs "[^"]+"/);
+assert.match(workflow, /github\.ref == 'refs\/heads\/main' && github\.event_name == 'workflow_dispatch' && github\.run_attempt == 1/);
+assert.match(workflow, /assert-release-target\.mjs target "[^"]+" "[^"]+"[\s\S]*git fetch --no-tags origin[\s\S]*assert-reviewed-candidate\.mjs "[^"]+"/);
+assert.match(workflow, /authorize_rollback:\s*[\s\S]*?default: false/);
+assert.match(workflow, /inputs\.operation == 'rollback' && inputs\.authorize_rollback == true && inputs\.authorize_publication != true/);
+assert.match(workflow, /assert-release-target\.mjs evidence[\s\S]*assert-release-target\.mjs live/);
 assert.match(workflow, /assert-qualification-evidence\.mjs metadata[\s\S]*actions\/download-artifact@v4[\s\S]*assert-qualification-evidence\.mjs checkpoint/);
 assert.match(workflow, /app-only-release-preparation\.test\.mjs[\s\S]*prepare-app-only-release\.mjs prepare/);
 assert.match(workflow, /assert-runtime-pointer\.mjs[\s\S]*actions\/deploy-pages@v4[\s\S]*assert-runtime-pointer\.mjs/);

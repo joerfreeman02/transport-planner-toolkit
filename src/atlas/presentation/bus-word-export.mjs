@@ -1,3 +1,5 @@
+import { plannerServiceNoteForDisplay } from '../domain/bus-source-presentation.mjs';
+import { formatPlannerDistance } from './planner-distance.mjs';
 import { buildServicePresentation, formatServiceOriginDestination } from '../domain/bus-service-assessment.mjs';
 import { buildBusTimetablePresentationNote, plannerRouteDisplayNumber, PLANNER_METHODOLOGY_NOTE, PLANNER_TERMINUS_PRESENTATION_NOTE } from '../domain/bus-planner-summary.mjs';
 import { isOtherNearbyStopRecord, plannerFacingServiceNote } from '../domain/bus-source-presentation.mjs';
@@ -41,7 +43,9 @@ export function buildBusTransportStatement(result, { services = result?.plannerS
     ? `in the nearest logical stop group at ${text(nearestGroupName)}`
     : 'within the assessed area';
   const nearestConclusion = result?.nearestGroup?.conclusion;
-  const first = serviceCount
+  const first = result?.assessmentScope === 'selected' && !serviceCount
+    ? `${count} bus stop${count === 1 ? ' is' : 's are'} included in the assessment.`
+    : serviceCount
     ? `A total of ${count} bus stop${count === 1 ? ' is' : 's are'} located ${population}, providing access to ${routeNumbers.length} bus route${routeNumbers.length === 1 ? '' : 's'} across ${serviceCount} timetable service pattern${serviceCount === 1 ? '' : 's'}${connectionText}.`
     : nearestConclusion === 'NO_CURRENT_MATCH'
       ? `${count} bus stop${count === 1 ? ' is' : 's are'} located ${population}. No current timetable match was established for this group; this does not establish that no public bus service operates there where source coverage is incomplete.`
@@ -49,8 +53,8 @@ export function buildBusTransportStatement(result, { services = result?.plannerS
         ? `${count} bus stop${count === 1 ? ' is' : 's are'} located ${population}. Timetable evidence for this group remained unresolved, and a farther group was not substituted.`
         : `${count} bus stop${count === 1 ? ' is' : 's are'} located ${population}. No usable timetable evidence was available for the selected stops.`;
   const second = serviceCount
-    ? `Services operate at a range of frequencies${hasQualifications ? ', with material qualifications shown alongside the relevant rows' : ''}. Assessed stops are summarised in Table 3.2; principal destinations, typical frequencies and operating periods are provided in Table 3.3.`
-    : 'The stops and their access information are summarised in Table 3.2.';
+    ? `Table 3.2 summarises the assessed stops. Table 3.3 lists principal destinations, typical frequencies and operating periods${hasQualifications ? ', with relevant service restrictions and qualifications' : ''}.`
+    : 'Table 3.2 summarises the selected stops and their access information.';
   return `${first}\n\n${second}`;
 }
 
@@ -60,9 +64,9 @@ function remapStopReference(value, references) {
 
 function accessText(route) {
   if (route?.status !== 'routed') return 'Route unavailable';
-  const distance = Math.round(Number(route.distanceMetres));
+  const distance = formatPlannerDistance(route.distanceMetres);
   const minutes = Math.max(1, Math.round(Number(route.durationSeconds) / 60));
-  return `${distance.toLocaleString('en-GB')} m · ${minutes} min${minutes === 1 ? '' : 's'}`;
+  return `${distance || 'Distance unavailable'} · ${minutes} min${minutes === 1 ? '' : 's'}`;
 }
 
 function principalLocationsText(service) {
@@ -137,10 +141,8 @@ export function buildBusWordTables(result, { includeMap = true } = {}) {
         service.typicalFrequencyText || 'Frequency unavailable',
         (service.operatingPeriodLines ?? []).join('\n')
     ]);
-    const duplicateTerminusNote = service.plannerNotes?.terminus && /\broute terminus\b/i.test(text(service.serviceNote));
-    const structuredQualificationNote = /^(?:school[- ]day(?:s)?(?:[- ]only)?(?: journeys? only| service)?|runs? on school days only|operates? during term time only|term[- ]time service|runs? on non-school days only|non-school days only|operates? on holidays only|operating days could not be fully confirmed)(?:;.*)?\.?$/i.test(text(service.serviceNote));
-    const visibleServiceNote = plannerFacingServiceNote(service.serviceNote);
-    if (visibleServiceNote && !duplicateTerminusNote && !structuredQualificationNote) serviceRows.push(noteRow(`Service note: ${visibleServiceNote}`));
+    const visibleServiceNote = plannerServiceNoteForDisplay(service);
+    if (visibleServiceNote) serviceRows.push(noteRow(`Service note: ${visibleServiceNote}`));
     const plannerAnnotations = hasPlannerSummary ? plannerAnnotationRows(service) : [];
     const next = services[index + 1];
     if (hasPlannerSummary && (!next || next.publicRouteFamilyKey !== service.publicRouteFamilyKey)) {

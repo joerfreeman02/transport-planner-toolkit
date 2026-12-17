@@ -170,3 +170,17 @@ export function buildStopDiscoverySourceLabel(provenance = {}) {
   if (tflAvailable) return STOP_PRESENTATION_LABELS.tfl;
   return 'Bus stop sources unavailable';
 }
+
+// Suppress only sentences already expressed by the structured row. Keep any
+// remaining restrictions and evidence qualifications in their original order.
+export function plannerServiceNoteForDisplay(service = {}) {
+  const key = value => normalizeBusText(String(value ?? '')).toLowerCase()
+    .replace(/^(?:route terminus|additional services|short workings|service qualification|circular service|review note):\s*/u, '')
+    .replace(/[^a-z0-9]+/gu, ' ').trim();
+  const structured = new Set([
+    ...Object.values(service.plannerNotes ?? {}),
+    ...(service.typicalFrequencyLines ?? []), ...(service.operatingPeriodLines ?? [])
+  ].map(key).filter(Boolean));
+  return plannerFacingServiceNote(service.serviceNote).split(/(?<=[.!?])\s+/u)
+    .filter(sentence => sentence && !structured.has(key(sentence))).join(' ');
+}

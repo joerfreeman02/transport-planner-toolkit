@@ -42,7 +42,7 @@ const planner = buildPlannerBusServiceSummaries([
 assert.equal(planner.length, 3, 'main direction, genuine branch and opposite direction remain distinct');
 const main = planner.find(row => row.destination === 'Chingford');
 assert.ok(main);
-assert.equal(main.servedAtText, 'Waltham Cross Bus Station — G · 82 m*\nWaltham Cross Bus Station — H · 120 m');
+assert.equal(main.servedAtText, 'Waltham Cross Bus Station — G · ~80 m*\nWaltham Cross Bus Station — H · ~120 m');
 assert.deepEqual(main.departuresByDay.monday, [360, 420, 480, 540, 600, 660], 'same-stop short-working departures do not inflate the unrestricted principal frequency, while the short working remains represented');
 assert.deepEqual(main.typicalFrequencyLines, ['Mon-Fri: Every ~60 mins', 'Sat: 2 journeys/day', 'Sun: 1 journey/day']);
 assert.match(main.operatingPeriodLines.join(' '), /Sun: Departs approx\. 10:00/);

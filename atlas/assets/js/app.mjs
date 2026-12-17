@@ -1,3 +1,5 @@
+import { formatPlannerDistance } from '../../../src/atlas/presentation/planner-distance.mjs';
+import { scopeBusAssessment } from '../../../src/atlas/domain/bus-assessment-scope.mjs';
 import { createSiteSelector } from '../../../src/atlas/application/site-selector.mjs';
 import { SITE_LOCATION_METHODS } from '../../../src/atlas/domain/site.mjs';
 import { isGreaterLondonPoint } from '../../../src/atlas/domain/geography.mjs';
@@ -25,7 +27,7 @@ import { buildAssessmentMapPdf } from '../../../src/atlas/presentation/bus-map-p
 import { createAtlasTaskStatus } from '../../../src/atlas/presentation/atlas-task-status.mjs';
 import { buildBusTimetablePresentationNote, plannerRouteDisplayNumber, plannerServiceSummariesForResult, PLANNER_TERMINUS_PRESENTATION_NOTE } from '../../../src/atlas/domain/bus-planner-summary.mjs';
 import { buildServicePresentation, formatServiceOriginDestination } from '../../../src/atlas/domain/bus-service-assessment.mjs';
-import { buildStopDiscoverySourceLabel, buildTimetableSourcePresentation, isOtherNearbyStopRecord, partialTimetableQualification, plannerFacingServiceNote, stopRoutesPresentation } from '../../../src/atlas/domain/bus-source-presentation.mjs';
+import { buildStopDiscoverySourceLabel, buildTimetableSourcePresentation, isOtherNearbyStopRecord, partialTimetableQualification, plannerFacingServiceNote, plannerServiceNoteForDisplay, stopRoutesPresentation } from '../../../src/atlas/domain/bus-source-presentation.mjs';
 import { plannerStopWarning, recommendedBusStop } from '../../../src/atlas/domain/bus-planner-trust.mjs';
 import { describeReviewDiagnostics, describeReviewTopic, groupReviewItems, plannerSourceLabel, reviewStopLabel } from '../../../src/atlas/domain/review-topics.mjs';
 import { downloadWordDocument } from '../../../assets/js/word-export.js';
@@ -167,13 +169,8 @@ function stopKey(stop) { return String(stop?.id || stop?.sourceId || ''); }
 function serviceKey(service) { return String(service?.id || `${service?.routeNumber}|${service?.operator}|${service?.origin}|${service?.destination}`); }
 function selectedResult() {
   if (!currentBusResult) return null;
-  const stops = currentBusResult.stops.filter(stop => selectedStopIds.has(stopKey(stop)));
-  const stopIds = new Set(stops.map(stopKey));
-  const sourceServices = plannerServiceSummariesForResult(currentBusResult);
-  const plannerServiceSummaries = sourceServices.filter(service => selectedServiceIds.has(serviceKey(service)) && service.stopIds?.some(id => stopIds.has(String(id))));
-  const serviceSummaries = currentBusResult.serviceSummaries.filter(service => service.stopIds?.some(id => stopIds.has(String(id))));
-  const report = { ...currentBusResult, stops, serviceSummaries, plannerServiceSummaries };
-  report.wording = assessmentWording(report, plannerServiceSummaries);
+  const report = scopeBusAssessment(currentBusResult, selectedStopIds, selectedServiceIds);
+  report.wording = assessmentWording(report, report.plannerServiceSummaries);
   return report;
 }
 
@@ -543,7 +540,7 @@ function googleMapsUrl(stop) {
 function formatAccess(route) {
   if (route?.status !== 'routed') return 'Route unavailable';
   const minutes = Math.max(1, Math.round(route.durationSeconds / 60));
-  return `${route.distanceMetres.toLocaleString('en-GB')} m · ${minutes} min${minutes === 1 ? '' : 's'}`;
+  return `${formatPlannerDistance(route.distanceMetres) || 'Distance unavailable'} · ${minutes} min${minutes === 1 ? '' : 's'}`;
 }
 
 function clearRouteLines() {
@@ -774,23 +771,49 @@ function labelledReviewNote(labelText, value, className) {
 }
 
 
+function excludedChoices(tableBody, label) {
+  const wrapper = tableBody.closest('.table-wrap');
+  const previous = wrapper?.nextElementSibling;
+  if (previous?.classList.contains('excluded-choices')) previous.remove();
+  const details = document.createElement('details');
+  details.className = 'excluded-choices';
+  details.hidden = true;
+  const summary = document.createElement('summary');
+  const table = document.createElement('table');
+  table.className = tableBody.parentElement.className;
+  const header = tableBody.parentElement.querySelector('thead')?.cloneNode(true);
+  if (header) table.append(header);
+  const body = document.createElement('tbody');
+  table.append(body); details.append(summary, table); wrapper?.after(details);
+  return { body, finish() {
+    const count = body.children.length;
+    details.hidden = !count;
+    summary.textContent = `${label} excluded from the report (${count})`;
+  } };
+}
+
 function renderAssessment(result) {
   currentBusResult = result;
   result = withNumericMapReferences(result);
-  const presentedServices = plannerServiceSummariesForResult(result);
+  const originalServices = plannerServiceSummariesForResult(result);
   if (!selectionInitialised) {
     selectedStopIds = new Set(result.stops.filter(recommendedBusStop).map(stopKey));
-    selectedServiceIds = new Set(presentedServices.map(serviceKey));
+    selectedServiceIds = new Set(originalServices.map(serviceKey));
     selectionInitialised = true;
   }
-  for (const service of presentedServices) {
-    if (!service.stopIds?.some(id => selectedStopIds.has(String(id)))) selectedServiceIds.delete(serviceKey(service));
-  }
+  const selectedReport = scopeBusAssessment(result, selectedStopIds, selectedServiceIds);
+  const scopedReport = withNumericMapReferences(selectedReport, { referenceStops: selectedReport.stops });
+  const presentedServices = originalServices.flatMap(service => {
+    const scoped = scopedReport.plannerServiceSummaries.filter(row => serviceKey(row) === serviceKey(service));
+    return scoped.length ? scoped : [service];
+  });
   $('exportBusWord').disabled = false;
   $('exportAssessmentMap').disabled = false;
   const panel = $('evidencePanel');
   const rows = $('evidenceRows');
   const serviceRows = $('serviceRows');
+  const excludedStops = excludedChoices(rows, 'Stops');
+  const excludedServices = excludedChoices(serviceRows, 'Services');
   const detailPanel = $('serviceDetailPanel');
   const detailRows = $('serviceDetailRows');
   const detailToggle = $('toggleDetailedEvidence');
@@ -815,7 +838,8 @@ function renderAssessment(result) {
       updateSelectionPresentation(result);
     });
     appendCell(row, 'Include', include);
-    appendCell(row, 'Map reference', plannerStopLabel(stop));
+    const scopedStop = scopedReport.stops.find(item => stopKey(item) === stopKey(stop));
++    appendCell(row, 'Map reference', plannerStopLabel(scopedStop || stop));
     const stopCell = document.createElement('span');
     const stopName = document.createElement('strong'); stopName.textContent = displayName;
     const mapLink = document.createElement('a'); mapLink.href = googleMapsUrl(stop); mapLink.target = '_blank'; mapLink.rel = 'noopener noreferrer'; mapLink.textContent = 'Open in Google Maps';
@@ -824,14 +848,15 @@ function renderAssessment(result) {
     appendCell(row, 'Direction / indicator', stop.displayDirection);
     const walking = appendCell(row, 'Walking distance / time', formatAccess(stop.walking));
     if (stop.walking.status !== 'routed') walking.classList.add('route-unavailable');
-    appendCell(row, 'Routes recorded or matched at stop', stopRoutesPresentation(stop, { selectedForReport }));
+    appendCell(row, 'Routes recorded or matched at stop', stopRoutesPresentation(scopedStop || stop, { selectedForReport }));
     row.addEventListener('click', event => {
       if (event.target.closest('input, a, button')) return;
       const marker = busStopMarkers.find(candidate => candidate.__atlasStopId === stopKey(stop));
       if (marker) { marker.openPopup(); map.panTo(marker.getLatLng()); }
     });
-    rows.append(row);
+    (selectedForReport ? rows : excludedStops.body).append(row);
   }
+  excludedStops.finish();
   if (!result.stops.some(stop => !isOtherNearbyStopRecord(stop))) {
     const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 6; cell.textContent = 'No authoritative bus stops were found within the selected discovery radius.'; row.append(cell); rows.append(row);
   }
@@ -880,6 +905,7 @@ function renderAssessment(result) {
   presentedServices.forEach((service, index) => {
     const row = document.createElement('tr');
     row.dataset.serviceId = serviceKey(service);
+    row.classList.toggle('diagnostic-candidate', !selectedServiceIds.has(serviceKey(service)) || !service.stopIds?.some(id => selectedStopIds.has(String(id))));
     const supported = service.stopIds?.some(id => selectedStopIds.has(String(id)));
     const include = document.createElement('input'); include.type = 'checkbox'; include.checked = selectedServiceIds.has(serviceKey(service)) && supported; include.disabled = !supported; include.setAttribute('aria-label', `Include route ${service.routeNumber}`);
     include.addEventListener('change', () => {
@@ -902,11 +928,11 @@ function renderAssessment(result) {
     sourceBadge.className = 'timetable-source-badge';
     sourceBadge.textContent = service.timetableSource || '';
     appendCell(row, 'Source', sourceBadge);
-    serviceRows.append(row);
-    const duplicateTerminusNote = service.plannerNotes?.terminus && /\broute terminus\b/i.test(String(service.serviceNote || ''));
-    const structuredQualificationNote = /^(?:school[- ]day(?:s)?(?:[- ]only)?(?: service)?|runs? on school days only|operates? during term time only|term[- ]time service|runs? on non-school days only|non-school days only|operates? on holidays only|operating days could not be fully confirmed)(?:;.*)?\.?$/i.test(String(service.serviceNote || '').trim());
-    const visibleServiceNote = plannerFacingServiceNote(service.serviceNote);
-    if (visibleServiceNote && !duplicateTerminusNote && !structuredQualificationNote) {
+    const selectedForReport = scopedReport.plannerServiceSummaries.some(item => serviceKey(item) === serviceKey(service));
+    (selectedForReport ? serviceRows : excludedServices.body).append(row);
+    if (!selectedForReport) return;
+    const visibleServiceNote = plannerServiceNoteForDisplay(service);
+    if (visibleServiceNote) {
       const noteRow = document.createElement('tr'); noteRow.className = 'service-note';
       const noteCell = document.createElement('td'); noteCell.colSpan = 9;
       const label = document.createElement('strong'); label.textContent = 'Service note: ';
@@ -977,8 +1003,9 @@ function renderAssessment(result) {
       if (!(result.services ?? []).length) detailRows.textContent = 'No detailed timetable records were returned for this assessment.';
     }
   }
-  renderBusStopMarkers(result.stops);
-  const wording = assessmentWording(result, presentedServices.filter(service => selectedServiceIds.has(serviceKey(service)) && service.stopIds?.some(id => selectedStopIds.has(String(id)))));
+  excludedServices.finish();
+  renderBusStopMarkers(scopedReport.stops);
+  const wording = assessmentWording(scopedReport, scopedReport.plannerServiceSummaries);
   $('assessmentWording').textContent = wording;
   $('copyAssessmentWording').disabled = !wording;
   const stopProvenance = result.provenance.stops ?? {};
@@ -988,7 +1015,7 @@ function renderAssessment(result) {
   const foundStopCount = Number(result.discoveredStopCount ?? result.discoveredStops?.length ?? result.stops.length);
   const assessedStopCount = result.stops.filter(stop => !isOtherNearbyStopRecord(stop)).length;
   const stopCountText = foundStopCount !== assessedStopCount ? `${foundStopCount} stops found · ${assessedStopCount} assessed` : `${assessedStopCount} stops assessed`;
-  const selectedServices = presentedServices.filter(service => selectedServiceIds.has(serviceKey(service)) && service.stopIds?.some(id => selectedStopIds.has(String(id))));
+  const selectedServices = scopedReport.plannerServiceSummaries;
   $('evidenceSummary').textContent = `${stopCountText} · ${selectedServices.length} service summar${selectedServices.length === 1 ? 'y' : 'ies'} selected`;
   $('assessmentModeSummary').textContent = result.assessmentMode === 'nearest'
     ? `Nearest stop group · ${result.nearestGroup?.name || 'selected logical stop group'}`
@@ -1159,29 +1186,13 @@ function renderAssessment(result) {
   activateWorkflowStage(5);
 }
 
-function updateSelectionPresentation(result) {
-  currentBusResult = result;
-  const selectedStops = result.stops.filter(stop => selectedStopIds.has(stopKey(stop)));
-  const selectedStopSet = new Set(selectedStops.map(stopKey));
-  const sourceServices = result.plannerServiceSummaries ?? result.serviceSummaries ?? [];
-  const services = sourceServices.filter(service => selectedServiceIds.has(serviceKey(service)) && service.stopIds?.some(id => selectedStopSet.has(String(id))));
-  for (const row of $('evidenceRows').querySelectorAll('tr[data-stop-id]')) row.classList.toggle('diagnostic-candidate', !selectedStopIds.has(row.dataset.stopId));
-  for (const row of $('serviceRows').querySelectorAll('tr[data-service-id]')) {
-    const service = sourceServices.find(item => serviceKey(item) === row.dataset.serviceId);
-    const checkbox = row.querySelector('input[type=checkbox]');
-    if (!service || !checkbox) continue;
-    const supported = service.stopIds?.some(id => selectedStopSet.has(String(id)));
-    checkbox.disabled = !supported;
-    checkbox.checked = Boolean(supported && selectedServiceIds.has(serviceKey(service)));
+function updateSelectionPresentation() {
+  const acknowledged = $('plannerReviewAcknowledgement').checked;
+  renderAssessment(currentBusResult);
+  if (acknowledged) {
+    $('plannerReviewAcknowledgement').checked = true;
+    $('plannerReviewAcknowledgement').dispatchEvent(new Event('change'));
   }
-  const foundStopCount = Number(result.discoveredStopCount ?? result.discoveredStops?.length ?? result.stops.length);
-  const assessedStopCount = result.stops.filter(stop => !isOtherNearbyStopRecord(stop)).length;
-  const stopCountText = foundStopCount !== assessedStopCount ? `${foundStopCount} stops found · ${assessedStopCount} assessed` : `${assessedStopCount} stops assessed`;
-  $('evidenceSummary').textContent = `${stopCountText} · ${services.length} service summar${services.length === 1 ? 'y' : 'ies'} selected`;
-  const wording = assessmentWording(result, services);
-  $('assessmentWording').textContent = wording;
-  $('copyAssessmentWording').disabled = !wording;
-  updateFormalExportAvailability();
 }
 
 async function searchAddress(event) {

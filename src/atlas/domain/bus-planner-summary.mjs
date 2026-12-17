@@ -11,6 +11,7 @@ import {
   selectOperatingPeriodEvidence,
   selectAuthoritativeDepartureEvidence
 } from './bus-service-assessment.mjs';
+import { formatPlannerDistance } from '../presentation/planner-distance.mjs';
 import { calendarProfileLabel, deriveCalendarProfileId } from './service-calendar.mjs';
 import {
   endpointIdentity,
@@ -181,23 +182,7 @@ export function buildBusTimetablePresentationNote(result = {}, rows = []) {
   if (!(rows ?? []).some(row => row?.hasSeparateTimetablePair)) return null;
   const assessmentDate = assessmentDateForBusPresentation(result);
   if (!assessmentDate) return null;
-  const generatedDate = datePart(result?.generatedAt);
-  const retrievalDates = unique([
-    result?.provenance?.stops?.retrievedAt,
-    result?.provenance?.timetables?.retrievedAt
-  ].map(datePart));
-  const preparedSources = [
-    ['BODS', datePart(result?.provenance?.timetables?.dataPreparedAt)],
-    ['TNDS', datePart(result?.provenance?.timetables?.tndsPreparedAt)],
-    ['NaPTAN', datePart(result?.provenance?.stops?.dataPreparedAt)]
-  ].filter(([, date]) => date).map(([source, date]) => `${source} ${date}`);
-  const dateDetails = [
-    generatedDate ? `Assessment generated on ${generatedDate}` : null,
-    `calendar assessment date ${assessmentDate}`,
-    retrievalDates.length ? `application source retrieval ${retrievalDates.join(' and ')}` : null,
-    preparedSources.length ? `prepared datasets ${preparedSources.join(', ')}` : null
-  ].filter(Boolean).join('; ');
-  return `${dateDetails}. Where separate term-time and school-holiday timetables are published, the term-time timetable is shown. Routes marked ${SEPARATE_TIMETABLE_MARKER} have separate timetables. Service validity dates and calendars vary; check each route's source evidence before formal use.`;
+  return `Assessment date ${assessmentDate}. Where separate term-time and school-holiday timetables are published, the term-time timetable is shown. Routes marked ${SEPARATE_TIMETABLE_MARKER} have separate timetables. Service validity dates and operating days vary by route.`;
 }
 
 function directionKey(service) {
@@ -1756,7 +1741,7 @@ function servedAtText(representative) {
   const name = text(stop?.name) || representative.name || 'Representative stop not supplied';
   const indicator = text(stop?.indicator);
   const distance = stop?.walking?.status === 'routed' ? Number(stop.walking.distanceMetres) : Number(stop?.distanceMetres);
-  const suffix = Number.isFinite(distance) ? ' · ' + Math.round(distance).toLocaleString('en-GB') + ' m' : '';
+  const suffix = Number.isFinite(distance) ? ' · ' + formatPlannerDistance(distance) : '';
   return name + (indicator ? ' — ' + indicator : '') + suffix;
 }
 
@@ -2131,7 +2116,7 @@ function plannerStopLabel(stop, { basis = false } = {}) {
   const name = text(stop?.name) || stopId(stop) || 'Selected stop';
   const indicator = text(stop?.indicator);
   const distance = stop?.walking?.status === 'routed' ? Number(stop.walking.distanceMetres) : Number(stop?.distanceMetres);
-  const suffix = Number.isFinite(distance) ? ` · ${Math.round(distance).toLocaleString('en-GB')} m` : '';
+  const suffix = Number.isFinite(distance) ? ` · ${formatPlannerDistance(distance)}` : '';
   const reference = text(stop?.mapReference);
   return `${name}${indicator ? ` — ${indicator}` : ''}${suffix}${reference ? ` [${reference}]` : ''}${basis ? '*' : ''}`;
 }
